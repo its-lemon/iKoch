@@ -339,7 +339,7 @@ pub async fn export_advanced_clip(req: AdvancedExportRequest) -> Result<PathBuf,
 pub async fn replace_clip_fast_trim(
     state: State<'_, AppState>,
     req: TrimRequest,
-) -> Result<PathBuf, String> {
+) -> Result<ClipMetadata, String> {
     let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
     tauri::async_runtime::spawn_blocking(move || replace_clip_with_fast_trim(&req, &cache_dir))
         .await
@@ -350,7 +350,7 @@ pub async fn replace_clip_fast_trim(
 pub async fn replace_clip_advanced(
     state: State<'_, AppState>,
     req: AdvancedExportRequest,
-) -> Result<PathBuf, String> {
+) -> Result<ClipMetadata, String> {
     let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
     tauri::async_runtime::spawn_blocking(move || replace_clip_with_advanced(&req, &cache_dir))
         .await

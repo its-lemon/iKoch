@@ -154,6 +154,22 @@ export function App() {
     }
   }, [notify, t.app.libraryLoadError]);
 
+  const handleClipCreatedOrUpdated = useCallback(
+    async (updatedClip?: ClipMetadata, oldFilePath?: string) => {
+      if (updatedClip) {
+        const matchPath = oldFilePath ?? updatedClip.file_path;
+        setSelectedClip((prev) =>
+          prev && prev.file_path === matchPath ? updatedClip : prev
+        );
+        setClips((prev) =>
+          prev.map((c) => (c.file_path === matchPath ? updatedClip : c))
+        );
+      }
+      await refreshClips();
+    },
+    [refreshClips]
+  );
+
   const refreshSources = useCallback(async () => {
     setRefreshingSources(true);
     try {
@@ -236,6 +252,29 @@ export function App() {
     const onHashChange = () => setActiveTab(tabFromHash());
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  // Disable WebView2 browser Back/Forward navigation on mouse side buttons (3/4) and Alt+ArrowLeft/Right.
+  useEffect(() => {
+    const blockMouseNav = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const blockAltArrowNav = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("mousedown", blockMouseNav, true);
+    window.addEventListener("auxclick", blockMouseNav, true);
+    window.addEventListener("keydown", blockAltArrowNav, true);
+    return () => {
+      window.removeEventListener("mousedown", blockMouseNav, true);
+      window.removeEventListener("auxclick", blockMouseNav, true);
+      window.removeEventListener("keydown", blockAltArrowNav, true);
+    };
   }, []);
 
   // Tauri live event bus subscription (cleaned up properly on unmount/reload).
@@ -470,7 +509,7 @@ export function App() {
                 clip={selectedClip}
                 settings={settings}
                 onBackToLibrary={() => selectTab("library")}
-                onClipCreatedOrUpdated={refreshClips}
+                onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
                 onOpenFolder={handleOpenFolder}
                 onNotify={notify}
               />

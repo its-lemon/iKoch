@@ -575,7 +575,10 @@ export function LibraryView({
                   >
                     {thumbSrc ? (
                       <img
-                        src={toAssetUrl(thumbSrc)}
+                        src={toAssetUrl(
+                          thumbSrc,
+                          `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
+                        )}
                         alt={clip.title}
                         loading="lazy"
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
@@ -589,8 +592,11 @@ export function LibraryView({
                     {isHovered && (
                       <video
                         ref={hoverVideoRef}
-                        key={clip.file_path}
-                        src={toAssetUrl(clip.file_path)}
+                        key={`${clip.file_path}-${clip.file_size_bytes}`}
+                        src={toAssetUrl(
+                          clip.file_path,
+                          `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
+                        )}
                         autoPlay
                         muted
                         loop

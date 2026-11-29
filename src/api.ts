@@ -21,8 +21,16 @@ import type {
   WindowInfo,
 } from "./types";
 
-export function toAssetUrl(filePath: string): string {
-  return convertFileSrc(filePath);
+export function toAssetUrl(
+  filePath: string,
+  cacheBuster?: string | number
+): string {
+  const url = convertFileSrc(filePath);
+  if (cacheBuster === undefined || cacheBuster === "") {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(String(cacheBuster))}`;
 }
 
 export const api = {
@@ -97,7 +105,7 @@ export const api = {
     invoke<string>("fast_trim_clip", { req }),
 
   replaceClipFastTrim: (req: TrimRequest) =>
-    invoke<string>("replace_clip_fast_trim", { req }),
+    invoke<ClipMetadata>("replace_clip_fast_trim", { req }),
 
   compressClipForDiscord: (req: DiscordCompressRequest, durationSec: number) =>
     invoke<string>("compress_clip_for_discord", { req, durationSec }),
@@ -106,7 +114,7 @@ export const api = {
     invoke<string>("export_advanced_clip", { req }),
 
   replaceClipAdvanced: (req: AdvancedExportRequest) =>
-    invoke<string>("replace_clip_advanced", { req }),
+    invoke<ClipMetadata>("replace_clip_advanced", { req }),
 
   copyClipToClipboard: (path: string) =>
     invoke<void>("copy_clip_to_clipboard", { path }),

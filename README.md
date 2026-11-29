@@ -5,7 +5,7 @@
 **Fast, lightweight open-source Medal.tv & NVIDIA ShadowPlay alternative for Windows 10/11**  
 **Быстрый и лёгкий open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11**
 
-[![Release](https://img.shields.io/badge/version-v0.2.6-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Release](https://img.shields.io/badge/version-v0.2.7-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](Cargo.toml)
 
@@ -24,12 +24,12 @@
   <img src="docs/screenshots/preview-en.png" alt="iKoch English UI" width="900" />
 </p>
 
-### ✨ Features (`v0.2.6`)
+### ✨ Features (`v0.2.7`)
 - **Zero-Copy GPU Capture:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (no yellow border on Windows 10) with hardware **H.264 / HEVC / AV1** encoding (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, including **AV1** on **RTX 40 / RX 7000 / Arc**).
 - **Instant Replays (`F9`) & Crash-Safe Sessions (`F10`):** GOP-aligned RAM `Replay Buffer` (15s–5m, with optional **Reset buffer after clip**), resilient `fMP4` session recording with automatic `faststart` MP4 remux, and timeline bookmarks (`F8`).
 - **Automatic Game Detection:** Smart Whitelist/Blacklist game detection with auto-pause on Alt+Tab, plus manual target selection (**Game / Window / Monitor**).
 - **Per-Application Audio Separation (like Medal):** `WASAPI Process Loopback` + `IAudioSessionEnumerator` isolates **Game**, **Discord**, **Music/Browser**, and **Microphone** into separate MP4 tracks with **0 MB idle overhead**, **0–500% boost** (synced to the Editor), pure-Rust `nnnoiseless` (**RNNoise**), **Noise Gate**, **Soft Limiter**, and **Push-to-Talk / Push-to-Mute**.
-- **Built-in Clip Editor:** Multi-track audio mixer (`0–500%` + Mute) and per-track waveforms, `F8` markers, single-clip multi-segment trim/cut, **Replace current clip** / **Save as new**, `0.25x–4.0x` playback speed, **Discord compression** (`10 / 50 / Custom MB`), instant clipboard copy (`Ctrl+V`), `GIF` and `PNG` frame export.
+- **Built-in Clip Editor:** Multi-track audio mixer (`0–500%` + Mute) and per-track waveforms, `F8` markers, single-clip multi-segment trim/cut, **Replace current clip** (with instant live media, audio & cache reload) / **Save as new**, `0.25x–4.0x` playback speed, **Discord compression** (`10 / 50 / Custom MB`), instant clipboard copy (`Ctrl+V`), `GIF` and `PNG` frame export.
 - **Full Customization & Housekeeping:** 8 themes + custom color builder, `RU/EN` UI, `(?)` tooltips, automatic editor cache cleanup, disk quota & age limits, Windows autostart, and automatic updates via GitHub Releases.
 
 ### 📥 Installation & Requirements
@@ -95,12 +95,12 @@ Inside your clips folder (default `Videos\iKoch\`):
   <img src="docs/screenshots/preview-ru.png" alt="iKoch Русский интерфейс" width="900" />
 </p>
 
-### ✨ Возможности (`v0.2.6`)
+### ✨ Возможности (`v0.2.7`)
 - **Zero-Copy GPU захват:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (без жёлтой рамки на Windows 10) с аппаратным кодированием **H.264 / HEVC / AV1** (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, включая **AV1** на **RTX 40 / RX 7000 / Arc**).
 - **Мгновенные откаты (`F9`) и запись сессий (`F10`):** кольцевой `Replay Buffer` в ОЗУ (15с–5м, с опцией **сброса буфера после клипа**), отказоустойчивая запись сессий в `fMP4` с ремуксом в `faststart` MP4 и закладки (`F8`).
 - **Авто-детект игр:** умный Whitelist/Blacklist игр с авто-паузой при сворачивании (Alt+Tab) или ручной выбор цели (**Игра / Окно / Монитор**).
 - **Разделение звука по приложениям как в Medal:** `WASAPI Process Loopback` + `IAudioSessionEnumerator` пишет **Игру**, **Discord**, **Музыку/браузер** и **Микрофон** на отдельные дорожки MP4 с **0 МБ** оверхеда в простое, усилением **0–500%** и синхронизацией с Редактором, шумодавом `nnnoiseless` (**RNNoise**), **Noise Gate**, **Soft Limiter** и **Push-to-Talk / Push-to-Mute**.
-- **Встроенный видеоредактор:** многодорожечный микшер (`0–500%` + Mute) и волны по каждой дорожке, закладки `F8`, нарезка сегментов одного клипа, **«Заменить текущий клип» / «Сохранить как новый»**, скорость `0.25x–4.0x`, сжатие под Discord (`10 / 50 / Custom МБ`), копирование файла в буфер (`Ctrl+V`), экспорт в `GIF` и `PNG`.
+- **Встроенный видеоредактор:** многодорожечный микшер (`0–500%` + Mute) и волны по каждой дорожке, закладки `F8`, нарезка сегментов одного клипа, **«Заменить текущий клип»** (с мгновенным обновлением видео, звука и кэша без перезахода) / **«Сохранить как новый»**, скорость `0.25x–4.0x`, сжатие под Discord (`10 / 50 / Custom МБ`), копирование файла в буфер (`Ctrl+V`), экспорт в `GIF` и `PNG`.
 - **Полная кастомизация:** 8 тем + конструктор своей темы, `RU/EN` языки, подсказки `(?)`, авто-очистка кэша, квота диска, автозапуск и автообновление через GitHub Releases.
 
 ### 📥 Установка и требования
