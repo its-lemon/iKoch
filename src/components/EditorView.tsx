@@ -296,6 +296,7 @@ export function EditorView({
     setIsPlaying(false);
     setCurrentTime(0);
     setLastOutputPath(null);
+    setMasterVolume(1);
     setPlaybackSpeed(1);
     setFadeInSec(0);
     setFadeOutSec(0);
@@ -806,11 +807,16 @@ export function EditorView({
   const micTrack = trackMix.find((tr) => tr.kind === "audio_mic");
 
   const toTrackMixSpec = (): TrackMixSpec[] =>
-    trackMix.map((tr) => ({
-      kind: tr.kind,
-      volume: tr.volume,
-      muted: tr.muted,
-    }));
+    trackMix.map((tr) => {
+      const effectiveVol = tr.muted
+        ? 0
+        : Math.min(5, Math.max(0, tr.volume * masterVolume));
+      return {
+        kind: tr.kind,
+        volume: effectiveVol,
+        muted: tr.muted || effectiveVol <= 0.001,
+      };
+    });
 
   const releaseMediaHandlesForReplace = async () => {
     setIsPlaying(false);
@@ -846,9 +852,11 @@ export function EditorView({
       replaceOriginal ? t.editor.busyReplacing : t.editor.busyLosslessTrim
     );
     try {
-      const hasCustomMixer = trackMix.some(
-        (tr) => tr.muted || Math.abs(tr.volume - 1.0) > 0.02
-      );
+      const hasCustomMixer =
+        Math.abs(masterVolume - 1.0) > 0.02 ||
+        trackMix.some(
+          (tr) => tr.muted || Math.abs(tr.volume - 1.0) > 0.02
+        );
       const req = {
         clip_id: clip.id,
         source_path: clip.file_path,
@@ -864,8 +872,14 @@ export function EditorView({
         audio_mode: (hasCustomMixer
           ? "mix_to_single_track"
           : "keep_separate_tracks") as "mix_to_single_track" | "keep_separate_tracks",
-        game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-        mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
+        game_volume:
+          gameTrack && !gameTrack.muted
+            ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+            : 0,
+        mic_volume:
+          micTrack && !micTrack.muted
+            ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+            : 0,
         track_mix: toTrackMixSpec(),
       };
       let outPath: string;
@@ -931,8 +945,14 @@ export function EditorView({
           end_sec: last ? last.end_sec : durationSec,
           audio_bitrate_kbps: 128,
           mix_audio_tracks: true,
-          game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-          mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
+          game_volume:
+            gameTrack && !gameTrack.muted
+              ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+              : 0,
+          mic_volume:
+            micTrack && !micTrack.muted
+              ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+              : 0,
           track_mix: toTrackMixSpec(),
         },
         durationSec

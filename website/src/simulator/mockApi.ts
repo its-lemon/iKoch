@@ -707,8 +707,14 @@ export const api = {
 
   fastTrimClip: async (req: TrimRequest): Promise<string> => req.output_path,
 
-  replaceClipFastTrim: async (req: TrimRequest): Promise<string> =>
-    req.source_path,
+  replaceClipFastTrim: async (req: TrimRequest): Promise<ClipMetadata> => {
+    const found = mockClips.find((c) => c.file_path === req.source_path) ?? mockClips[0];
+    return {
+      ...found,
+      duration_sec: Math.max(0.2, req.end_sec - req.start_sec),
+      is_edited: true,
+    };
+  },
 
   compressClipForDiscord: async (
     req: DiscordCompressRequest,
@@ -718,8 +724,15 @@ export const api = {
   exportAdvancedClip: async (req: AdvancedExportRequest): Promise<string> =>
     req.output_path,
 
-  replaceClipAdvanced: async (req: AdvancedExportRequest): Promise<string> =>
-    req.source_path,
+  replaceClipAdvanced: async (req: AdvancedExportRequest): Promise<ClipMetadata> => {
+    const found = mockClips.find((c) => c.file_path === req.source_path) ?? mockClips[0];
+    const total = req.segments.reduce((s, seg) => s + Math.max(0, seg.end_sec - seg.start_sec), 0);
+    return {
+      ...found,
+      duration_sec: Math.max(0.2, total || found.duration_sec),
+      is_edited: true,
+    };
+  },
 
   copyClipToClipboard: async (_path: string): Promise<void> => {},
 

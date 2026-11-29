@@ -16,7 +16,6 @@ import {
   X,
 } from "lucide-react";
 import { api, toAssetUrl } from "../mockApi";
-import { DemoGamePreview } from "./DemoGamePreview";
 import type {
   AppLanguage,
   AppSettings,
@@ -33,6 +32,8 @@ import {
   deriveExportPath,
   formatBytes,
   formatTimePrecise,
+  localizeClipTitle,
+  localizeGameName,
   trackDisplayName,
   trackKindKey,
 } from "../utils/format";
@@ -43,7 +44,10 @@ interface EditorViewProps {
   clip: ClipMetadata | null;
   settings: AppSettings;
   onBackToLibrary: () => void;
-  onClipCreatedOrUpdated: () => Promise<void>;
+  onClipCreatedOrUpdated: (
+    updatedClip?: ClipMetadata,
+    oldFilePath?: string
+  ) => Promise<void>;
   onOpenFolder: () => void;
   onNotify: (
     title: string,
@@ -143,6 +147,8 @@ export function EditorView({
   const [prepared, setPrepared] = useState<PreparedEditorMedia | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [stemsReady, setStemsReady] = useState(false);
+  const stemsReadyRef = useRef(false);
+  stemsReadyRef.current = stemsReady;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -157,7 +163,7 @@ export function EditorView({
   const [fadeInSec, setFadeInSec] = useState(0);
   const [fadeOutSec, setFadeOutSec] = useState(0);
 
-  const [videoSrcSuspended, setVideoSrcSuspended] = useState(false);
+  const [isReplacing, setIsReplacing] = useState(false);
   const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
   const [saveChoiceModal, setSaveChoiceModal] = useState<
     "trim" | "advanced" | null
@@ -260,7 +266,6 @@ export function EditorView({
     for (const node of stemNodesRef.current.values()) {
       node.audio.pause();
       node.audio.removeAttribute("src");
-      node.audio.load();
       try {
         node.source.disconnect();
         node.gain.disconnect();
@@ -273,6 +278,7 @@ export function EditorView({
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    stemsReadyRef.current = false;
     setStemsReady(false);
   }, []);
 
@@ -280,18 +286,17 @@ export function EditorView({
     const vid = videoRef.current;
     if (vid) {
       vid.pause();
-      vid.removeAttribute("src");
-      vid.load();
     }
   }, []);
 
-  // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches.
+  // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches or replace finishes.
   useEffect(() => {
     cleanupStemAudio();
     setPrepared(null);
     setIsPlaying(false);
     setCurrentTime(0);
     setLastOutputPath(null);
+    setMasterVolume(1);
     setPlaybackSpeed(1);
     setFadeInSec(0);
     setFadeOutSec(0);
@@ -301,7 +306,7 @@ export function EditorView({
     setTrackMix([]);
     setSaveChoiceModal(null);
 
-    if (!clip) {
+    if (!clip || isReplacing) {
       return;
     }
 
@@ -331,12 +336,9 @@ export function EditorView({
         const playable = stems.length > 0 ? stems : res.waveforms;
         if (playable.length === 0) return;
 
-        if (clip.file_path.startsWith("demo://") || playable.every((w) => !w.stem_audio_path)) {
-          setStemsReady(true);
-          return;
-        }
-
         try {
+          cleanupStemAudio();
+          if (cancelled) return;
           const Ctx =
             window.AudioContext ||
             (
@@ -382,8 +384,12 @@ export function EditorView({
           }
 
           await Promise.all(readyPromises);
-          if (cancelled) return;
+          if (cancelled) {
+            cleanupStemAudio();
+            return;
+          }
 
+          stemsReadyRef.current = true;
           setStemsReady(true);
           const vid = videoRef.current;
           if (vid) {
@@ -393,13 +399,16 @@ export function EditorView({
                 await ctx.resume().catch(() => {});
               }
               for (const node of stemNodesRef.current.values()) {
-                node.audio.currentTime = vid.currentTime;
+                if (node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+                  node.audio.currentTime = vid.currentTime;
+                }
                 node.audio.playbackRate = vid.playbackRate;
                 void node.audio.play().catch(() => {});
               }
             }
           }
         } catch {
+          stemsReadyRef.current = false;
           setStemsReady(false);
         }
       })
@@ -421,7 +430,7 @@ export function EditorView({
       cleanupStemAudio();
       releaseVideoDecoder();
     };
-  }, [cleanupStemAudio, releaseVideoDecoder, clip?.file_path, mediaReloadNonce]);
+  }, [cleanupStemAudio, releaseVideoDecoder, clip?.file_path, mediaReloadNonce, isReplacing]);
 
   // Apply live track volume (0..500%) & mute + masterVolume directly to Web Audio GainNodes.
   useEffect(() => {
@@ -433,10 +442,13 @@ export function EditorView({
           : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
       }
     }
-    if (videoRef.current && !stemsReady) {
-      videoRef.current.volume = masterVolume;
+    if (videoRef.current) {
+      videoRef.current.muted = stemsReady;
+      if (!stemsReady) {
+        videoRef.current.volume = masterVolume;
+      }
     }
-  }, [masterVolume, stemsReady, trackMix]);
+  }, [masterVolume, stemsReady, trackMix, mediaReloadNonce]);
 
   // Sync playbackRate across <video> and all stem <audio> elements.
   useEffect(() => {
@@ -446,7 +458,36 @@ export function EditorView({
     for (const node of stemNodesRef.current.values()) {
       node.audio.playbackRate = playbackSpeed;
     }
-  }, [playbackSpeed]);
+  }, [playbackSpeed, mediaReloadNonce]);
+
+  // Force the remounted <video> element to initialize and paint its first frame after clip switch/replace.
+  useEffect(() => {
+    if (isReplacing || !clip) return;
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.playbackRate = playbackSpeed;
+    vid.muted = stemsReady;
+    if (vid.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+      vid.load();
+    }
+  }, [clip?.id, clip?.file_path, mediaReloadNonce, isReplacing]);
+
+  // Smoothly update timeline playhead via requestAnimationFrame while playing.
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        setCurrentTime(vid.currentTime);
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, mediaReloadNonce]);
 
   const seekAll = useCallback(
     (sec: number) => {
@@ -470,12 +511,18 @@ export function EditorView({
 
   const syncPlayAllStems = useCallback(
     async (timeSec: number, rate: number) => {
-      if (!stemsReady) return;
+      if (!stemsReadyRef.current) return;
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+      }
       if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
         await audioCtxRef.current.resume().catch(() => {});
       }
       for (const node of stemNodesRef.current.values()) {
-        if (Math.abs(node.audio.currentTime - timeSec) > 0.22) {
+        if (
+          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(node.audio.currentTime - timeSec) > 0.22
+        ) {
           node.audio.currentTime = timeSec;
         }
         node.audio.playbackRate = rate;
@@ -484,33 +531,19 @@ export function EditorView({
         }
       }
     },
-    [stemsReady]
+    []
   );
 
   const togglePlay = useCallback(async () => {
-    if (clip?.file_path.startsWith("demo://")) {
-      if (!isPlaying) {
-        const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
-        if (sorted.length > 0) {
-          const insideAny = sorted.some(
-            (s) =>
-              currentTime >= s.start_sec && currentTime < s.end_sec - 0.04
-          );
-          if (!insideAny) {
-            seekAll(sorted[0].start_sec);
-          }
-        }
-        setIsPlaying(true);
-      } else {
-        setIsPlaying(false);
-      }
-      return;
-    }
-
     const vid = videoRef.current;
     if (!vid) return;
 
     if (vid.paused) {
+      const useStems = stemsReadyRef.current;
+      vid.muted = useStems;
+      if (!useStems) {
+        vid.volume = masterVolume;
+      }
       const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
       if (sorted.length > 0) {
         const insideAny = sorted.some(
@@ -522,6 +555,9 @@ export function EditorView({
         }
       }
       try {
+        if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
         await vid.play();
         await syncPlayAllStems(vid.currentTime, playbackSpeed);
         setIsPlaying(true);
@@ -534,9 +570,6 @@ export function EditorView({
       setIsPlaying(false);
     }
   }, [
-    clip?.file_path,
-    currentTime,
-    isPlaying,
     onNotify,
     pauseAllStems,
     playbackSpeed,
@@ -545,36 +578,6 @@ export function EditorView({
     syncPlayAllStems,
     t.editor.playErrorTitle,
   ]);
-
-  useEffect(() => {
-    if (!isPlaying || !clip?.file_path.startsWith("demo://")) return;
-    const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
-    const intervalId = window.setInterval(() => {
-      setCurrentTime((prev) => {
-        const next = prev + 0.05 * playbackSpeed;
-        if (sorted.length === 0) {
-          if (next >= durationSec) {
-            setIsPlaying(false);
-            return durationSec;
-          }
-          return next;
-        }
-        const activeIdx = sorted.findIndex(
-          (s) => prev >= s.start_sec - 0.05 && prev < s.end_sec
-        );
-        if (activeIdx !== -1 && next < sorted[activeIdx].end_sec) {
-          return next;
-        }
-        const nextSeg = sorted.find((s) => s.start_sec > prev + 0.02);
-        if (nextSeg) {
-          return nextSeg.start_sec;
-        }
-        setIsPlaying(false);
-        return sorted[sorted.length - 1].end_sec;
-      });
-    }, 50);
-    return () => window.clearInterval(intervalId);
-  }, [clip?.file_path, durationSec, isPlaying, playbackSpeed, segments]);
 
   const handleSplitAtPlayhead = useCallback(() => {
     const tSec = Number(currentTime.toFixed(2));
@@ -702,9 +705,13 @@ export function EditorView({
     const t = vid.currentTime;
     setCurrentTime(t);
 
-    if (stemsReady && !vid.paused) {
+    if (stemsReadyRef.current && !vid.paused) {
+      vid.muted = true;
       for (const node of stemNodesRef.current.values()) {
-        if (Math.abs(node.audio.currentTime - t) > 0.24) {
+        if (
+          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(node.audio.currentTime - t) > 0.45
+        ) {
           node.audio.currentTime = t;
         }
       }
@@ -800,22 +807,41 @@ export function EditorView({
   const micTrack = trackMix.find((tr) => tr.kind === "audio_mic");
 
   const toTrackMixSpec = (): TrackMixSpec[] =>
-    trackMix.map((tr) => ({
-      kind: tr.kind,
-      volume: tr.volume,
-      muted: tr.muted,
-    }));
+    trackMix.map((tr) => {
+      const effectiveVol = tr.muted
+        ? 0
+        : Math.min(5, Math.max(0, tr.volume * masterVolume));
+      return {
+        kind: tr.kind,
+        volume: effectiveVol,
+        muted: tr.muted || effectiveVol <= 0.001,
+      };
+    });
 
   const releaseMediaHandlesForReplace = async () => {
     setIsPlaying(false);
-    cleanupStemAudio();
+    setIsReplacing(true);
+    const ctxToClose = audioCtxRef.current;
+    audioCtxRef.current = null;
+    for (const node of stemNodesRef.current.values()) {
+      node.audio.pause();
+      node.audio.removeAttribute("src");
+      try {
+        node.source.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // Ignore disconnected nodes
+      }
+    }
+    stemNodesRef.current.clear();
+    setStemsReady(false);
+    if (ctxToClose) {
+      await ctxToClose.close().catch(() => {});
+    }
     if (videoRef.current) {
       videoRef.current.pause();
-      videoRef.current.removeAttribute("src");
-      videoRef.current.load();
     }
-    setVideoSrcSuspended(true);
-    await new Promise((r) => window.setTimeout(r, 160));
+    await new Promise((r) => window.setTimeout(r, 120));
   };
 
   const handleFastTrim = async (replaceOriginal = false) => {
@@ -826,9 +852,11 @@ export function EditorView({
       replaceOriginal ? t.editor.busyReplacing : t.editor.busyLosslessTrim
     );
     try {
-      const hasCustomMixer = trackMix.some(
-        (tr) => tr.muted || Math.abs(tr.volume - 1.0) > 0.02
-      );
+      const hasCustomMixer =
+        Math.abs(masterVolume - 1.0) > 0.02 ||
+        trackMix.some(
+          (tr) => tr.muted || Math.abs(tr.volume - 1.0) > 0.02
+        );
       const req = {
         clip_id: clip.id,
         source_path: clip.file_path,
@@ -844,28 +872,45 @@ export function EditorView({
         audio_mode: (hasCustomMixer
           ? "mix_to_single_track"
           : "keep_separate_tracks") as "mix_to_single_track" | "keep_separate_tracks",
-        game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-        mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
+        game_volume:
+          gameTrack && !gameTrack.muted
+            ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+            : 0,
+        mic_volume:
+          micTrack && !micTrack.muted
+            ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+            : 0,
         track_mix: toTrackMixSpec(),
       };
       let outPath: string;
+      let replacedClip: ClipMetadata | undefined;
+      const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        outPath = await api.replaceClipFastTrim(req);
-        setVideoSrcSuspended(false);
+        replacedClip = await api.replaceClipFastTrim(req);
+        outPath = replacedClip.file_path;
+        await onClipCreatedOrUpdated(replacedClip, oldPath);
+        const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
+        setCurrentTime(0);
+        setDurationSec(newDur);
+        setSegments([{ start_sec: 0, end_sec: Number(newDur.toFixed(2)) }]);
+        setSelectedSegmentIdx(0);
+        setUndoStack([]);
+        setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
+        setIsReplacing(false);
       } else {
         outPath = await api.fastTrimClip(req);
+        await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      await onClipCreatedOrUpdated();
       onNotify(
         replaceOriginal ? t.editor.replaceDoneTitle : t.editor.trimDoneTitle,
         outPath,
         "success"
       );
     } catch (err) {
-      setVideoSrcSuspended(false);
+      setIsReplacing(false);
       onNotify(t.editor.trimErrorTitle, String(err), "error");
     } finally {
       setBusyTask(null);
@@ -900,8 +945,14 @@ export function EditorView({
           end_sec: last ? last.end_sec : durationSec,
           audio_bitrate_kbps: 128,
           mix_audio_tracks: true,
-          game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-          mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
+          game_volume:
+            gameTrack && !gameTrack.muted
+              ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+              : 0,
+          mic_volume:
+            micTrack && !micTrack.muted
+              ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+              : 0,
           track_mix: toTrackMixSpec(),
         },
         durationSec
@@ -963,16 +1014,27 @@ export function EditorView({
         discord_webhook_url: null,
       };
       let outPath: string;
+      let replacedClip: ClipMetadata | undefined;
+      const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        outPath = await api.replaceClipAdvanced(req);
-        setVideoSrcSuspended(false);
+        replacedClip = await api.replaceClipAdvanced(req);
+        outPath = replacedClip.file_path;
+        await onClipCreatedOrUpdated(replacedClip, oldPath);
+        const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
+        setCurrentTime(0);
+        setDurationSec(newDur);
+        setSegments([{ start_sec: 0, end_sec: Number(newDur.toFixed(2)) }]);
+        setSelectedSegmentIdx(0);
+        setUndoStack([]);
+        setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
+        setIsReplacing(false);
       } else {
         outPath = await api.exportAdvancedClip(req);
+        await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      await onClipCreatedOrUpdated();
       onNotify(
         replaceOriginal
           ? t.editor.replaceDoneTitle
@@ -985,7 +1047,7 @@ export function EditorView({
         "success"
       );
     } catch (err) {
-      setVideoSrcSuspended(false);
+      setIsReplacing(false);
       onNotify(t.editor.exportErrorTitle, String(err), "error");
     } finally {
       setBusyTask(null);
@@ -1032,10 +1094,10 @@ export function EditorView({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-sm font-bold text-white">
-                {clip.title}
+                {localizeClipTitle(clip.title, lang)}
               </h2>
               <span className="shrink-0 rounded-md bg-[rgb(var(--accent-rgb)/0.16)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-hover)]">
-                {clip.game_name}
+                {localizeGameName(clip.game_name, lang)}
               </span>
             </div>
             <p className="truncate text-[11px] text-slate-400">
@@ -1059,31 +1121,20 @@ export function EditorView({
           {/* Borderless Cinema Player Wrapper + Single Unified Bottom HUD Bar */}
           <div
             ref={playerWrapperRef}
-            className={`group relative flex min-h-0 flex-1 flex-col bg-black ${
+            className={`group relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black ${
               isFullscreen
                 ? "h-screen w-screen rounded-none"
                 : "rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.06]"
             }`}
           >
-            <div className="relative flex min-h-[120px] flex-1 items-center justify-center overflow-hidden rounded-t-2xl bg-black">
-              {clip.file_path.startsWith("demo://") ? (
-                <div
-                  onClick={() => void togglePlay()}
-                  onDoubleClick={() => void toggleFullscreen()}
-                  className="h-full w-full cursor-pointer"
-                >
-                  <DemoGamePreview
-                    gameName={clip.game_name}
-                    title={clip.title}
-                    isPlaying={isPlaying}
-                    currentTime={currentTime}
-                    durationSec={durationSec}
-                  />
-                </div>
-              ) : (
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
+              {!isReplacing && (
                 <video
+                  key={`${clip.file_path}-${mediaReloadNonce}`}
                   ref={videoRef}
-                  src={videoSrcSuspended ? undefined : toAssetUrl(clip.file_path)}
+                  preload="auto"
+                  playsInline
+                  src={toAssetUrl(clip.file_path)}
                   muted={stemsReady}
                   onPlay={() => {
                     setIsPlaying(true);
@@ -1102,7 +1153,12 @@ export function EditorView({
                     if (videoRef.current) {
                       const tPos = videoRef.current.currentTime;
                       for (const node of stemNodesRef.current.values()) {
-                        node.audio.currentTime = tPos;
+                        if (
+                          node.audio.readyState >=
+                          HTMLMediaElement.HAVE_CURRENT_DATA
+                        ) {
+                          node.audio.currentTime = tPos;
+                        }
                       }
                     }
                   }}
@@ -1118,8 +1174,35 @@ export function EditorView({
                   onLoadedMetadata={(e) => {
                     const dur = e.currentTarget.duration;
                     if (Number.isFinite(dur) && dur > 0) {
-                      setDurationSec((prev) => (prev <= 1 ? dur : prev));
+                      setDurationSec((prev) =>
+                        prev <= 1 || !prepared ? dur : prev
+                      );
                     }
+                  }}
+                  onLoadedData={(e) => {
+                    if (
+                      e.currentTarget.paused &&
+                      e.currentTarget.currentTime === 0
+                    ) {
+                      e.currentTarget.currentTime = 0.001;
+                    }
+                  }}
+                  onError={(e) => {
+                    if (isReplacing || !e.currentTarget.getAttribute("src")) {
+                      return;
+                    }
+                    const err = e.currentTarget.error;
+                    const msg = err
+                      ? `code=${err.code}${err.message ? `: ${err.message}` : ""}`
+                      : "Unknown media error";
+                    console.error(
+                      "Editor <video> error:",
+                      msg,
+                      e.currentTarget.src
+                    );
+                    setIsPlaying(false);
+                    pauseAllStems();
+                    onNotify(t.editor.playErrorTitle, msg, "error");
                   }}
                   onEnded={() => {
                     setIsPlaying(false);
@@ -1138,7 +1221,7 @@ export function EditorView({
               className={`z-20 shrink-0 px-3.5 pb-2.5 pt-2 ${
                 isFullscreen
                   ? "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/80 to-transparent pt-8"
-                  : "rounded-b-2xl border-t border-white/[0.06] bg-[var(--bg-panel)]/95 backdrop-blur-md"
+                  : "border-t border-white/[0.06] bg-[var(--bg-panel)]/95 backdrop-blur-md"
               }`}
             >
               {/* Scrubber bar */}

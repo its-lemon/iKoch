@@ -527,10 +527,19 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
                 } else {
                     let mut v = Vec::new();
                     if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame) {
-                        v.push((g, req.game_volume.clamp(0.0, 5.0)));
+                        if req.game_volume > 0.001 {
+                            v.push((g, req.game_volume.clamp(0.0, 5.0)));
+                        }
                     }
                     if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic) {
-                        v.push((m, req.mic_volume.clamp(0.0, 5.0)));
+                        if req.mic_volume > 0.001 {
+                            v.push((m, req.mic_volume.clamp(0.0, 5.0)));
+                        }
+                    }
+                    if v.is_empty() && !probed.audio_streams.is_empty() && req.game_volume > 0.001 {
+                        let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMixed)
+                            .unwrap_or(probed.audio_streams[0].ordinal);
+                        v.push((ord, req.game_volume.clamp(0.0, 5.0)));
                     }
                     v
                 };
@@ -542,8 +551,14 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
                         parts.push(format!("[0:a:{ord}]volume={vol:.3}[a{i}]"));
                         labels.push_str(&format!("[a{i}]"));
                     }
+                    let needs_limiter = active_mix.iter().any(|&(_, v)| v > 1.0);
+                    let limiter = if needs_limiter {
+                        ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+                    } else {
+                        ""
+                    };
                     parts.push(format!(
-                        "{labels}amix=inputs={}:duration=longest:normalize=0[aout]",
+                        "{labels}amix=inputs={}:duration=longest:normalize=0{limiter}[aout]",
                         active_mix.len()
                     ));
                     let fc = parts.join(";");
@@ -575,7 +590,12 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
                         "handler_name=Mixed Audio",
                     ]);
                 } else if let Some((ord, vol)) = active_mix.first().copied() {
-                    let fc = format!("[0:a:{ord}]volume={vol:.3}[aout]");
+                    let limiter = if vol > 1.0 {
+                        ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+                    } else {
+                        ""
+                    };
+                    let fc = format!("[0:a:{ord}]volume={vol:.3}{limiter}[aout]");
                     cmd.args([
                         "-filter_complex",
                         &fc,
@@ -604,9 +624,9 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
                         "handler_name=Mixed Audio",
                     ]);
                 } else {
-                    cmd.args(["-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0", "-c:v", vcodec])
+                    cmd.args(["-map", "0:v:0", "-an", "-map_metadata", "0", "-c:v", vcodec])
                         .args(vargs)
-                        .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
+                        .args(["-pix_fmt", "yuv420p"]);
                 }
             }
         }
@@ -721,9 +741,15 @@ pub fn build_advanced_filter_graph(
 
     // 1. Mix source audio channels if present & not exporting GIF.
     if has_audio {
+        let needs_limiter = active_audio.len() > 1 || active_audio.iter().any(|&(_, v)| v > 1.0);
+        let limiter = if needs_limiter {
+            ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+        } else {
+            ""
+        };
         if active_audio.len() == 1 {
             let (ord, vol) = active_audio[0];
-            parts.push(format!("[0:a:{ord}]volume={vol:.3}[amix_src]"));
+            parts.push(format!("[0:a:{ord}]volume={vol:.3}{limiter}[amix_src]"));
         } else {
             let mut mix_labels = String::new();
             for (i, &(ord, vol)) in active_audio.iter().enumerate() {
@@ -731,7 +757,7 @@ pub fn build_advanced_filter_graph(
                 mix_labels.push_str(&format!("[am{i}]"));
             }
             parts.push(format!(
-                "{mix_labels}amix=inputs={}:duration=longest:normalize=0[amix_src]",
+                "{mix_labels}amix=inputs={}:duration=longest:normalize=0{limiter}[amix_src]",
                 active_audio.len()
             ));
         }
@@ -894,6 +920,28 @@ fn resolve_active_audio_mix(
         return vec![(ord, 1.0)];
     }
 
+    if streams.len() == 1 {
+        let single = &streams[0];
+        if let Some(matched) = specs.iter().find(|s| s.kind == single.track_kind) {
+            if matched.muted || matched.volume <= 0.001 {
+                return Vec::new();
+            }
+            return vec![(single.ordinal, matched.volume.clamp(0.0, 5.0))];
+        }
+        if specs.len() == 1 {
+            let spec = &specs[0];
+            if spec.muted || spec.volume <= 0.001 {
+                return Vec::new();
+            }
+            return vec![(single.ordinal, spec.volume.clamp(0.0, 5.0))];
+        }
+        return specs
+            .iter()
+            .find(|s| !s.muted && s.volume > 0.001)
+            .map(|s| vec![(single.ordinal, s.volume.clamp(0.0, 5.0))])
+            .unwrap_or_default();
+    }
+
     let mut out = Vec::new();
     for spec in specs {
         if spec.muted || spec.volume <= 0.001 {
@@ -902,9 +950,6 @@ fn resolve_active_audio_mix(
         if let Some(ord) = find_track_ordinal(streams, spec.kind) {
             out.push((ord, spec.volume.clamp(0.0, 5.0)));
         }
-    }
-    if out.is_empty() && specs.iter().all(|s| !s.muted) {
-        out.push((0, 1.0));
     }
     out
 }
@@ -1050,7 +1095,20 @@ pub fn run_advanced_export(req: &AdvancedExportRequest) -> Result<PathBuf, Strin
                 cmd.args(["-crf", "18"]);
             }
             if graph.has_audio {
-                cmd.args(["-c:a", "aac", "-b:a", audio_bitrate, "-ar", "48000", "-ac", "2"]);
+                cmd.args([
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    audio_bitrate,
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-metadata:s:a:0",
+                    "handler_name=Mixed Audio",
+                ]);
+            } else {
+                cmd.arg("-an");
             }
             cmd.args(["-movflags", "+faststart"]).arg(&req.output_path);
 
@@ -1133,16 +1191,20 @@ fn mark_edited_sidecar(source_path: &Path, output_path: &Path, subclip_from_sess
                     fps: src_meta.fps,
                     video_codec: VideoCodec::H264,
                     video_bitrate_kbps: src_meta.video_bitrate_kbps,
-                    audio_tracks: vec![AudioTrackMetadata {
-                        track_index: 1,
-                        kind: TrackKind::AudioMixed,
-                        label: "Mixed Audio".to_string(),
-                        codec: "aac".to_string(),
-                        sample_rate: 48_000,
-                        channels: 2,
-                        default_volume: 1.0,
-                        cached_audio_path: None,
-                    }],
+                    audio_tracks: probed_out
+                        .audio_streams
+                        .into_iter()
+                        .map(|s| AudioTrackMetadata {
+                            track_index: u8::try_from(s.ordinal + 1).unwrap_or(u8::MAX),
+                            kind: s.track_kind,
+                            label: s.label,
+                            codec: s.codec_name,
+                            sample_rate: s.sample_rate,
+                            channels: s.channels,
+                            default_volume: 1.0,
+                            cached_audio_path: None,
+                        })
+                        .collect(),
                     markers: Vec::new(),
                     favorite: false,
                     is_edited: true,
@@ -2041,6 +2103,351 @@ mod tests {
             .filter(|w| w.kind != TrackKind::AudioMixed)
             .collect();
         assert_eq!(playable_stems.len(), 2);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[test]
+    fn resolve_active_audio_mix_handles_mute_zero_and_single_edited_track_boost() {
+        let single_mixed = vec![ProbedAudioStream {
+            stream_index: 1,
+            ordinal: 0,
+            track_kind: TrackKind::AudioMixed,
+            label: "Mixed Audio".to_string(),
+            codec_name: "aac".to_string(),
+            sample_rate: 48_000,
+            channels: 2,
+        }];
+
+        // Muted -> empty (triggers -an)
+        assert!(resolve_active_audio_mix(
+            &[TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 1.0,
+                muted: true,
+            }],
+            &single_mixed
+        )
+        .is_empty());
+
+        // Volume 0 without muted flag -> still empty (triggers -an, never resets to 1.0)
+        assert!(resolve_active_audio_mix(
+            &[TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 0.0,
+                muted: false,
+            }],
+            &single_mixed
+        )
+        .is_empty());
+
+        // Boost 5.0 on single edited track (even if spec kind differs) -> preserves 5.0
+        assert_eq!(
+            resolve_active_audio_mix(
+                &[TrackMixSpec {
+                    kind: TrackKind::AudioGame,
+                    volume: 5.0,
+                    muted: false,
+                }],
+                &single_mixed
+            ),
+            vec![(0, 5.0)]
+        );
+    }
+
+    #[test]
+    fn build_advanced_filter_graph_strips_audio_when_muted_or_zero_and_boosts_with_limiter() -> Result<(), String> {
+        let probed = ProbedMediaInfo {
+            duration_sec: 5.0,
+            width: 1920,
+            height: 1080,
+            video_codec: "h264".to_string(),
+            audio_streams: vec![ProbedAudioStream {
+                stream_index: 1,
+                ordinal: 0,
+                track_kind: TrackKind::AudioMixed,
+                label: "Mixed Audio".to_string(),
+                codec_name: "aac".to_string(),
+                sample_rate: 48_000,
+                channels: 2,
+            }],
+        };
+
+        let mut req = AdvancedExportRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: PathBuf::from("edited.mp4"),
+            output_path: PathBuf::from("out.mp4"),
+            segments: vec![SegmentRange {
+                start_sec: 0.0,
+                end_sec: 3.0,
+            }],
+            playback_speed: 1.0,
+            aspect_ratio: AspectRatioPreset::Original,
+            text_overlays: Vec::new(),
+            fade_in_sec: 0.0,
+            fade_out_sec: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 0.0,
+                muted: false,
+            }],
+            discord_preset: None,
+            export_gif: false,
+            subclip_from_session: false,
+            discord_webhook_url: None,
+        };
+        let muted_graph = build_advanced_filter_graph(&req, &probed)?;
+        assert!(!muted_graph.has_audio);
+        assert!(!muted_graph.filter_complex.contains("[aout]"));
+
+        req.track_mix[0].volume = 4.5;
+        let boost_graph = build_advanced_filter_graph(&req, &probed)?;
+        assert!(boost_graph.has_audio);
+        assert!(boost_graph.filter_complex.contains("volume=4.500"));
+        assert!(boost_graph.filter_complex.contains("alimiter=limit=0.98:attack=1:release=25:level=disabled"));
+        Ok(())
+    }
+
+    #[test]
+    fn fast_trim_strips_audio_when_muted_and_applies_boost_on_edited_clip() -> Result<(), String> {
+        if std::env::var_os("CI").is_some() {
+            return Ok(());
+        }
+        let Ok(ffmpeg) = resolve_sidecar_binary("ffmpeg") else {
+            return Ok(());
+        };
+        if fs::metadata(&ffmpeg).map_or(0, |m| m.len()) < 100_000 {
+            return Ok(());
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("ikoch_audio_edit_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+        let src = temp_dir.join("edited_single.mp4");
+
+        let gen = hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30:duration=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=4",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-metadata:s:a:0",
+                "handler_name=Mixed Audio",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&src)
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(gen.status.success());
+
+        // 1) Mute / volume 0 -> audio stream must be completely removed (-an).
+        let muted_out = temp_dir.join("muted.mp4");
+        run_fast_trim(&TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src.clone(),
+            output_path: muted_out.clone(),
+            start_sec: 0.2,
+            end_sec: 2.2,
+            audio_mode: TrimAudioExportMode::MixToSingleTrack,
+            game_volume: 0.0,
+            mic_volume: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 0.0,
+                muted: true,
+            }],
+        })?;
+        let muted_probed = probe_media_streams(&muted_out)?;
+        assert!(
+            muted_probed.audio_streams.is_empty(),
+            "Muted trim must remove audio stream (-an), got {:?}",
+            muted_probed.audio_streams.len()
+        );
+
+        // 2) Boost 3.5x on single-track edited clip -> audio stream preserved and audible.
+        let boost_out = temp_dir.join("boosted.mp4");
+        run_fast_trim(&TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src,
+            output_path: boost_out.clone(),
+            start_sec: 0.2,
+            end_sec: 2.2,
+            audio_mode: TrimAudioExportMode::MixToSingleTrack,
+            game_volume: 3.5,
+            mic_volume: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 3.5,
+                muted: false,
+            }],
+        })?;
+        let boost_probed = probe_media_streams(&boost_out)?;
+        assert_eq!(boost_probed.audio_streams.len(), 1);
+        assert_eq!(boost_probed.audio_streams[0].track_kind, TrackKind::AudioMixed);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    fn measure_mean_volume_db(ffmpeg: &Path, media_path: &Path) -> Result<f64, String> {
+        let out = hidden_cmd(ffmpeg)
+            .args(["-hide_banner", "-i"])
+            .arg(media_path)
+            .args(["-vn", "-af", "volumedetect", "-f", "null", "-"])
+            .output()
+            .map_err(|e| format!("Failed to run volumedetect: {e}"))?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for line in stderr.lines() {
+            if let Some(rest) = line.split("mean_volume:").nth(1) {
+                let db_str = rest.trim().trim_end_matches("dB").trim();
+                if let Ok(db) = db_str.parse::<f64>() {
+                    return Ok(db);
+                }
+            }
+        }
+        Err(format!("mean_volume not found in volumedetect output: {stderr}"))
+    }
+
+    #[test]
+    fn fast_trim_and_export_500_percent_boosts_mean_volume_by_volumedetect() -> Result<(), String> {
+        if std::env::var_os("CI").is_some() {
+            return Ok(());
+        }
+        let Ok(ffmpeg) = resolve_sidecar_binary("ffmpeg") else {
+            return Ok(());
+        };
+        if fs::metadata(&ffmpeg).map_or(0, |m| m.len()) < 100_000 {
+            return Ok(());
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("ikoch_boost_db_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+        let src = temp_dir.join("quiet_edited.mp4");
+
+        // Quiet -23 dBFS tone so 5x boost (+14 dB) stays well below clipping and is clearly measurable.
+        let gen = hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30:duration=3",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=3",
+                "-af",
+                "volume=0.1",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-metadata:s:a:0",
+                "handler_name=Mixed Audio",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&src)
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(gen.status.success());
+
+        let trim_1x = temp_dir.join("trim_1x.mp4");
+        run_fast_trim(&TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src.clone(),
+            output_path: trim_1x.clone(),
+            start_sec: 0.2,
+            end_sec: 2.2,
+            audio_mode: TrimAudioExportMode::MixToSingleTrack,
+            game_volume: 1.0,
+            mic_volume: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 1.0,
+                muted: false,
+            }],
+        })?;
+
+        let trim_5x = temp_dir.join("trim_5x.mp4");
+        run_fast_trim(&TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src.clone(),
+            output_path: trim_5x.clone(),
+            start_sec: 0.2,
+            end_sec: 2.2,
+            audio_mode: TrimAudioExportMode::MixToSingleTrack,
+            game_volume: 5.0,
+            mic_volume: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 5.0,
+                muted: false,
+            }],
+        })?;
+
+        let db_1x = measure_mean_volume_db(&ffmpeg, &trim_1x)?;
+        let db_5x = measure_mean_volume_db(&ffmpeg, &trim_5x)?;
+        let delta_trim = db_5x - db_1x;
+        assert!(
+            delta_trim >= 10.0,
+            "Expected 500% fast_trim boost >= +10 dB over 100%, got 1x={db_1x:.1} dB, 5x={db_5x:.1} dB (delta={delta_trim:.1} dB)"
+        );
+
+        let exp_5x = temp_dir.join("export_5x.mp4");
+        run_advanced_export(&AdvancedExportRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src,
+            output_path: exp_5x.clone(),
+            segments: vec![SegmentRange {
+                start_sec: 0.2,
+                end_sec: 2.2,
+            }],
+            playback_speed: 1.0,
+            aspect_ratio: AspectRatioPreset::Original,
+            text_overlays: Vec::new(),
+            fade_in_sec: 0.0,
+            fade_out_sec: 0.0,
+            track_mix: vec![TrackMixSpec {
+                kind: TrackKind::AudioMixed,
+                volume: 5.0,
+                muted: false,
+            }],
+            discord_preset: None,
+            export_gif: false,
+            subclip_from_session: false,
+            discord_webhook_url: None,
+        })?;
+        let db_exp_5x = measure_mean_volume_db(&ffmpeg, &exp_5x)?;
+        let delta_exp = db_exp_5x - db_1x;
+        assert!(
+            delta_exp >= 10.0,
+            "Expected 500% advanced export boost >= +10 dB over 100%, got 1x={db_1x:.1} dB, export5x={db_exp_5x:.1} dB (delta={delta_exp:.1} dB)"
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
         Ok(())
