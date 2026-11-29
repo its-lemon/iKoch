@@ -244,7 +244,7 @@ pub fn generate_thumbnail_jpg(
     let output = hidden_cmd(&ffmpeg)
         .args(["-y", "-hide_banner", "-loglevel", "error", "-ss", &ts_arg, "-i"])
         .arg(video_path)
-        .args(["-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3"])
+        .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5"])
         .arg(output_jpg)
         .output()
         .map_err(|e| format!("Failed to launch ffmpeg thumbnail: {e}"))?;

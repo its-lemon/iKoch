@@ -138,6 +138,8 @@ export function LibraryView({
   const [hoveredCardPath, setHoveredCardPath] = useState<string | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const hoverVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState(36);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -275,6 +277,32 @@ export function LibraryView({
 
     return filtered;
   }, [clips, kindTab, gameFilter, searchQuery, sortOrder]);
+
+  useEffect(() => {
+    setVisibleCount(36);
+  }, [searchQuery, gameFilter, kindTab, sortOrder]);
+
+  const visibleClips = useMemo(
+    () => filteredClips.slice(0, visibleCount),
+    [filteredClips, visibleCount]
+  );
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    const root = gridContainerRef.current;
+    if (!sentinel || !root || visibleCount >= filteredClips.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((n) => Math.min(filteredClips.length, n + 36));
+        }
+      },
+      { root, rootMargin: "320px 0px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [filteredClips.length, visibleCount]);
 
   const handleCopyForDiscord = async (clip: ClipMetadata) => {
     try {
@@ -473,7 +501,7 @@ export function LibraryView({
           scrollTopRef.current = e.currentTarget.scrollTop;
           if (contextMenu) setContextMenu(null);
         }}
-        className="flex-1 overflow-y-auto p-6"
+        className="library-scroll-stable flex-1 overflow-y-auto p-6"
       >
         {filteredClips.length === 0 ? (
           <div className="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.02] p-8 text-center">
@@ -506,6 +534,7 @@ export function LibraryView({
             </div>
           </div>
         ) : (
+          <>
           <div
             className={`grid grid-cols-1 gap-5 ${
               gridColumns === 2
@@ -519,7 +548,7 @@ export function LibraryView({
                       : "md:grid-cols-2 xl:grid-cols-3"
             }`}
           >
-            {filteredClips.map((clip) => {
+            {visibleClips.map((clip) => {
               const thumbSrc =
                 clip.thumbnail_path || generatedThumbs[clip.file_path] || null;
               const isHovered = hoveredCardPath === clip.file_path;
@@ -539,7 +568,7 @@ export function LibraryView({
                     hoverTimerRef.current = window.setTimeout(() => {
                       hoverTimerRef.current = null;
                       setHoveredCardPath(path);
-                    }, 150);
+                    }, 240);
                   }}
                   onMouseLeave={() => {
                     if (hoverTimerRef.current !== null) {
@@ -566,7 +595,7 @@ export function LibraryView({
                       confirmDelete: false,
                     });
                   }}
-                  className="group flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-card,rgba(255,255,255,0.03))] ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition duration-200 hover:-translate-y-0.5 hover:ring-[rgb(var(--accent-rgb)/0.55)] hover:shadow-[0_18px_40px_rgba(0,0,0,0.55)]"
+                  className="clip-card-perf group flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-card,rgba(255,255,255,0.03))] ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition-colors duration-150 hover:ring-[rgb(var(--accent-rgb)/0.55)]"
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
@@ -581,7 +610,8 @@ export function LibraryView({
                         )}
                         alt={clip.title}
                         loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                        decoding="async"
+                        className="h-full w-full object-cover"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black">
@@ -609,18 +639,18 @@ export function LibraryView({
                     {/* Top-left Status Badges */}
                     <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5">
                       {clip.kind === "session" && (
-                        <span className="rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow">
+                        <span className="rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                           {t.library.sessionBadge}
                         </span>
                       )}
                       {clip.favorite && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950">
                           <Star className="h-2.5 w-2.5 fill-current" />
                         </span>
                       )}
                       {clip.is_edited && (
                         <span
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950"
                           title={t.library.editedHint}
                         >
                           <Scissors className="h-2.5 w-2.5" />
@@ -629,7 +659,7 @@ export function LibraryView({
                     </div>
 
                     {clip.markers.length > 0 && (
-                      <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
+                      <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                         <Bookmark className="h-2.5 w-2.5 fill-current" />
                         {clip.markers.length}
                       </div>
@@ -638,12 +668,12 @@ export function LibraryView({
                     {/* Hover Floating Quick Actions Bar */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-x-3 bottom-9 flex translate-y-1 items-center justify-center gap-1.5 opacity-0 transition duration-200 group-hover:translate-y-0 group-hover:opacity-100"
+                      className="absolute inset-x-3 bottom-9 flex items-center justify-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenEditor(clip)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-[var(--accent-hover)]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         {t.library.editBtn}
@@ -653,10 +683,10 @@ export function LibraryView({
                         type="button"
                         onClick={() => void handleCopyForDiscord(clip)}
                         title={t.library.copyHint}
-                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                           isCopied
                             ? "bg-emerald-600 text-white"
-                            : "bg-black/75 text-slate-100 hover:bg-emerald-600 hover:text-white"
+                            : "bg-black/80 text-slate-100 hover:bg-emerald-600 hover:text-white"
                         }`}
                       >
                         {isCopied ? (
@@ -673,10 +703,10 @@ export function LibraryView({
                         title={
                           clip.favorite ? t.library.favRemove : t.library.favAdd
                         }
-                        className={`rounded-xl p-1.5 shadow-lg backdrop-blur-md transition ${
+                        className={`rounded-xl p-1.5 transition-colors ${
                           clip.favorite
                             ? "bg-amber-500 text-slate-950"
-                            : "bg-black/75 text-slate-200 hover:bg-amber-500 hover:text-slate-950"
+                            : "bg-black/80 text-slate-200 hover:bg-amber-500 hover:text-slate-950"
                         }`}
                       >
                         <Star
@@ -821,6 +851,10 @@ export function LibraryView({
               );
             })}
           </div>
+          {visibleCount < filteredClips.length && (
+            <div ref={loadMoreSentinelRef} className="h-10 w-full" />
+          )}
+          </>
         )}
       </div>
 

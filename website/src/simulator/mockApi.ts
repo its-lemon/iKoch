@@ -360,7 +360,10 @@ function buildDemoPeaks(buckets: number, seed: number): number[] {
   return peaks;
 }
 
-export function toAssetUrl(filePath: string): string {
+export function toAssetUrl(
+  filePath: string,
+  _cacheBuster?: string | number
+): string {
   return filePath;
 }
 
