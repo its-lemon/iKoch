@@ -619,7 +619,7 @@ export function LibraryView({
                       </div>
                     )}
 
-                    {isHovered && (
+                    {isHovered && !clip.file_path.startsWith("demo://") && (
                       <video
                         ref={hoverVideoRef}
                         key={`${clip.file_path}-${clip.file_size_bytes}`}

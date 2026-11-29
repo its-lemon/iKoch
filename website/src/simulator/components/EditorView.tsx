@@ -351,6 +351,9 @@ export function EditorView({
 
           const readyPromises: Promise<void>[] = [];
           for (const wf of playable) {
+            if (wf.stem_audio_path.startsWith("demo://")) {
+              continue;
+            }
             const audio = new Audio();
             audio.crossOrigin = "anonymous";
             audio.preload = "auto";
@@ -1128,8 +1131,15 @@ export function EditorView({
             }`}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
-              {!isReplacing && (
-                <video
+              {!isReplacing &&
+                (clip.file_path.startsWith("demo://") ? (
+                  <img
+                    src={toAssetUrl(clip.thumbnail_path || clip.file_path)}
+                    alt={clip.title}
+                    className="h-full w-full object-contain"
+                  />
+                ) : (
+                  <video
                   key={`${clip.file_path}-${mediaReloadNonce}`}
                   ref={videoRef}
                   preload="auto"
@@ -1212,7 +1222,7 @@ export function EditorView({
                   onDoubleClick={() => void toggleFullscreen()}
                   className="h-full w-full cursor-pointer object-contain"
                 />
-              )}
+                ))}
             </div>
 
             {/* Unified YouTube/Medal Bottom Control Bar */}

@@ -360,10 +360,104 @@ function buildDemoPeaks(buckets: number, seed: number): number[] {
   return peaks;
 }
 
+function buildDemoThumbnailSvg(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  let bg1 = "#0a0f1e";
+  let bg2 = "#151d36";
+  let accent = "#4f6ef7";
+  let accent2 = "#22d3ee";
+  let tag = "IKOCH REPLAY";
+  let sub = "1080p • 60 FPS";
+
+  if (lower.includes("cs2")) {
+    bg1 = "#1a130b";
+    bg2 = "#2b1c0e";
+    accent = "#f59e0b";
+    accent2 = "#fb923c";
+    tag = "COUNTER-STRIKE 2";
+    sub = "MIRAGE • A SITE";
+  } else if (lower.includes("valorant")) {
+    bg1 = "#160a12";
+    bg2 = "#29101d";
+    accent = "#f43f5e";
+    accent2 = "#38bdf8";
+    tag = "VALORANT";
+    sub = "ASCENT • CLUTCH";
+  } else if (lower.includes("apex")) {
+    bg1 = "#0a141d";
+    bg2 = "#132636";
+    accent = "#06b6d4";
+    accent2 = "#f97316";
+    tag = "APEX LEGENDS";
+    sub = "WORLD'S EDGE • 120 FPS";
+  } else if (lower.includes("elden")) {
+    bg1 = "#120d09";
+    bg2 = "#261910";
+    accent = "#eab308";
+    accent2 = "#dc2626";
+    tag = "ELDEN RING";
+    sub = "HALIGTREE • BOSS";
+  } else if (lower.includes("session")) {
+    bg1 = "#110d20";
+    bg2 = "#1f1538";
+    accent = "#8b5cf6";
+    accent2 = "#38bdf8";
+    tag = "SESSION";
+    sub = "F10 RECORDING";
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270" width="480" height="270">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${bg1}"/>
+      <stop offset="100%" stop-color="${bg2}"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="52%" cy="46%" r="55%">
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="${accent}" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="${accent}" stop-opacity="0"/>
+      <stop offset="50%" stop-color="${accent2}" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="${accent}" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="270" fill="url(#bg)"/>
+  <rect width="480" height="270" fill="url(#glow)"/>
+  <g stroke="rgba(255,255,255,0.05)" stroke-width="1">
+    <line x1="0" y1="68" x2="480" y2="68"/>
+    <line x1="0" y1="135" x2="480" y2="135"/>
+    <line x1="0" y1="202" x2="480" y2="202"/>
+    <line x1="120" y1="0" x2="120" y2="270"/>
+    <line x1="240" y1="0" x2="240" y2="270"/>
+    <line x1="360" y1="0" x2="360" y2="270"/>
+  </g>
+  <polygon points="0,270 140,158 265,212 375,142 480,220 480,270" fill="rgba(0,0,0,0.38)"/>
+  <rect x="0" y="164" width="480" height="1.5" fill="url(#horizon)"/>
+  <circle cx="240" cy="135" r="34" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.5"/>
+  <circle cx="240" cy="135" r="4" fill="${accent2}"/>
+  <g stroke="${accent2}" stroke-width="1.5" stroke-linecap="round" opacity="0.85">
+    <line x1="240" y1="112" x2="240" y2="124"/>
+    <line x1="240" y1="146" x2="240" y2="158"/>
+    <line x1="217" y1="135" x2="229" y2="135"/>
+    <line x1="251" y1="135" x2="263" y2="135"/>
+  </g>
+  <rect x="20" y="20" width="136" height="22" rx="6" fill="rgba(0,0,0,0.52)" stroke="rgba(255,255,255,0.12)"/>
+  <circle cx="32" cy="31" r="3.5" fill="${accent}"/>
+  <text x="42" y="34.5" fill="#f8fafc" font-family="system-ui, -apple-system, sans-serif" font-size="10" font-weight="700" letter-spacing="0.6">${tag}</text>
+  <text x="240" y="204" text-anchor="middle" fill="rgba(248,250,252,0.72)" font-family="ui-monospace, monospace" font-size="10" font-weight="600" letter-spacing="1.4">${sub}</text>
+</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export function toAssetUrl(
   filePath: string,
   _cacheBuster?: string | number
 ): string {
+  if (filePath.startsWith("demo://")) {
+    return buildDemoThumbnailSvg(filePath);
+  }
   return filePath;
 }
 
