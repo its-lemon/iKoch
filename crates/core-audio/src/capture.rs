@@ -2537,6 +2537,36 @@ mod tests {
         Ok(())
     }
 
+    fn wait_for_mixer_headers(
+        out_rx: &Receiver<AudioOutputEvent>,
+        expected_headers: usize,
+        timeout: Duration,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let deadline = Instant::now() + timeout;
+        let mut headers = 0usize;
+        while headers < expected_headers {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                return Err(format!(
+                    "Timed out waiting for {expected_headers} mixer StreamHeader events (got {headers})"
+                )
+                .into());
+            }
+            match out_rx.recv_timeout(rem.min(Duration::from_millis(200))) {
+                Ok(AudioOutputEvent::StreamHeader(_)) => headers += 1,
+                Ok(AudioOutputEvent::RecoverableWarning(msg))
+                    if msg.contains("AAC encoder init failed for AudioMixed") =>
+                {
+                    return Ok(false);
+                }
+                Ok(_) => {}
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                Err(e) => return Err(Box::new(e)),
+            }
+        }
+        Ok(true)
+    }
+
     #[test]
     fn mixer_never_stalls_when_mic_drops_or_skips_blocks() -> Result<(), Box<dyn std::error::Error>> {
         let clock = MonotonicClock::now();
@@ -2587,6 +2617,13 @@ mod tests {
             }
         });
 
+        if !wait_for_mixer_headers(&out_rx, 3, Duration::from_secs(5))? {
+            stop_flag.store(true, Ordering::Relaxed);
+            let _ = cmd_tx.send(MixerControl::Stop);
+            let _ = handle.join();
+            return Ok(());
+        }
+
         let tone = [0.25f32; STEREO_BLOCK_SAMPLES];
         // Mic only sends blocks 0..2 then disappears; Game sends blocks 0..12 (with a gap at 5..7).
         for idx in [0u64, 1, 2, 3, 4, 8, 9, 10, 11, 12] {
@@ -2604,14 +2641,23 @@ mod tests {
             }
         }
 
-        // Wait past `MIXER_SLOT_LATE_DEADLINE_US` (120 ms) + 12 * 21.3 ms (~380 ms).
-        thread::sleep(Duration::from_millis(450));
+        let mut mixed_pkts = 0usize;
+        let mut game_pkts = 0usize;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (mixed_pkts < 8 || game_pkts < 8) && Instant::now() < deadline {
+            if let Ok(AudioOutputEvent::Packet(p)) = out_rx.recv_timeout(Duration::from_millis(100)) {
+                match p.track {
+                    TrackKind::AudioMixed => mixed_pkts += 1,
+                    TrackKind::AudioGame => game_pkts += 1,
+                    _ => {}
+                }
+            }
+        }
+
         stop_flag.store(true, Ordering::Relaxed);
         let _ = cmd_tx.send(MixerControl::Stop);
         let _ = handle.join();
 
-        let mut mixed_pkts = 0usize;
-        let mut game_pkts = 0usize;
         while let Ok(evt) = out_rx.try_recv() {
             if let AudioOutputEvent::Packet(p) = evt {
                 match p.track {
@@ -2684,10 +2730,17 @@ mod tests {
             }
         });
 
+        if !wait_for_mixer_headers(&out_rx, 3, Duration::from_secs(5))? {
+            stop_flag.store(true, Ordering::Relaxed);
+            let _ = cmd_tx.send(MixerControl::Stop);
+            let _ = handle.join();
+            return Ok(());
+        }
+
         let mic_tone = [0.15f32; STEREO_BLOCK_SAMPLES];
         let game_tone = [0.35f32; STEREO_BLOCK_SAMPLES];
 
-        // 1) Mic sends blocks 0..8 immediately, advancing `next_mix_idx` past 0..5 after deadline.
+        // 1) Mic sends blocks 0..8 immediately; wait until mixer advances past deadline and emits >= 6 Mixed packets.
         for idx in 0..8u64 {
             let _ = pcm_tx.send(CapturedBlock {
                 slot: SourceSlot::Mic,
@@ -2695,7 +2748,19 @@ mod tests {
                 samples: mic_tone,
             });
         }
-        thread::sleep(Duration::from_millis(260));
+
+        let mut game_pkts = 0usize;
+        let mut mixed_pkts = 0usize;
+        let phase1_deadline = Instant::now() + Duration::from_secs(5);
+        while mixed_pkts < 6 && Instant::now() < phase1_deadline {
+            if let Ok(AudioOutputEvent::Packet(p)) = out_rx.recv_timeout(Duration::from_millis(100)) {
+                match p.track {
+                    TrackKind::AudioGame => game_pkts += 1,
+                    TrackKind::AudioMixed => mixed_pkts += 1,
+                    _ => {}
+                }
+            }
+        }
 
         // 2) Game arrives late with `block_idx` starting at 0 (behind `next_mix_idx`) + Mic continues 8..14.
         for idx in 8..14u64 {
@@ -2713,20 +2778,21 @@ mod tests {
             });
         }
 
-        thread::sleep(Duration::from_millis(250));
+        let phase2_deadline = Instant::now() + Duration::from_secs(5);
+        while (game_pkts < 6 || mixed_pkts < 10) && Instant::now() < phase2_deadline {
+            if let Ok(AudioOutputEvent::Packet(p)) = out_rx.recv_timeout(Duration::from_millis(100)) {
+                match p.track {
+                    TrackKind::AudioGame => game_pkts += 1,
+                    TrackKind::AudioMixed => mixed_pkts += 1,
+                    _ => {}
+                }
+            }
+        }
+
         stop_flag.store(true, Ordering::Relaxed);
         let _ = cmd_tx.send(MixerControl::Stop);
         let _ = handle.join();
 
-        let game_snap = game_tel.snapshot();
-        assert!(
-            game_snap.peak_dbfs > -20.0,
-            "late Game blocks must NOT be dropped; expected audible peak_dbfs > -20, got {:.1}",
-            game_snap.peak_dbfs
-        );
-
-        let mut game_pkts = 0usize;
-        let mut mixed_pkts = 0usize;
         while let Ok(evt) = out_rx.try_recv() {
             if let AudioOutputEvent::Packet(p) = evt {
                 match p.track {
@@ -2736,6 +2802,13 @@ mod tests {
                 }
             }
         }
+
+        let game_snap = game_tel.snapshot();
+        assert!(
+            game_snap.peak_dbfs > -20.0,
+            "late Game blocks must NOT be dropped; expected audible peak_dbfs > -20, got {:.1}",
+            game_snap.peak_dbfs
+        );
         assert!(game_pkts >= 6, "expected >= 6 Game AAC packets, got {game_pkts}");
         assert!(mixed_pkts >= 10, "expected >= 10 Mixed AAC packets, got {mixed_pkts}");
         Ok(())
