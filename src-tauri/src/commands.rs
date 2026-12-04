@@ -498,7 +498,9 @@ pub fn clear_editor_cache_now(state: State<'_, AppState>) -> (usize, u64) {
 #[tauri::command]
 pub async fn pick_audio_file() -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let script = r#"
+        #[cfg(windows)]
+        {
+            let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
 $dlg.Title = 'Select Notification Sound'
@@ -509,19 +511,43 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     Write-Output $dlg.FileName
 }
 "#;
-        let out = Command::new("powershell")
-            .creation_flags(0x0800_0000)
-            .args(["-NoProfile", "-STA", "-Command", script])
-            .output()
-            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
-        if !out.status.success() {
-            return Ok(None);
+            let out = Command::new("powershell")
+                .creation_flags(0x0800_0000)
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .output()
+                .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if path.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(path))
+            }
         }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if path.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(path))
+        #[cfg(not(windows))]
+        {
+            let Ok(out) = Command::new("zenity")
+                .args([
+                    "--file-selection",
+                    "--title=Select Notification Sound",
+                    "--file-filter=Audio Files | *.wav *.mp3 *.ogg *.flac",
+                    "--file-filter=All Files | *",
+                ])
+                .output()
+            else {
+                return Ok(None);
+            };
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if path.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(path))
+            }
         }
     })
     .await

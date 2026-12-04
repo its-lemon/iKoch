@@ -1,13 +1,17 @@
 //! GitHub Releases auto-updater using built-in Windows `curl.exe` (`CREATE_NO_WINDOW`).
 
+#[cfg(windows)]
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::fs;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+#[cfg(windows)]
 use std::path::PathBuf;
 use std::process::Command;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Manager;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
