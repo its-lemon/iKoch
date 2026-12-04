@@ -356,7 +356,7 @@ impl GsrBackend {
 
     /// Reads the live resident memory (`VmRSS`) of the `gpu-screen-recorder` replay process in bytes.
     #[must_use]
-    pub fn replay_memory_bytes(&self) -> u64 {
+    pub fn replay_memory_bytes(&self) -> usize {
         let Some(child) = self.replay_child.as_ref() else {
             return 0;
         };
@@ -370,7 +370,7 @@ impl GsrBackend {
                 .and_then(|rest| rest.split_whitespace().next())
                 .and_then(|kb_str| kb_str.parse::<u64>().ok())
             {
-                return kb.saturating_mul(1024);
+                return usize::try_from(kb.saturating_mul(1024)).unwrap_or(usize::MAX);
             }
         }
         0
