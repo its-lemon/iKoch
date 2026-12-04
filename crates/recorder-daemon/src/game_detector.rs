@@ -562,17 +562,35 @@ fn probe_foreground_game(cfg: &GameDetectionConfig) -> Option<DetectedGameInfo> 
         }
     }
 
-    // Wayland / headless fallback: scan `/proc` via `sysinfo` for known or whitelisted games.
-    if let Ok(mut sys) = System::new_all() {
-        sys.refresh_processes(ProcessesToUpdate::All, true);
-        for (pid, proc_info) in sys.processes() {
-            let exe_name = proc_info.name().to_string_lossy().into_owned();
+    // Wayland / headless fallback: scan `/proc` directly for known or whitelisted games.
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Some(pid_str) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(pid) = pid_str.parse::<u32>() else {
+                continue;
+            };
+            let proc_dir = entry.path();
+            let exe_path = std::fs::read_link(proc_dir.join("exe")).ok();
+            let exe_name = exe_path
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    std::fs::read_to_string(proc_dir.join("comm"))
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                })
+                .unwrap_or_default();
+            if exe_name.is_empty() {
+                continue;
+            }
             if classify_executable(&exe_name, false, cfg).is_some() {
-                let pid_u32 = pid.as_u32();
-                let exe_path = proc_info.exe().map(Path::to_path_buf);
                 let display_name = resolve_human_game_name(exe_path.as_deref(), &exe_name, "");
                 return Some(DetectedGameInfo {
-                    process_id: pid_u32,
+                    process_id: pid,
                     executable_name: exe_name,
                     display_name,
                     window_title: String::new(),
