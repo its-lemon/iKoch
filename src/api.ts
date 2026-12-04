@@ -1,5 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type {
+  ActiveAudioAppInfo,
   AdvancedExportRequest,
   AppSettings,
   AudioDeviceInfo,
@@ -16,11 +17,21 @@ import type {
   RecorderCommand,
   SoundNotificationKind,
   TrimRequest,
+  UpdateInfo,
+  VideoCodec,
   WindowInfo,
 } from "./types";
 
-export function toAssetUrl(filePath: string): string {
-  return convertFileSrc(filePath);
+export function toAssetUrl(
+  filePath: string,
+  cacheBuster?: string | number
+): string {
+  const url = convertFileSrc(filePath);
+  if (cacheBuster === undefined || cacheBuster === "") {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(String(cacheBuster))}`;
 }
 
 export const api = {
@@ -45,6 +56,9 @@ export const api = {
 
   listAudioInputDevices: () =>
     invoke<AudioDeviceInfo[]>("list_audio_input_devices"),
+
+  listActiveAudioApps: () =>
+    invoke<ActiveAudioAppInfo[]>("list_active_audio_apps"),
 
   sendRecorderCommand: (command: RecorderCommand) =>
     invoke<void>("send_recorder_command", { command }),
@@ -93,11 +107,17 @@ export const api = {
   fastTrimClip: (req: TrimRequest) =>
     invoke<string>("fast_trim_clip", { req }),
 
+  replaceClipFastTrim: (req: TrimRequest) =>
+    invoke<ClipMetadata>("replace_clip_fast_trim", { req }),
+
   compressClipForDiscord: (req: DiscordCompressRequest, durationSec: number) =>
     invoke<string>("compress_clip_for_discord", { req, durationSec }),
 
   exportAdvancedClip: (req: AdvancedExportRequest) =>
     invoke<string>("export_advanced_clip", { req }),
+
+  replaceClipAdvanced: (req: AdvancedExportRequest) =>
+    invoke<ClipMetadata>("replace_clip_advanced", { req }),
 
   copyClipToClipboard: (path: string) =>
     invoke<void>("copy_clip_to_clipboard", { path }),
@@ -123,4 +143,19 @@ export const api = {
 
   clearEditorCacheNow: () =>
     invoke<[number, number]>("clear_editor_cache_now"),
+
+  pickAudioFile: () => invoke<string | null>("pick_audio_file"),
+
+  getSupportedCodecs: () => invoke<VideoCodec[]>("get_supported_codecs"),
+
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+
+  downloadAndInstallUpdate: (
+    downloadUrl: string,
+    installerName?: string | null
+  ) =>
+    invoke<void>("download_and_install_update", {
+      downloadUrl,
+      installerName: installerName ?? null,
+    }),
 };

@@ -5,15 +5,53 @@
 //! `Clips/` / `Sessions/` output paths, `.json` sidecar metadata, hotkeys, and storage quotas.
 
 use core_types::{CaptureTarget, VideoCodec};
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::AppSettings;
+
+/// Strips AppImage runtime library overrides so system tools (`gpu-screen-recorder`, `ffmpeg`,
+/// `pactl`, `wpctl`) do not load incompatible bundled `.AppImage` shared libraries.
+pub fn clean_appimage_env(cmd: &mut Command) {
+    let appdir = std::env::var("APPDIR").ok().filter(|s| !s.is_empty());
+    if let Ok(orig_ld) = std::env::var("APPIMAGE_ORIGINAL_LD_LIBRARY_PATH") {
+        if orig_ld.trim().is_empty() {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        } else {
+            cmd.env("LD_LIBRARY_PATH", orig_ld);
+        }
+    } else if let (Some(ref dir), Ok(cur_ld)) = (&appdir, std::env::var("LD_LIBRARY_PATH")) {
+        let filtered: Vec<&str> = cur_ld
+            .split(':')
+            .filter(|seg| !seg.is_empty() && !seg.starts_with(dir.as_str()))
+            .collect();
+        if filtered.is_empty() {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        } else {
+            cmd.env("LD_LIBRARY_PATH", filtered.join(":"));
+        }
+    }
+    if let Some(ref dir) = appdir {
+        for var in [
+            "QT_PLUGIN_PATH",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GIO_EXTRA_MODULES",
+            "GTK_PATH",
+        ] {
+            if std::env::var(var).is_ok_and(|v| v.contains(dir.as_str())) {
+                cmd.env_remove(var);
+            }
+        }
+    }
+}
 
 /// Checks whether `gpu-screen-recorder` exists as an executable in `PATH`.
 #[must_use]
@@ -25,7 +63,9 @@ pub fn is_gpu_screen_recorder_available() -> bool {
 }
 
 fn send_signal(pid: u32, sig: &str) -> Result<(), String> {
-    let status = Command::new("kill")
+    let mut cmd = Command::new("kill");
+    clean_appimage_env(&mut cmd);
+    let status = cmd
         .args([sig, &pid.to_string()])
         .status()
         .map_err(|e| format!("Failed to invoke kill {sig} {pid}: {e}"))?;
@@ -33,6 +73,61 @@ fn send_signal(pid: u32, sig: &str) -> Result<(), String> {
         return Err(format!("kill {sig} {pid} exited with {status}"));
     }
     Ok(())
+}
+
+fn has_audio_endpoint(is_input: bool) -> bool {
+    let pactl_cmd = if is_input {
+        "get-default-source"
+    } else {
+        "get-default-sink"
+    };
+    let mut cmd = Command::new("pactl");
+    clean_appimage_env(&mut cmd);
+    if let Ok(out) = cmd.arg(pactl_cmd).output() {
+        if out.status.success() {
+            let name = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+            return !name.is_empty() && !name.contains("auto_null") && name != "@default_sink@" && name != "@default_source@";
+        }
+    }
+
+    let wpctl_target = if is_input {
+        "@DEFAULT_AUDIO_SOURCE@"
+    } else {
+        "@DEFAULT_AUDIO_SINK@"
+    };
+    let mut wp = Command::new("wpctl");
+    clean_appimage_env(&mut wp);
+    if let Ok(out) = wp.args(["inspect", wpctl_target]).output() {
+        return out.status.success();
+    }
+
+    // If neither pactl nor wpctl is present, allow default_output safely (skip mic if uncertain).
+    !is_input
+}
+
+fn spawn_stderr_reader(stderr: ChildStderr, label: &'static str, tail: Arc<Mutex<Vec<String>>>) {
+    let _ = thread::Builder::new()
+        .name(format!("ikoch-gsr-stderr-{label}"))
+        .spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim().to_string();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.contains("error") || lower.contains("failed") || lower.contains("fatal") {
+                    error!("[gsr {label}] {trimmed}");
+                } else {
+                    warn!("[gsr {label}] {trimmed}");
+                }
+                let mut guard = tail.lock();
+                if guard.len() >= 10 {
+                    guard.remove(0);
+                }
+                guard.push(trimmed);
+            }
+        });
 }
 
 fn move_file_cross_fs(src: &Path, dst: &Path) -> Result<u64, String> {
@@ -67,7 +162,12 @@ fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
     }
 }
 
-fn build_gsr_common_args(target: &CaptureTarget, settings: &AppSettings) -> Vec<String> {
+fn build_gsr_common_args_with_audio(
+    target: &CaptureTarget,
+    settings: &AppSettings,
+    has_output: bool,
+    has_input: bool,
+) -> Vec<String> {
     let mut args = vec![
         "-w".to_string(),
         resolve_gsr_window_arg(target),
@@ -82,28 +182,51 @@ fn build_gsr_common_args(target: &CaptureTarget, settings: &AppSettings) -> Vec<
         },
         "-restore-portal-session".to_string(),
         "yes".to_string(),
+        "-fallback-cpu-encoding".to_string(),
+        "yes".to_string(),
     ];
 
-    if settings.audio.game_enabled && settings.audio.mic_enabled {
+    let want_game = settings.audio.game_enabled && has_output;
+    let want_mic = settings.audio.mic_enabled && has_input;
+
+    if want_game && want_mic {
         args.extend(["-a".to_string(), "default_output|default_input".to_string()]);
         if settings.audio.separate_tracks {
             args.extend(["-a".to_string(), "default_output".to_string()]);
             args.extend(["-a".to_string(), "default_input".to_string()]);
         }
-    } else if settings.audio.game_enabled {
+    } else if want_game {
         args.extend(["-a".to_string(), "default_output".to_string()]);
-    } else if settings.audio.mic_enabled {
+    } else if want_mic {
         args.extend(["-a".to_string(), "default_input".to_string()]);
     }
 
     args
 }
 
+fn build_gsr_common_args(target: &CaptureTarget, settings: &AppSettings) -> Vec<String> {
+    let has_output = if settings.audio.game_enabled {
+        has_audio_endpoint(false)
+    } else {
+        false
+    };
+    let has_input = if settings.audio.mic_enabled {
+        has_audio_endpoint(true)
+    } else {
+        false
+    };
+    build_gsr_common_args_with_audio(target, settings, has_output, has_input)
+}
+
 /// Manages `gpu-screen-recorder` replay buffer and session recording processes on Linux.
 pub struct GsrBackend {
     replay_staging_dir: PathBuf,
     replay_child: Option<Child>,
+    replay_started_at: Option<Instant>,
+    replay_duration_secs: f64,
+    replay_stderr_tail: Arc<Mutex<Vec<String>>>,
     session_child: Option<(Child, PathBuf, Instant)>,
+    session_stderr_tail: Arc<Mutex<Vec<String>>>,
 }
 
 impl GsrBackend {
@@ -115,7 +238,11 @@ impl GsrBackend {
         Self {
             replay_staging_dir,
             replay_child: None,
+            replay_started_at: None,
+            replay_duration_secs: 30.0,
+            replay_stderr_tail: Arc::new(Mutex::new(Vec::new())),
             session_child: None,
+            session_stderr_tail: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -125,20 +252,69 @@ impl GsrBackend {
     }
 
     #[must_use]
-    pub fn is_replay_running(&mut self) -> bool {
+    pub fn replay_buffer_fill_sec(&self) -> f64 {
+        match (self.replay_child.is_some(), self.replay_started_at) {
+            (true, Some(started)) => started.elapsed().as_secs_f64().min(self.replay_duration_secs),
+            _ => 0.0,
+        }
+    }
+
+    fn format_stderr_tail(tail: &Arc<Mutex<Vec<String>>>) -> String {
+        let guard = tail.lock();
+        if guard.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", guard.join(" | "))
+        }
+    }
+
+    /// Checks whether active `gpu-screen-recorder` child processes exited unexpectedly.
+    pub fn poll_health(&mut self) -> Option<String> {
         if let Some(child) = self.replay_child.as_mut() {
             match child.try_wait() {
-                Ok(None) => return true,
+                Ok(None) => {}
                 Ok(Some(status)) => {
-                    warn!("gpu-screen-recorder replay exited unexpectedly: {status}");
                     self.replay_child = None;
+                    self.replay_started_at = None;
+                    let detail = Self::format_stderr_tail(&self.replay_stderr_tail);
+                    let msg = format!("gpu-screen-recorder replay exited ({status}){detail}");
+                    warn!("{msg}");
+                    return Some(msg);
                 }
-                Err(_) => {
+                Err(err) => {
                     self.replay_child = None;
+                    self.replay_started_at = None;
+                    let msg = format!("gpu-screen-recorder replay wait failed: {err}");
+                    warn!("{msg}");
+                    return Some(msg);
                 }
             }
         }
-        false
+        if let Some((child, _, _)) = self.session_child.as_mut() {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) => {
+                    self.session_child = None;
+                    let detail = Self::format_stderr_tail(&self.session_stderr_tail);
+                    let msg = format!("gpu-screen-recorder session exited ({status}){detail}");
+                    warn!("{msg}");
+                    return Some(msg);
+                }
+                Err(err) => {
+                    self.session_child = None;
+                    let msg = format!("gpu-screen-recorder session wait failed: {err}");
+                    warn!("{msg}");
+                    return Some(msg);
+                }
+            }
+        }
+        None
+    }
+
+    #[must_use]
+    pub fn is_replay_running(&mut self) -> bool {
+        let _ = self.poll_health();
+        self.replay_child.is_some()
     }
 
     /// Starts the `gpu-screen-recorder` circular replay buffer process if not already running.
@@ -153,13 +329,17 @@ impl GsrBackend {
         fs::create_dir_all(&self.replay_staging_dir)
             .map_err(|e| format!("create gsr staging dir failed: {e}"))?;
 
+        let dur_secs = settings.replay_buffer.duration_secs.clamp(15, 300);
         let mut args = build_gsr_common_args(target, settings);
         args.push("-r".to_string());
-        args.push(settings.replay_buffer.duration_secs.clamp(15, 300).to_string());
+        args.push(dur_secs.to_string());
         args.push("-o".to_string());
         args.push(self.replay_staging_dir.to_string_lossy().to_string());
 
-        let child = Command::new("gpu-screen-recorder")
+        self.replay_stderr_tail.lock().clear();
+        let mut cmd = Command::new("gpu-screen-recorder");
+        clean_appimage_env(&mut cmd);
+        let mut child = cmd
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -167,18 +347,25 @@ impl GsrBackend {
             .spawn()
             .map_err(|e| format!("spawn gpu-screen-recorder replay failed: {e}"))?;
 
+        if let Some(stderr) = child.stderr.take() {
+            spawn_stderr_reader(stderr, "replay", Arc::clone(&self.replay_stderr_tail));
+        }
+
         info!(
             "Started gpu-screen-recorder replay buffer (pid={}, window={}, {}s)",
             child.id(),
             resolve_gsr_window_arg(target),
-            settings.replay_buffer.duration_secs
+            dur_secs
         );
         self.replay_child = Some(child);
+        self.replay_started_at = Some(Instant::now());
+        self.replay_duration_secs = f64::from(dur_secs);
         Ok(())
     }
 
     /// Stops the active replay buffer process cleanly.
     pub fn stop_replay(&mut self) {
+        self.replay_started_at = None;
         if let Some(mut child) = self.replay_child.take() {
             let pid = child.id();
             let _ = send_signal(pid, "-INT");
@@ -277,13 +464,20 @@ impl GsrBackend {
         args.push("-o".to_string());
         args.push(dest_mp4.to_string_lossy().to_string());
 
-        let child = Command::new("gpu-screen-recorder")
+        self.session_stderr_tail.lock().clear();
+        let mut cmd = Command::new("gpu-screen-recorder");
+        clean_appimage_env(&mut cmd);
+        let mut child = cmd
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("spawn gpu-screen-recorder session failed: {e}"))?;
+
+        if let Some(stderr) = child.stderr.take() {
+            spawn_stderr_reader(stderr, "session", Arc::clone(&self.session_stderr_tail));
+        }
 
         info!(
             "Started gpu-screen-recorder session (pid={}) -> {}",
@@ -327,5 +521,29 @@ impl Drop for GsrBackend {
         if self.session_child.is_some() {
             let _ = self.stop_session();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gsr_args_include_cpu_fallback_and_skip_missing_mic() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = true;
+        let args = build_gsr_common_args_with_audio(
+            &CaptureTarget::Monitor {
+                monitor_id: "DP-1".to_string(),
+                label: "DP-1".to_string(),
+            },
+            &settings,
+            true,
+            false,
+        );
+        assert!(args.windows(2).any(|w| w == ["-fallback-cpu-encoding", "yes"]));
+        assert!(args.windows(2).any(|w| w == ["-a", "default_output"]));
+        assert!(!args.iter().any(|a| a.contains("default_input")));
     }
 }

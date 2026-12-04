@@ -3,16 +3,18 @@
 use crate::clipboard::copy_file_to_clipboard_cf_hdrop;
 use crate::ffmpeg_editor::{
     capture_frame_png as capture_frame_png_impl, prepare_editor_media as prepare_editor_media_impl,
-    run_advanced_export, run_discord_compress, run_fast_trim, PreparedEditorMedia,
+    replace_clip_with_advanced, replace_clip_with_fast_trim, run_advanced_export,
+    run_discord_compress, run_fast_trim, PreparedEditorMedia,
 };
 use crate::state::{allow_directory_in_asset_scope, AppState};
 use crate::webhook::send_file_to_discord_webhook;
-use core_audio::{enumerate_capture_devices, enumerate_render_devices};
+use core_audio::{enumerate_capture_devices, enumerate_render_devices, list_active_audio_apps as list_active_audio_apps_impl};
 use core_capture::{enumerate_monitors, enumerate_windows};
 use core_types::{
-    AdvancedExportRequest, AppSettings, AudioDeviceInfo, CaptureTarget, ClipMetadata,
-    DaemonStateSnapshot, DiscordCompressRequest, EditorCacheStats, FrameScreenshotRequest,
-    GalleryFilter, MonitorInfo, RecorderCommand, SoundNotificationKind, TrimRequest, WindowInfo,
+    ActiveAudioAppInfo, AdvancedExportRequest, AppSettings, AudioDeviceInfo, CaptureTarget,
+    ClipMetadata, DaemonStateSnapshot, DiscordCompressRequest, EditorCacheStats,
+    FrameScreenshotRequest, GalleryFilter, MonitorInfo, RecorderCommand, SoundNotificationKind,
+    TrimRequest, WindowInfo,
 };
 use recorder_daemon::{
     cleanup_temp_dir, list_clip_metadata, load_clip_metadata, measure_editor_cache,
@@ -78,8 +80,14 @@ pub fn save_settings(
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     settings.normalize();
-    crate::autostart::sync_windows_autostart(settings.launch_at_startup)?;
-    state.persist_settings(&settings)?;
+    crate::autostart::sync_windows_autostart(settings.launch_at_startup).map_err(|e| {
+        tracing::error!("save_settings autostart sync failed: {e}");
+        e
+    })?;
+    state.persist_settings(&settings).map_err(|e| {
+        tracing::error!("save_settings persist_settings failed: {e}");
+        e
+    })?;
     allow_directory_in_asset_scope(&app, &settings.storage.output_dir);
     allow_directory_in_asset_scope(&app, &settings.storage.temp_dir);
     let lang = settings.language;
@@ -91,7 +99,12 @@ pub fn save_settings(
         settings.video.fps,
         settings.video.gop_seconds
     );
-    state.send_command(RecorderCommand::UpdateSettings(Box::new(settings.clone())))?;
+    state
+        .send_command(RecorderCommand::UpdateSettings(Box::new(settings.clone())))
+        .map_err(|e| {
+            tracing::error!("save_settings UpdateSettings failed: {e}");
+            e
+        })?;
     if let Some(tray) = app.try_state::<crate::tray::TrayController>() {
         tray.refresh_with_language(&app, &state.state_snapshot(), lang);
     }
@@ -122,6 +135,11 @@ pub fn list_audio_output_devices() -> Result<Vec<AudioDeviceInfo>, String> {
 #[tauri::command]
 pub fn list_audio_input_devices() -> Result<Vec<AudioDeviceInfo>, String> {
     enumerate_capture_devices().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_active_audio_apps() -> Result<Vec<ActiveAudioAppInfo>, String> {
+    list_active_audio_apps_impl().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -177,44 +195,77 @@ pub fn play_test_sound(
 }
 
 #[tauri::command]
-pub fn list_clips(
+pub async fn list_clips(
     state: State<'_, AppState>,
     filter: Option<GalleryFilter>,
-) -> Vec<ClipMetadata> {
+) -> Result<Vec<ClipMetadata>, String> {
     let dir = state.current_settings().storage.output_dir;
-    let items = list_clip_metadata(&dir);
-    let Some(f) = filter else {
-        return items;
-    };
-    items
-        .into_iter()
-        .filter(|m| {
-            if let Some(kind) = f.kind {
-                if m.kind != kind {
-                    return false;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut items = list_clip_metadata(&dir);
+        for meta in &mut items {
+            if meta.duration_sec <= 0.0 || meta.width == 0 || meta.height == 0 {
+                if let Ok(probed) = crate::ffmpeg_editor::probe_media_streams(&meta.file_path) {
+                    meta.duration_sec = probed.duration_sec;
+                    meta.width = probed.width;
+                    meta.height = probed.height;
+                    meta.video_codec = match probed.video_codec.to_ascii_lowercase().as_str() {
+                        "hevc" | "h265" => core_types::VideoCodec::Hevc,
+                        "av1" => core_types::VideoCodec::Av1,
+                        _ => core_types::VideoCodec::H264,
+                    };
+                    meta.audio_tracks = probed
+                        .audio_streams
+                        .into_iter()
+                        .map(|s| core_types::AudioTrackMetadata {
+                            track_index: u8::try_from(s.ordinal + 1).unwrap_or(u8::MAX),
+                            kind: s.track_kind,
+                            label: s.label,
+                            codec: s.codec_name,
+                            sample_rate: s.sample_rate,
+                            channels: s.channels,
+                            default_volume: 1.0,
+                            cached_audio_path: None,
+                        })
+                        .collect();
+                    let _ = save_clip_metadata(meta);
                 }
             }
-            if f.favorites_only && !m.favorite {
-                return false;
-            }
-            if let Some(g) = &f.game_name {
-                if !m.game_name.to_ascii_lowercase().contains(&g.to_ascii_lowercase()) {
-                    return false;
-                }
-            }
-            if let Some(q) = &f.search_query {
-                let ql = q.trim().to_ascii_lowercase();
-                if !ql.is_empty() {
-                    let hay = format!("{} {} {}", m.title, m.game_name, m.tags.join(" "))
-                        .to_ascii_lowercase();
-                    if !hay.contains(&ql) {
+        }
+        let Some(f) = filter else {
+            return items;
+        };
+        items
+            .into_iter()
+            .filter(|m| {
+                if let Some(kind) = f.kind {
+                    if m.kind != kind {
                         return false;
                     }
                 }
-            }
-            true
-        })
-        .collect()
+                if f.favorites_only && !m.favorite {
+                    return false;
+                }
+                if let Some(g) = &f.game_name {
+                    if !m.game_name.to_ascii_lowercase().contains(&g.to_ascii_lowercase()) {
+                        return false;
+                    }
+                }
+                if let Some(q) = &f.search_query {
+                    let ql = q.trim().to_ascii_lowercase();
+                    if !ql.is_empty() {
+                        let hay = format!("{} {} {}", m.title, m.game_name, m.tags.join(" "))
+                            .to_ascii_lowercase();
+                        if !hay.contains(&ql) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))
 }
 
 #[tauri::command]
@@ -322,6 +373,28 @@ pub async fn export_advanced_clip(req: AdvancedExportRequest) -> Result<PathBuf,
 }
 
 #[tauri::command]
+pub async fn replace_clip_fast_trim(
+    state: State<'_, AppState>,
+    req: TrimRequest,
+) -> Result<ClipMetadata, String> {
+    let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
+    tauri::async_runtime::spawn_blocking(move || replace_clip_with_fast_trim(&req, &cache_dir))
+        .await
+        .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn replace_clip_advanced(
+    state: State<'_, AppState>,
+    req: AdvancedExportRequest,
+) -> Result<ClipMetadata, String> {
+    let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
+    tauri::async_runtime::spawn_blocking(move || replace_clip_with_advanced(&req, &cache_dir))
+        .await
+        .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
 pub fn copy_clip_to_clipboard(path: String) -> Result<(), String> {
     copy_file_to_clipboard_cf_hdrop(Path::new(&path))
 }
@@ -420,4 +493,70 @@ pub fn get_editor_cache_stats(state: State<'_, AppState>) -> EditorCacheStats {
 pub fn clear_editor_cache_now(state: State<'_, AppState>) -> (usize, u64) {
     let temp_dir = state.current_settings().storage.temp_dir;
     cleanup_temp_dir(&temp_dir)
+}
+
+#[tauri::command]
+pub async fn pick_audio_file() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Title = 'Select Notification Sound'
+$dlg.Filter = 'Audio Files (*.wav;*.mp3;*.ogg;*.flac)|*.wav;*.mp3;*.ogg;*.flac|All Files (*.*)|*.*'
+$dlg.Multiselect = $false
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output $dlg.FileName
+}
+"#;
+        let out = Command::new("powershell")
+            .creation_flags(0x0800_0000)
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .map_err(|e| format!("Failed to open file dialog: {e}"))?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if path.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(path))
+        }
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_supported_codecs() -> Result<Vec<core_types::VideoCodec>, String> {
+    tauri::async_runtime::spawn_blocking(core_encode::detect_available_hardware_codecs)
+        .await
+        .map_err(|e| format!("Join error: {e}"))
+}
+
+#[tauri::command]
+pub async fn check_for_updates() -> Result<crate::updater::UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::updater::check_for_updates(env!("CARGO_PKG_VERSION"))
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    installer_name: Option<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::updater::download_and_install_update(
+            &app,
+            &download_url,
+            installer_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
 }

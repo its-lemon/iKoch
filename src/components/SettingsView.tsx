@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useCallback, useEffect, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import {
   Activity,
   Bell,
   Check,
   CheckCircle2,
+  ChevronDown,
   Database,
+  Download,
+  FolderOpen,
   Gamepad2,
   Globe,
   HardDrive,
@@ -15,18 +19,22 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Save,
+  Sliders,
   Trash2,
   Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import type {
+  ActiveAudioAppInfo,
+  AppAudioSlotConfig,
   AppLanguage,
   AppSettings,
   AppTheme,
   AudioDeviceInfo,
+  UpdateInfo,
   CacheCleanupMode,
   CaptureTarget,
   CustomThemeColors,
@@ -39,18 +47,23 @@ import type {
   RateControlMode,
   ResolutionPreset,
   SoundNotificationKind,
+  UiCornerRadius,
+  UiDensity,
+  UiSettings,
   VideoCodec,
   WindowInfo,
 } from "../types";
 import { captureTargetKey, formatBytes } from "../utils/format";
 import {
   DEFAULT_CUSTOM_THEME,
+  DEFAULT_UI_SETTINGS,
   THEME_PRESETS,
   isValidHex,
   normalizeCustomColors,
 } from "../utils/theme";
 import { AccentSlider } from "./AccentSlider";
 import { CustomSelect, type SelectOption } from "./CustomSelect";
+import { InfoTooltip } from "./InfoTooltip";
 
 type SettingsTab =
   | "capture"
@@ -67,6 +80,7 @@ interface SettingsViewProps {
   onSaveSettings: (next: AppSettings) => Promise<void>;
   onPreviewTheme: (theme: AppTheme | null) => void;
   onPreviewCustomTheme: (colors: CustomThemeColors | null) => void;
+  onPreviewUi: (ui: UiSettings | null) => void;
   onChangeLanguageInstant: (lang: AppLanguage) => void;
   onOpenFolder: () => void;
   onNotify: (
@@ -81,24 +95,37 @@ function ToggleSwitch({
   onChange,
   label,
   hint,
+  tooltip,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   label: string;
   hint?: string;
+  tooltip?: string;
 }) {
   return (
-    <button
-      type="button"
+    <div
       role="switch"
       aria-checked={checked}
+      tabIndex={0}
       onClick={() => onChange(!checked)}
-      className="flex w-full items-center justify-between gap-3 rounded-xl bg-white/[0.025] px-3.5 py-2.5 text-left ring-1 ring-white/[0.06] transition hover:bg-white/[0.045] hover:ring-[rgb(var(--accent-rgb)/0.45)]"
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          onChange(!checked);
+        }
+      }}
+      className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl bg-[var(--bg-card,rgba(255,255,255,0.025))] px-3.5 py-2.5 text-left ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition hover:ring-[rgb(var(--accent-rgb)/0.45)]"
     >
-      <div>
-        <div className="text-xs font-medium text-slate-200">{label}</div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-primary,#e2e8f0)]">
+          <span>{label}</span>
+          {tooltip && <InfoTooltip text={tooltip} />}
+        </div>
         {hint && (
-          <div className="mt-0.5 text-[11px] text-slate-400">{hint}</div>
+          <div className="mt-0.5 text-[11px] text-[var(--text-secondary,#94a3b8)]">
+            {hint}
+          </div>
         )}
       </div>
       <span
@@ -112,7 +139,86 @@ function ToggleSwitch({
           }`}
         />
       </span>
-    </button>
+    </div>
+  );
+}
+
+function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: { value: T; label: string; warn?: boolean; title?: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1 rounded-xl bg-black/35 p-1">
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            title={opt.title}
+            onClick={() => onChange(opt.value)}
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              active
+                ? "bg-[var(--accent)] text-white shadow-sm"
+                : opt.warn
+                  ? "text-amber-300/80 hover:bg-white/[0.06] hover:text-amber-200"
+                  : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-100"
+            }`}
+          >
+            {opt.warn && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" />
+            )}
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AdvancedAccordion({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="overflow-hidden rounded-xl bg-white/[0.02] ring-1 ring-white/[0.05]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-white/[0.03]"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Sliders className="h-3.5 w-3.5 shrink-0 text-[var(--accent-hover)]" />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-slate-200">{title}</div>
+            {hint && !open && (
+              <div className="truncate text-[11px] text-slate-500">{hint}</div>
+            )}
+          </div>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+            open ? "rotate-180 text-white" : ""
+          }`}
+        />
+      </button>
+      {open && (
+        <div className="space-y-4 border-t border-white/[0.05] px-4 py-4">
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -215,6 +321,7 @@ export function SettingsView({
   onSaveSettings,
   onPreviewTheme,
   onPreviewCustomTheme,
+  onPreviewUi,
   onChangeLanguageInstant,
   onOpenFolder,
   onNotify,
@@ -228,7 +335,21 @@ export function SettingsView({
     normalizeCustomColors(settings.custom_theme)
   );
   const prevSettingsRef = useRef<AppSettings>(settings);
+  const latestDraftRef = useRef<AppSettings>(draft);
+  const onSaveRef = useRef(onSaveSettings);
+  const onNotifyRef = useRef(onNotify);
+  const saveErrorTitleRef = useRef(t.settings.saveErrorTitle);
+  onSaveRef.current = onSaveSettings;
+  onNotifyRef.current = onNotify;
+  saveErrorTitleRef.current = t.settings.saveErrorTitle;
+
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const savedBadgeTimerRef = useRef<number | null>(null);
+  const pendingDebouncedSaveRef = useRef(false);
+  const inFlightSaveCountRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const [outDevices, setOutDevices] = useState<AudioDeviceInfo[]>([]);
   const [inDevices, setInDevices] = useState<AudioDeviceInfo[]>([]);
@@ -263,17 +384,17 @@ export function SettingsView({
   useEffect(() => {
     const prev = prevSettingsRef.current;
     prevSettingsRef.current = settings;
-    const onlyLanguageChanged =
-      prev.language !== settings.language &&
-      JSON.stringify({ ...prev, language: settings.language }) ===
-        JSON.stringify(settings);
-
-    if (onlyLanguageChanged) {
-      setDraft((d) => ({ ...d, language: settings.language }));
+    if (
+      inFlightSaveCountRef.current > 0 ||
+      pendingDebouncedSaveRef.current ||
+      JSON.stringify(prev) === JSON.stringify(settings)
+    ) {
       return;
     }
 
-    setDraft(structuredClone(settings));
+    const cloned = structuredClone(settings);
+    latestDraftRef.current = cloned;
+    setDraft(cloned);
     setHexInputs(normalizeCustomColors(settings.custom_theme));
   }, [settings]);
 
@@ -282,8 +403,9 @@ export function SettingsView({
     return () => {
       onPreviewTheme(null);
       onPreviewCustomTheme(null);
+      onPreviewUi(null);
     };
-  }, [onPreviewCustomTheme, onPreviewTheme]);
+  }, [onPreviewCustomTheme, onPreviewTheme, onPreviewUi]);
 
   const refreshCacheStats = useCallback(async () => {
     try {
@@ -297,6 +419,26 @@ export function SettingsView({
   useEffect(() => {
     void refreshCacheStats();
   }, [refreshCacheStats]);
+
+  const [activeAudioApps, setActiveAudioApps] = useState<ActiveAudioAppInfo[]>(
+    []
+  );
+  const [appPickerOpen, setAppPickerOpen] = useState(false);
+  const [loadingAudioApps, setLoadingAudioApps] = useState(false);
+
+  const loadActiveAudioApps = useCallback(async () => {
+    setLoadingAudioApps(true);
+    try {
+      const apps = await api.listActiveAudioApps();
+      setActiveAudioApps(apps);
+      setAppPickerOpen(true);
+    } catch {
+      setActiveAudioApps([]);
+      setAppPickerOpen(true);
+    } finally {
+      setLoadingAudioApps(false);
+    }
+  }, []);
 
   const stopMicTester = () => {
     if (micRafRef.current !== null) {
@@ -355,10 +497,6 @@ export function SettingsView({
     }
   };
 
-  const hasUnsavedChanges = useMemo(() => {
-    return JSON.stringify(draft) !== JSON.stringify(settings);
-  }, [draft, settings]);
-
   const loadAudioDevices = useCallback(async () => {
     try {
       const [outs, ins] = await Promise.all([
@@ -376,27 +514,95 @@ export function SettingsView({
     void loadAudioDevices();
   }, [loadAudioDevices]);
 
-  const commitSave = async (customDraft?: AppSettings) => {
-    const next = customDraft ?? draft;
-    setSaving(true);
-    try {
-      await onSaveSettings(next);
-      onNotify(
-        t.settings.savedTitle,
-        platformInfo
-          ? t.settings.savedMsgWithPath(platformInfo.settings_path)
-          : t.settings.savedMsg,
-        "success"
-      );
-    } catch (err) {
-      onNotify(t.settings.saveErrorTitle, String(err), "error");
-    } finally {
-      setSaving(false);
+  const executeSave = useCallback((next: AppSettings) => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     }
-  };
+    pendingDebouncedSaveRef.current = false;
+    inFlightSaveCountRef.current += 1;
+    if (mountedRef.current) {
+      setSaving(true);
+    }
+    void onSaveRef
+      .current(next)
+      .then(() => {
+        if (!mountedRef.current) return;
+        setJustSaved(true);
+        if (savedBadgeTimerRef.current !== null) {
+          window.clearTimeout(savedBadgeTimerRef.current);
+        }
+        savedBadgeTimerRef.current = window.setTimeout(() => {
+          savedBadgeTimerRef.current = null;
+          if (mountedRef.current) setJustSaved(false);
+        }, 2200);
+      })
+      .catch((err) => {
+        if (mountedRef.current) setJustSaved(false);
+        onNotifyRef.current(saveErrorTitleRef.current, String(err), "error");
+      })
+      .finally(() => {
+        inFlightSaveCountRef.current = Math.max(
+          0,
+          inFlightSaveCountRef.current - 1
+        );
+        if (mountedRef.current) {
+          setSaving(inFlightSaveCountRef.current > 0);
+        }
+      });
+  }, []);
+
+  const updateImmediate = useCallback(
+    (updater: (prev: AppSettings) => AppSettings) => {
+      const next = updater(latestDraftRef.current);
+      latestDraftRef.current = next;
+      setDraft(next);
+      executeSave(next);
+    },
+    [executeSave]
+  );
+
+  const updateDebounced = useCallback(
+    (updater: (prev: AppSettings) => AppSettings) => {
+      const next = updater(latestDraftRef.current);
+      latestDraftRef.current = next;
+      setDraft(next);
+      pendingDebouncedSaveRef.current = true;
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+      autoSaveTimerRef.current = window.setTimeout(() => {
+        autoSaveTimerRef.current = null;
+        executeSave(latestDraftRef.current);
+      }, 220);
+    },
+    [executeSave]
+  );
+
+  // Flush any pending debounced slider/input change when leaving Settings.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (savedBadgeTimerRef.current !== null) {
+        window.clearTimeout(savedBadgeTimerRef.current);
+        savedBadgeTimerRef.current = null;
+      }
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (pendingDebouncedSaveRef.current) {
+        pendingDebouncedSaveRef.current = false;
+        void onSaveRef.current(latestDraftRef.current).catch((err) => {
+          onNotifyRef.current(saveErrorTitleRef.current, String(err), "error");
+        });
+      }
+    };
+  }, []);
 
   const handleSelectLanguage = (nextLang: AppLanguage) => {
-    setDraft((p) => ({ ...p, language: nextLang }));
+    updateImmediate((p) => ({ ...p, language: nextLang }));
     onChangeLanguageInstant(nextLang);
   };
 
@@ -409,10 +615,10 @@ export function SettingsView({
       const cleanHex = rawValue.trim().toUpperCase();
       setHexInputs((prev) => ({ ...prev, [field]: cleanHex }));
       const nextCustom = normalizeCustomColors({
-        ...draft.custom_theme,
+        ...latestDraftRef.current.custom_theme,
         [field]: cleanHex,
       });
-      setDraft((p) => ({
+      updateDebounced((p) => ({
         ...p,
         theme: "custom",
         custom_theme: nextCustom,
@@ -425,7 +631,7 @@ export function SettingsView({
   const handleResetCustomTheme = () => {
     const reset = { ...DEFAULT_CUSTOM_THEME };
     setHexInputs(reset);
-    setDraft((p) => ({
+    updateImmediate((p) => ({
       ...p,
       theme: "custom",
       custom_theme: reset,
@@ -447,6 +653,59 @@ export function SettingsView({
         secondary_volume: secVol,
       })
       .catch(() => {});
+  };
+
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [supportedCodecs, setSupportedCodecs] = useState<VideoCodec[]>([
+    "h264",
+    "hevc",
+    "av1",
+  ]);
+
+  useEffect(() => {
+    getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+    api
+      .getSupportedCodecs()
+      .then((codecs) => {
+        if (Array.isArray(codecs) && codecs.length > 0) {
+          setSupportedCodecs(codecs);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const info = await api.checkForUpdates();
+      setUpdateInfo(info);
+      if (!info.has_update) {
+        onNotify(t.settings.updatesTitle, t.settings.upToDate, "info");
+      }
+    } catch (err) {
+      onNotify(t.settings.updatesTitle, String(err), "error");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.download_url) return;
+    setInstallingUpdate(true);
+    try {
+      await api.downloadAndInstallUpdate(
+        updateInfo.download_url,
+        updateInfo.installer_name
+      );
+    } catch (err) {
+      onNotify(t.settings.updatesTitle, String(err), "error");
+      setInstallingUpdate(false);
+    }
   };
 
   const applyLiveRnnoise = (
@@ -555,7 +814,7 @@ export function SettingsView({
     key: keyof AppSettings["notifications"]["sounds"],
     updater: (prev: NotificationSoundEntry) => NotificationSoundEntry
   ) => {
-    setDraft((prev) => ({
+    updateImmediate((prev) => ({
       ...prev,
       notifications: {
         ...prev.notifications,
@@ -623,7 +882,7 @@ export function SettingsView({
     "mt-1.5 w-full rounded-xl bg-black/35 px-3 py-2 text-xs text-white ring-1 ring-white/[0.08] outline-none transition focus:ring-[var(--accent)]";
   const labelTitleCls = "mb-1.5 text-xs font-medium text-slate-300";
   const sectionCls =
-    "space-y-4 rounded-2xl bg-white/[0.025] p-5 ring-1 ring-white/[0.06]";
+    "space-y-5 rounded-2xl bg-[var(--bg-panel,rgba(255,255,255,0.025))] p-6 ring-1 ring-white/[0.05]";
   const actionChipBtn =
     "inline-flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-1.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white";
 
@@ -639,23 +898,7 @@ export function SettingsView({
     { value: "preserve_hdr10", label: t.settings.hdrPreserve },
   ];
 
-  const resolutionOptions: SelectOption[] = [
-    { value: "native", label: t.settings.resNative },
-    { value: "p1080", label: t.settings.res1080 },
-    { value: "p720", label: t.settings.res720 },
-    { value: "custom", label: t.settings.resCustom },
-  ];
-
-  const fpsOptions: SelectOption[] = [30, 60, 120, 144, 240].map((fps) => ({
-    value: String(fps),
-    label: `${fps} FPS`,
-  }));
-
-  const codecOptions: SelectOption[] = [
-    { value: "h264", label: t.settings.codecH264 },
-    { value: "hevc", label: t.settings.codecHevc },
-    { value: "av1", label: t.settings.codecAv1 },
-  ];
+  const av1Supported = supportedCodecs.includes("av1");
 
   const gpuOptions: SelectOption[] = [
     { value: "auto", label: t.settings.gpuAuto },
@@ -709,30 +952,88 @@ export function SettingsView({
     { value: "silent", label: t.settings.soundSilentOpt },
   ];
 
-  const soundPresetOptions: SelectOption[] = [
-    { value: "chime", label: t.settings.presetChime },
-    { value: "start", label: t.settings.presetStart },
-    { value: "stop", label: t.settings.presetStop },
-    { value: "tick", label: t.settings.presetTick },
-  ];
+  const defaultPresetForKind = (kind: SoundNotificationKind): string => {
+    switch (kind) {
+      case "clip_saved":
+        return "clip_crystal";
+      case "recording_started":
+        return "start_double";
+      case "recording_stopped":
+        return "stop_double";
+      case "marker_added":
+        return "marker_tick";
+    }
+  };
+
+  const normalizePresetValueForKind = (
+    kind: SoundNotificationKind,
+    raw: string
+  ): string => {
+    const low = raw.trim().toLowerCase();
+    if (kind === "clip_saved" && low === "chime") return "clip_crystal";
+    if (kind === "recording_started" && low === "start") return "start_double";
+    if (kind === "recording_stopped" && low === "stop") return "stop_double";
+    if (kind === "marker_added" && low === "tick") return "marker_tick";
+    return raw;
+  };
+
+  const soundPresetOptionsFor = (kind: SoundNotificationKind): SelectOption[] => {
+    switch (kind) {
+      case "clip_saved":
+        return [
+          { value: "clip_crystal", label: t.settings.presetClipCrystal },
+          { value: "clip_medal", label: t.settings.presetClipMedal },
+          { value: "clip_bell", label: t.settings.presetClipBell },
+          { value: "clip_studio", label: t.settings.presetClipStudio },
+        ];
+      case "recording_started":
+        return [
+          { value: "start_double", label: t.settings.presetStartDouble },
+          { value: "start_synth", label: t.settings.presetStartSynth },
+          { value: "start_click", label: t.settings.presetStartClick },
+        ];
+      case "recording_stopped":
+        return [
+          { value: "stop_double", label: t.settings.presetStopDouble },
+          { value: "stop_synth", label: t.settings.presetStopSynth },
+          { value: "stop_click", label: t.settings.presetStopClick },
+        ];
+      case "marker_added":
+        return [
+          { value: "marker_tick", label: t.settings.presetMarkerTick },
+          { value: "marker_wood", label: t.settings.presetMarkerWood },
+          { value: "marker_pulse", label: t.settings.presetMarkerPulse },
+        ];
+    }
+  };
 
   const msUnit = lang === "en" ? "ms" : "мс";
   const minShortUnit = lang === "en" ? "m" : "м";
   const customPreviewColors = normalizeCustomColors(draft.custom_theme);
+  const currentUi: UiSettings = draft.ui ?? DEFAULT_UI_SETTINGS;
+
+  const updateUiSetting = (patch: Partial<UiSettings>) => {
+    const nextUi: UiSettings = { ...currentUi, ...patch };
+    updateImmediate((p) => ({ ...p, ui: nextUi }));
+    onPreviewUi(nextUi);
+  };
 
   const customColorFields: {
     key: keyof CustomThemeColors;
     label: string;
   }[] = [
     { key: "bg_app", label: t.settings.colorBgApp },
+    { key: "bg_sidebar", label: t.settings.colorBgSidebar },
     { key: "bg_panel", label: t.settings.colorBgPanel },
+    { key: "border_color", label: t.settings.colorBorder },
     { key: "accent", label: t.settings.colorAccent },
     { key: "text_primary", label: t.settings.colorTextPrimary },
+    { key: "text_secondary", label: t.settings.colorTextSecondary },
   ];
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-app)]">
-      {/* Header with Quick Language Toggle & Live Save Indicator */}
+      {/* Header with Quick Language Toggle & Quiet Auto-Save Indicator */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] bg-[var(--bg-panel)] px-6 py-4">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-white">
@@ -764,26 +1065,20 @@ export function SettingsView({
             ))}
           </div>
 
-          {hasUnsavedChanges ? (
-            <span className="rounded-full bg-amber-500/15 px-3 py-1 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/35">
-              {t.settings.unsaved}
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t.settings.applied}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void commitSave()}
-            disabled={saving}
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white shadow transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold ring-1 transition ${
+              saving
+                ? "bg-white/[0.06] text-slate-300 ring-white/[0.1]"
+                : "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30"
+            }`}
           >
-            <Save className="h-4 w-4" />
-            {saving ? t.settings.saving : t.settings.saveBtn}
-          </button>
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {saving
+              ? t.settings.saving
+              : justSaved
+                ? t.settings.savedPill
+                : t.settings.applied}
+          </span>
         </div>
       </div>
 
@@ -816,14 +1111,53 @@ export function SettingsView({
 
       {/* Settings Content */}
       <div className="flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-4xl space-y-5">
-          {tab === "capture" && (
+        <div className="mx-auto max-w-4xl space-y-6">
+          {tab === "capture" && (() => {
+            const resChoice =
+              draft.video.resolution.preset === "p720"
+                ? "p720"
+                : draft.video.resolution.preset === "p1080"
+                  ? "p1080"
+                  : draft.video.resolution.preset === "custom" &&
+                      draft.video.resolution.width === 2560 &&
+                      draft.video.resolution.height === 1440
+                    ? "p1440"
+                    : "native";
+            const qualityPreset =
+              draft.video.bitrate_kbps === 3000
+                ? "discord"
+                : draft.video.bitrate_kbps === 12000
+                  ? "optimal"
+                  : draft.video.bitrate_kbps === 25000
+                    ? "high"
+                    : "custom";
+            const fpsValue =
+              draft.video.fps === 30 ||
+              draft.video.fps === 60 ||
+              draft.video.fps === 120
+                ? String(draft.video.fps)
+                : String(draft.video.fps);
+            const fpsPillValues = Array.from(
+              new Set([30, 60, 120, ...(fpsValue !== "30" && fpsValue !== "60" && fpsValue !== "120" ? [draft.video.fps] : [])])
+            ).sort((a, b) => a - b);
+
+            return (
             <>
               <section className={sectionCls}>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-white">
-                    {t.settings.videoSourceTitle}
-                  </h2>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--accent-rgb)/0.14)] text-[var(--accent-hover)]">
+                      <Monitor className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-white">
+                        {t.settings.videoSourceTitle}
+                      </h2>
+                      <p className="text-[11px] text-slate-400">
+                        {t.settings.videoSourceDesc}
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => void onRefreshSources()}
@@ -834,161 +1168,104 @@ export function SettingsView({
                   </button>
                 </div>
 
+                {/* Capture Source */}
+                <div>
+                  <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                    <span>{t.settings.defaultCaptureSource}</span>
+                    <InfoTooltip text={t.settings.tips.captureSource} />
+                  </div>
+                  <CustomSelect
+                    value={draftTargetKey}
+                    options={captureSourceSelectOptions}
+                    onChange={(val) => {
+                      const found = targetOptions.find((o) => o.key === val);
+                      if (found) {
+                        updateImmediate((p) => ({
+                          ...p,
+                          capture: { ...p.capture, target: found.target },
+                        }));
+                      }
+                    }}
+                    ariaLabel={t.settings.defaultCaptureSource}
+                  />
+                </div>
+
+                {/* Resolution & FPS Segmented Pills */}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.defaultCaptureSource}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.resolution}</span>
+                      <InfoTooltip text={t.settings.tips.resolution} />
                     </div>
-                    <CustomSelect
-                      value={draftTargetKey}
-                      options={captureSourceSelectOptions}
-                      onChange={(val) => {
-                        const found = targetOptions.find((o) => o.key === val);
-                        if (found) {
-                          setDraft((p) => ({
-                            ...p,
-                            capture: { ...p.capture, target: found.target },
-                          }));
-                        }
-                      }}
-                      ariaLabel={t.settings.defaultCaptureSource}
-                    />
-                  </div>
-
-                  <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.hdrConversion}
-                    </div>
-                    <CustomSelect
-                      value={draft.capture.hdr_mode}
-                      options={hdrOptions}
-                      onChange={(val) =>
-                        setDraft((p) => ({
-                          ...p,
-                          capture: {
-                            ...p.capture,
-                            hdr_mode: val as HdrMode,
-                          },
-                        }))
-                      }
-                      ariaLabel={t.settings.hdrConversion}
-                    />
-                  </div>
-
-                  <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.resolution}
-                    </div>
-                    <CustomSelect
-                      value={draft.video.resolution.preset}
-                      options={resolutionOptions}
-                      onChange={(pType) => {
+                    <SegmentedControl
+                      value={resChoice}
+                      options={[
+                        { value: "p720", label: "720p" },
+                        { value: "p1080", label: "1080p" },
+                        { value: "p1440", label: "1440p" },
+                        { value: "native", label: t.settings.resNativeShort },
+                      ]}
+                      onChange={(choice) => {
                         const nextRes: ResolutionPreset =
-                          pType === "native"
-                            ? { preset: "native" }
-                            : pType === "p1080"
+                          choice === "p720"
+                            ? { preset: "p720" }
+                            : choice === "p1080"
                               ? { preset: "p1080" }
-                              : pType === "p720"
-                                ? { preset: "p720" }
-                                : {
-                                    preset: "custom",
-                                    width: 1920,
-                                    height: 1080,
-                                  };
-                        setDraft((p) => ({
+                              : choice === "p1440"
+                                ? { preset: "custom", width: 2560, height: 1440 }
+                                : { preset: "native" };
+                        updateImmediate((p) => ({
                           ...p,
                           video: { ...p.video, resolution: nextRes },
                         }));
                       }}
-                      ariaLabel={t.settings.resolution}
                     />
                   </div>
 
-                  {draft.video.resolution.preset === "custom" && (
-                    <div className="flex items-end gap-2">
-                      <label className="flex-1 text-xs text-slate-300">
-                        {t.settings.width}
-                        <input
-                          type="number"
-                          value={draft.video.resolution.width}
-                          onChange={(e) => {
-                            const w = Math.max(
-                              320,
-                              Number(e.target.value) || 1920
-                            );
-                            setDraft((p) => ({
-                              ...p,
-                              video: {
-                                ...p.video,
-                                resolution: {
-                                  preset: "custom",
-                                  width: w,
-                                  height:
-                                    p.video.resolution.preset === "custom"
-                                      ? p.video.resolution.height
-                                      : 1080,
-                                },
-                              },
-                            }));
-                          }}
-                          className={fieldCls}
-                        />
-                      </label>
-                      <label className="flex-1 text-xs text-slate-300">
-                        {t.settings.height}
-                        <input
-                          type="number"
-                          value={draft.video.resolution.height}
-                          onChange={(e) => {
-                            const h = Math.max(
-                              240,
-                              Number(e.target.value) || 1080
-                            );
-                            setDraft((p) => ({
-                              ...p,
-                              video: {
-                                ...p.video,
-                                resolution: {
-                                  preset: "custom",
-                                  width:
-                                    p.video.resolution.preset === "custom"
-                                      ? p.video.resolution.width
-                                      : 1920,
-                                  height: h,
-                                },
-                              },
-                            }));
-                          }}
-                          className={fieldCls}
-                        />
-                      </label>
-                    </div>
-                  )}
-
                   <div>
-                    <div className={labelTitleCls}>{t.settings.fps}</div>
-                    <CustomSelect
-                      value={String(draft.video.fps)}
-                      options={fpsOptions}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.fps}</span>
+                      <InfoTooltip text={t.settings.tips.fps} />
+                    </div>
+                    <SegmentedControl
+                      value={fpsValue}
+                      options={fpsPillValues.map((f) => ({
+                        value: String(f),
+                        label: `${f} FPS`,
+                      }))}
                       onChange={(val) =>
-                        setDraft((p) => ({
+                        updateImmediate((p) => ({
                           ...p,
                           video: { ...p.video, fps: Number(val) },
                         }))
                       }
-                      ariaLabel={t.settings.fps}
                     />
                   </div>
+                </div>
 
+                {/* Video Codec & Clip Quality Presets */}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.videoCodec}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.videoCodec}</span>
+                      <InfoTooltip text={t.settings.tips.videoCodec} />
                     </div>
-                    <CustomSelect
+                    <SegmentedControl
                       value={draft.video.codec}
-                      options={codecOptions}
+                      options={[
+                        { value: "h264", label: "H.264" },
+                        { value: "hevc", label: "HEVC" },
+                        {
+                          value: "av1",
+                          label: "AV1",
+                          warn: !av1Supported,
+                          title: av1Supported
+                            ? t.settings.codecAv1
+                            : t.settings.codecAv1Unsupported,
+                        },
+                      ]}
                       onChange={(val) =>
-                        setDraft((p) => ({
+                        updateImmediate((p) => ({
                           ...p,
                           video: {
                             ...p.video,
@@ -996,99 +1273,199 @@ export function SettingsView({
                           },
                         }))
                       }
-                      ariaLabel={t.settings.videoCodec}
                     />
+                    {draft.video.codec === "av1" && !av1Supported && (
+                      <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-300">
+                        {t.settings.codecAv1UnavailableWarning}
+                      </p>
+                    )}
                   </div>
 
                   <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.gpuEncoder}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.qualityPresetLabel}</span>
+                      <InfoTooltip text={t.settings.tips.rateControl} />
                     </div>
-                    <CustomSelect
-                      value={draft.video.gpu_vendor}
-                      options={gpuOptions}
-                      onChange={(val) =>
-                        setDraft((p) => ({
+                    <SegmentedControl
+                      value={qualityPreset}
+                      options={[
+                        { value: "discord", label: t.settings.qualityDiscord },
+                        { value: "optimal", label: t.settings.qualityOptimal },
+                        { value: "high", label: t.settings.qualityHigh },
+                        { value: "custom", label: t.settings.qualityCustom },
+                      ]}
+                      onChange={(preset) => {
+                        const kbps =
+                          preset === "discord"
+                            ? 3000
+                            : preset === "optimal"
+                              ? 12000
+                              : preset === "high"
+                                ? 25000
+                                : draft.video.bitrate_kbps === 3000 ||
+                                    draft.video.bitrate_kbps === 12000 ||
+                                    draft.video.bitrate_kbps === 25000
+                                  ? 18000
+                                  : draft.video.bitrate_kbps;
+                        updateImmediate((p) => ({
                           ...p,
-                          video: {
-                            ...p.video,
-                            gpu_vendor: val as GpuVendorPreference,
-                          },
-                        }))
-                      }
-                      ariaLabel={t.settings.gpuEncoder}
-                    />
-                  </div>
-
-                  <div className="flex flex-col justify-center">
-                    <AccentSlider
-                      label={t.settings.bitrate}
-                      valueBadge={`${(draft.video.bitrate_kbps / 1000).toFixed(
-                        0
-                      )} ${t.mbpsWord}`}
-                      min={2000}
-                      max={80000}
-                      step={1000}
-                      value={draft.video.bitrate_kbps}
-                      onChange={(val) =>
-                        setDraft((p) => ({
-                          ...p,
-                          video: { ...p.video, bitrate_kbps: val },
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.rateControl}
-                    </div>
-                    <CustomSelect
-                      value={draft.video.rate_control}
-                      options={rateControlOptions}
-                      onChange={(val) =>
-                        setDraft((p) => ({
-                          ...p,
-                          video: {
-                            ...p.video,
-                            rate_control: val as RateControlMode,
-                          },
-                        }))
-                      }
-                      ariaLabel={t.settings.rateControl}
+                          video: { ...p.video, bitrate_kbps: kbps },
+                        }));
+                      }}
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-2">
-                  <ToggleSwitch
-                    checked={draft.capture.capture_cursor}
-                    onChange={(v) =>
-                      setDraft((p) => ({
-                        ...p,
-                        capture: { ...p.capture, capture_cursor: v },
-                      }))
-                    }
-                    label={t.settings.captureCursor}
-                  />
-                  <ToggleSwitch
-                    checked={draft.capture.capture_border}
-                    onChange={(v) =>
-                      setDraft((p) => ({
-                        ...p,
-                        capture: { ...p.capture, capture_border: v },
-                      }))
-                    }
-                    label={t.settings.captureBorder}
-                  />
-                </div>
+                {/* Fine Bitrate Slider */}
+                <AccentSlider
+                  label={t.settings.bitrate}
+                  valueBadge={`${(draft.video.bitrate_kbps / 1000).toFixed(0)} ${t.mbpsWord}`}
+                  min={2000}
+                  max={80000}
+                  step={1000}
+                  value={draft.video.bitrate_kbps}
+                  onChange={(val) =>
+                    updateDebounced((p) => ({
+                      ...p,
+                      video: { ...p.video, bitrate_kbps: val },
+                    }))
+                  }
+                />
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.advancedCaptureHint}
+                >
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div>
+                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                        <span>{t.settings.hdrConversion}</span>
+                        <InfoTooltip text={t.settings.tips.hdr} />
+                      </div>
+                      <CustomSelect
+                        value={draft.capture.hdr_mode}
+                        options={hdrOptions}
+                        onChange={(val) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            capture: {
+                              ...p.capture,
+                              hdr_mode: val as HdrMode,
+                            },
+                          }))
+                        }
+                        ariaLabel={t.settings.hdrConversion}
+                      />
+                    </div>
+
+                    <div>
+                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                        <span>{t.settings.gpuEncoder}</span>
+                        <InfoTooltip text={t.settings.tips.gpuEncoder} />
+                      </div>
+                      <CustomSelect
+                        value={draft.video.gpu_vendor}
+                        options={gpuOptions}
+                        onChange={(val) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            video: {
+                              ...p.video,
+                              gpu_vendor: val as GpuVendorPreference,
+                            },
+                          }))
+                        }
+                        ariaLabel={t.settings.gpuEncoder}
+                      />
+                    </div>
+
+                    <div>
+                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                        <span>{t.settings.rateControl}</span>
+                        <InfoTooltip text={t.settings.tips.rateControl} />
+                      </div>
+                      <CustomSelect
+                        value={draft.video.rate_control}
+                        options={rateControlOptions}
+                        onChange={(val) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            video: {
+                              ...p.video,
+                              rate_control: val as RateControlMode,
+                            },
+                          }))
+                        }
+                        ariaLabel={t.settings.rateControl}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.capture.capture_cursor}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          capture: { ...p.capture, capture_cursor: v },
+                        }))
+                      }
+                      label={t.settings.captureCursor}
+                      tooltip={t.settings.tips.captureCursor}
+                    />
+                    <ToggleSwitch
+                      checked={draft.capture.capture_border}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          capture: { ...p.capture, capture_border: v },
+                        }))
+                      }
+                      label={t.settings.captureBorder}
+                      tooltip={t.settings.tips.captureBorder}
+                    />
+                  </div>
+                </AdvancedAccordion>
               </section>
 
               <section className={sectionCls}>
-                <h2 className="text-sm font-bold text-white">
-                  {t.settings.replayBufferTitle}
-                </h2>
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--accent-rgb)/0.14)] text-[var(--accent-hover)]">
+                    <RefreshCw className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="text-sm font-bold text-white">
+                        {t.settings.replayBufferTitle}
+                      </h2>
+                      <InfoTooltip text={t.settings.tips.replayDuration} />
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      {t.settings.replayBufferDesc}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <SegmentedControl
+                    value={String(draft.replay_buffer.duration_secs)}
+                    options={[
+                      { value: "15", label: `15${t.secShort}` },
+                      { value: "30", label: `30${t.secShort}` },
+                      { value: "60", label: `60${t.secShort}` },
+                      { value: "120", label: `2${minShortUnit}` },
+                      { value: "300", label: `5${minShortUnit}` },
+                    ]}
+                    onChange={(val) =>
+                      updateImmediate((p) => ({
+                        ...p,
+                        replay_buffer: {
+                          ...p.replay_buffer,
+                          duration_secs: Number(val),
+                        },
+                      }))
+                    }
+                  />
                   <AccentSlider
                     label={t.settings.bufferDurationLabel}
                     valueBadge={`${draft.replay_buffer.duration_secs} ${t.secWord}`}
@@ -1097,7 +1474,7 @@ export function SettingsView({
                     step={5}
                     value={draft.replay_buffer.duration_secs}
                     onChange={(val) =>
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         replay_buffer: {
                           ...p.replay_buffer,
@@ -1106,7 +1483,41 @@ export function SettingsView({
                       }))
                     }
                   />
+                </div>
 
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <ToggleSwitch
+                    checked={draft.replay_buffer.enabled}
+                    onChange={(v) =>
+                      updateImmediate((p) => ({
+                        ...p,
+                        replay_buffer: { ...p.replay_buffer, enabled: v },
+                      }))
+                    }
+                    label={t.settings.enableBufferingStartup}
+                    tooltip={t.settings.tips.replayEnabled}
+                  />
+                  <ToggleSwitch
+                    checked={draft.replay_buffer.reset_buffer_on_clip}
+                    onChange={(v) =>
+                      updateImmediate((p) => ({
+                        ...p,
+                        replay_buffer: {
+                          ...p.replay_buffer,
+                          reset_buffer_on_clip: v,
+                        },
+                      }))
+                    }
+                    label={t.settings.resetBufferOnClipLabel}
+                    hint={t.settings.resetBufferOnClipHint}
+                    tooltip={t.settings.tips.resetBufferOnClip}
+                  />
+                </div>
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.bufferRamLabel}
+                >
                   <AccentSlider
                     label={t.settings.bufferRamLabel}
                     valueBadge={`${draft.replay_buffer.max_ram_mb} ${t.mbWord}`}
@@ -1115,7 +1526,7 @@ export function SettingsView({
                     step={64}
                     value={draft.replay_buffer.max_ram_mb}
                     onChange={(val) =>
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         replay_buffer: {
                           ...p.replay_buffer,
@@ -1124,31 +1535,28 @@ export function SettingsView({
                       }))
                     }
                   />
-                </div>
-                <ToggleSwitch
-                  checked={draft.replay_buffer.enabled}
-                  onChange={(v) =>
-                    setDraft((p) => ({
-                      ...p,
-                      replay_buffer: { ...p.replay_buffer, enabled: v },
-                    }))
-                  }
-                  label={t.settings.enableBufferingStartup}
-                />
+                </AdvancedAccordion>
               </section>
 
               <section className={sectionCls}>
-                <div className="flex items-center gap-2">
-                  <Gamepad2 className="h-4 w-4 text-[var(--accent-hover)]" />
-                  <h2 className="text-sm font-bold text-white">
-                    {t.settings.gameDetectionTitle}
-                  </h2>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--accent-rgb)/0.14)] text-[var(--accent-hover)]">
+                    <Gamepad2 className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-white">
+                      {t.settings.gameDetectionTitle}
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      {t.settings.gameDetectionDesc}
+                    </p>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   <ToggleSwitch
                     checked={draft.capture.games.auto_start}
                     onChange={(v) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         capture: {
                           ...p.capture,
@@ -1157,11 +1565,12 @@ export function SettingsView({
                       }))
                     }
                     label={t.settings.autoStartGames}
+                    tooltip={t.settings.tips.autoGame}
                   />
                   <ToggleSwitch
                     checked={draft.capture.games.use_builtin_game_list}
                     onChange={(v) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         capture: {
                           ...p.capture,
@@ -1173,82 +1582,91 @@ export function SettingsView({
                       }))
                     }
                     label={t.settings.builtinGameList}
+                    tooltip={t.settings.tips.builtinGames}
                   />
                 </div>
 
-                <div className="max-w-sm">
-                  <AccentSlider
-                    label={t.settings.altTabDelay}
-                    valueBadge={`${draft.capture.games.auto_pause_delay_secs} ${t.secWord}`}
-                    min={0}
-                    max={60}
-                    step={1}
-                    value={draft.capture.games.auto_pause_delay_secs}
-                    onChange={(val) =>
-                      setDraft((p) => ({
-                        ...p,
-                        capture: {
-                          ...p.capture,
-                          games: {
-                            ...p.capture.games,
-                            auto_pause_delay_secs: val,
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={`${t.settings.altTabDelay}, ${t.settings.whitelistTitle}`}
+                >
+                  <div className="max-w-sm">
+                    <AccentSlider
+                      label={t.settings.altTabDelay}
+                      valueBadge={`${draft.capture.games.auto_pause_delay_secs} ${t.secWord}`}
+                      min={0}
+                      max={60}
+                      step={1}
+                      value={draft.capture.games.auto_pause_delay_secs}
+                      onChange={(val) =>
+                        updateDebounced((p) => ({
+                          ...p,
+                          capture: {
+                            ...p.capture,
+                            games: {
+                              ...p.capture.games,
+                              auto_pause_delay_secs: val,
+                            },
                           },
-                        },
-                      }))
-                    }
-                  />
-                </div>
+                        }))
+                      }
+                    />
+                  </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <ExeListEditor
-                    title={
-                      isLinux
-                        ? t.settings.whitelistTitleLinux
-                        : t.settings.whitelistTitle
-                    }
-                    hint={t.settings.whitelistHint}
-                    placeholder={isLinux ? "cs2" : "valorant-win64-shipping.exe"}
-                    addLabel={t.settings.exeAddBtn}
-                    emptyLabel={t.settings.exeListEmpty}
-                    items={draft.capture.games.custom_whitelist_exes}
-                    onChange={(next) =>
-                      setDraft((p) => ({
-                        ...p,
-                        capture: {
-                          ...p.capture,
-                          games: {
-                            ...p.capture.games,
-                            custom_whitelist_exes: next,
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <ExeListEditor
+                      title={
+                        isLinux
+                          ? t.settings.whitelistTitleLinux
+                          : t.settings.whitelistTitle
+                      }
+                      hint={t.settings.whitelistHint}
+                      placeholder={
+                        isLinux ? "cs2" : "valorant-win64-shipping.exe"
+                      }
+                      addLabel={t.settings.exeAddBtn}
+                      emptyLabel={t.settings.exeListEmpty}
+                      items={draft.capture.games.custom_whitelist_exes}
+                      onChange={(next) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          capture: {
+                            ...p.capture,
+                            games: {
+                              ...p.capture.games,
+                              custom_whitelist_exes: next,
+                            },
                           },
-                        },
-                      }))
-                    }
-                  />
-                  <ExeListEditor
-                    title={
-                      isLinux
-                        ? t.settings.blacklistTitleLinux
-                        : t.settings.blacklistTitle
-                    }
-                    hint={t.settings.blacklistHint}
-                    placeholder={isLinux ? "discord" : "discord.exe"}
-                    addLabel={t.settings.exeAddBtn}
-                    emptyLabel={t.settings.exeListEmpty}
-                    items={draft.capture.games.blacklist_exes}
-                    onChange={(next) =>
-                      setDraft((p) => ({
-                        ...p,
-                        capture: {
-                          ...p.capture,
-                          games: { ...p.capture.games, blacklist_exes: next },
-                        },
-                      }))
-                    }
-                  />
-                </div>
+                        }))
+                      }
+                    />
+                    <ExeListEditor
+                      title={
+                        isLinux
+                          ? t.settings.blacklistTitleLinux
+                          : t.settings.blacklistTitle
+                      }
+                      hint={t.settings.blacklistHint}
+                      placeholder={isLinux ? "discord" : "discord.exe"}
+                      addLabel={t.settings.exeAddBtn}
+                      emptyLabel={t.settings.exeListEmpty}
+                      items={draft.capture.games.blacklist_exes}
+                      onChange={(next) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          capture: {
+                            ...p.capture,
+                            games: { ...p.capture.games, blacklist_exes: next },
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                </AdvancedAccordion>
               </section>
             </>
-          )}
+            );
+          })()}
 
           {tab === "audio" && (
             <>
@@ -1269,8 +1687,9 @@ export function SettingsView({
 
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.gameAudioLabel}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.gameAudioLabel}</span>
+                      <InfoTooltip text={t.settings.tips.gameAudio} />
                     </div>
                     <CustomSelect
                       value={
@@ -1289,7 +1708,7 @@ export function SettingsView({
                                   mode: "specific_device",
                                   device_id: val.slice(5),
                                 } as const);
-                        setDraft((p) => ({
+                        updateImmediate((p) => ({
                           ...p,
                           audio: { ...p.audio, audio_output_mode: nextMode },
                         }));
@@ -1299,15 +1718,16 @@ export function SettingsView({
                   </div>
 
                   <div>
-                    <div className={labelTitleCls}>
-                      {t.settings.secondaryAudioLabel}
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.secondaryAudioLabel}</span>
+                      <InfoTooltip text={t.settings.tips.secondaryAudio} />
                     </div>
                     <CustomSelect
                       value={draft.audio.secondary_output_device ?? ""}
                       options={secondaryAudioOptions}
                       onChange={(val) => {
                         const v = val || null;
-                        setDraft((p) => ({
+                        updateImmediate((p) => ({
                           ...p,
                           audio: { ...p.audio, secondary_output_device: v },
                         }));
@@ -1317,7 +1737,10 @@ export function SettingsView({
                   </div>
 
                   <div>
-                    <div className={labelTitleCls}>{t.settings.micLabel}</div>
+                    <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                      <span>{t.settings.micLabel}</span>
+                      <InfoTooltip text={t.settings.tips.micDevice} />
+                    </div>
                     <CustomSelect
                       value={
                         draft.audio.mic_device.mode === "specific_device"
@@ -1335,7 +1758,7 @@ export function SettingsView({
                                   mode: "specific_device",
                                   device_id: val.slice(5),
                                 } as const);
-                        setDraft((p) => ({
+                        updateImmediate((p) => ({
                           ...p,
                           audio: {
                             ...p.audio,
@@ -1345,19 +1768,6 @@ export function SettingsView({
                         }));
                       }}
                       ariaLabel={t.settings.micLabel}
-                    />
-                  </div>
-
-                  <div className="flex items-end">
-                    <ToggleSwitch
-                      checked={draft.audio.separate_tracks}
-                      onChange={(v) =>
-                        setDraft((p) => ({
-                          ...p,
-                          audio: { ...p.audio, separate_tracks: v },
-                        }))
-                      }
-                      label={t.settings.separateTracks}
                     />
                   </div>
                 </div>
@@ -1407,11 +1817,11 @@ export function SettingsView({
                     label={t.settings.gameVolume}
                     valueBadge={`${Math.round(draft.audio.game_volume * 100)}%`}
                     min={0}
-                    max={2}
+                    max={5}
                     step={0.05}
                     value={draft.audio.game_volume}
                     onChange={(v) => {
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         audio: { ...p.audio, game_volume: v },
                       }));
@@ -1427,11 +1837,11 @@ export function SettingsView({
                     label={t.settings.micVolume}
                     valueBadge={`${Math.round(draft.audio.mic_volume * 100)}%`}
                     min={0}
-                    max={2}
+                    max={5}
                     step={0.05}
                     value={draft.audio.mic_volume}
                     onChange={(v) => {
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         audio: { ...p.audio, mic_volume: v },
                       }));
@@ -1449,11 +1859,11 @@ export function SettingsView({
                       draft.audio.secondary_volume * 100
                     )}%`}
                     min={0}
-                    max={2}
+                    max={5}
                     step={0.05}
                     value={draft.audio.secondary_volume}
                     onChange={(v) => {
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         audio: { ...p.audio, secondary_volume: v },
                       }));
@@ -1465,18 +1875,313 @@ export function SettingsView({
                     }}
                   />
                 </div>
+
               </section>
 
               <section className={sectionCls}>
-                <h2 className="text-sm font-bold text-white">
-                  {t.settings.micProcessingTitle}
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-sm font-bold text-white">
+                      {t.settings.appAudioTitle}
+                    </h2>
+                    <InfoTooltip text={t.settings.tips.appAudio} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void loadActiveAudioApps()}
+                      disabled={loadingAudioApps}
+                      className={actionChipBtn}
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${loadingAudioApps ? "animate-spin" : ""}`}
+                      />
+                      {t.settings.appAudioPickRunning}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSlot: AppAudioSlotConfig = {
+                          id: `app-${Date.now()}`,
+                          label: "",
+                          process_names: [],
+                          volume: 1.0,
+                          muted: false,
+                          enabled: true,
+                        };
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: {
+                            ...p.audio,
+                            app_audio_slots: [
+                              ...(p.audio.app_audio_slots ?? []),
+                              nextSlot,
+                            ],
+                          },
+                        }));
+                      }}
+                      className={actionChipBtn}
+                    >
+                      <Plus className="h-3 w-3" />
+                      {t.settings.appAudioAddChannel}
+                    </button>
+                  </div>
+                </div>
 
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {appPickerOpen && (
+                  <div className="rounded-xl bg-white/[0.03] p-3 ring-1 ring-white/[0.08]">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300">
+                        {t.settings.appAudioPickRunning}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAppPickerOpen(false)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {activeAudioApps.length === 0 ? (
+                      <div className="text-xs text-slate-400">
+                        {t.settings.appAudioNoRunning}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeAudioApps.map((app) => (
+                          <button
+                            key={`${app.pid}-${app.exe_name}`}
+                            type="button"
+                            onClick={() => {
+                              const cleanLabel = app.exe_name.replace(
+                                /\.exe$/i,
+                                ""
+                              );
+                              const nextSlot: AppAudioSlotConfig = {
+                                id: `app-${Date.now()}-${app.pid}`,
+                                label: cleanLabel,
+                                process_names: [app.exe_name],
+                                volume: 1.0,
+                                muted: false,
+                                enabled: true,
+                              };
+                              updateImmediate((p) => ({
+                                ...p,
+                                audio: {
+                                  ...p.audio,
+                                  app_audio_slots: [
+                                    ...(p.audio.app_audio_slots ?? []),
+                                    nextSlot,
+                                  ],
+                                },
+                              }));
+                              setAppPickerOpen(false);
+                            }}
+                            className="flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-200 ring-1 ring-white/[0.08] transition hover:bg-white/[0.1]"
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                app.peak > 0.0001
+                                  ? "bg-emerald-400"
+                                  : "bg-slate-400"
+                              }`}
+                            />
+                            <span>{app.exe_name}</span>
+                            <span className="text-[10px] text-slate-400">
+                              PID {app.pid}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(draft.audio.app_audio_slots ?? []).length === 0 ? (
+                  <div className="rounded-xl bg-white/[0.02] p-3.5 text-xs text-slate-400 ring-1 ring-white/[0.05]">
+                    {t.settings.appAudioEmpty}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {(draft.audio.app_audio_slots ?? []).map((slot, idx) => (
+                      <div
+                        key={slot.id || idx}
+                        className="rounded-xl bg-white/[0.025] p-3.5 ring-1 ring-white/[0.06]"
+                      >
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-center">
+                          <div className="md:col-span-3">
+                            <input
+                              type="text"
+                              value={slot.label}
+                              placeholder={t.settings.appAudioSlotNamePlaceholder}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                updateDebounced((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).map((s, i) =>
+                                      i === idx ? { ...s, label: val } : s
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="w-full rounded-xl bg-black/35 px-3 py-1.5 text-xs text-white placeholder-slate-500 ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
+                            />
+                          </div>
+                          <div className="md:col-span-4">
+                            <input
+                              type="text"
+                              value={slot.process_names.join(", ")}
+                              placeholder={
+                                t.settings.appAudioProcessesPlaceholder
+                              }
+                              onChange={(e) => {
+                                const procs = e.target.value
+                                  .split(",")
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                updateDebounced((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).map((s, i) =>
+                                      i === idx
+                                        ? { ...s, process_names: procs }
+                                        : s
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className="w-full rounded-xl bg-black/35 px-3 py-1.5 text-xs text-white placeholder-slate-500 ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
+                            />
+                          </div>
+                          <div className="md:col-span-3">
+                            <AccentSlider
+                              label=""
+                              valueBadge={`${Math.round(slot.volume * 100)}%`}
+                              min={0}
+                              max={5}
+                              step={0.05}
+                              value={slot.volume}
+                              onChange={(v) => {
+                                updateDebounced((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).map((s, i) =>
+                                      i === idx ? { ...s, volume: v } : s
+                                    ),
+                                  },
+                                }));
+                              }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-end gap-2 md:col-span-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateImmediate((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).map((s, i) =>
+                                      i === idx ? { ...s, muted: !s.muted } : s
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className={`rounded-lg p-1.5 transition ${
+                                slot.muted
+                                  ? "bg-rose-500/20 text-rose-400"
+                                  : "bg-white/[0.05] text-slate-300 hover:text-white"
+                              }`}
+                            >
+                              {slot.muted ? (
+                                <VolumeX className="h-3.5 w-3.5" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateImmediate((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).map((s, i) =>
+                                      i === idx
+                                        ? { ...s, enabled: !s.enabled }
+                                        : s
+                                    ),
+                                  },
+                                }));
+                              }}
+                              className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                                slot.enabled
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-white/[0.05] text-slate-400"
+                              }`}
+                            >
+                              {slot.enabled ? "ON" : "OFF"}
+                            </button>
+                            <button
+                              type="button"
+                              title={t.settings.appAudioRemove}
+                              onClick={() => {
+                                updateImmediate((p) => ({
+                                  ...p,
+                                  audio: {
+                                    ...p.audio,
+                                    app_audio_slots: (
+                                      p.audio.app_audio_slots ?? []
+                                    ).filter((_, i) => i !== idx),
+                                  },
+                                }));
+                              }}
+                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/20 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <section className={sectionCls}>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[rgb(var(--accent-rgb)/0.14)] text-[var(--accent-hover)]">
+                    <Mic className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-white">
+                      {t.settings.micProcessingTitle}
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      {t.settings.micProcessingDesc}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <ToggleSwitch
                     checked={draft.audio.mic_noise_suppression}
                     onChange={(en) => {
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         audio: { ...p.audio, mic_noise_suppression: en },
                       }));
@@ -1488,97 +2193,44 @@ export function SettingsView({
                     }}
                     label={t.settings.rnnoiseLabel}
                     hint={t.settings.rnnoiseHint}
+                    tooltip={t.settings.tips.rnnoise}
                   />
 
-                  <ToggleSwitch
-                    checked={draft.audio.mic_soft_limiter}
-                    onChange={(v) =>
-                      setDraft((p) => ({
-                        ...p,
-                        audio: { ...p.audio, mic_soft_limiter: v },
-                      }))
-                    }
-                    label={t.settings.softLimiterLabel}
-                    hint={t.settings.softLimiterHint}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                  <AccentSlider
-                    label={t.settings.rnnoiseStrength}
-                    valueBadge={`${Math.round(
-                      draft.audio.mic_noise_suppression_strength * 100
-                    )}%`}
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    disabled={!draft.audio.mic_noise_suppression}
-                    value={draft.audio.mic_noise_suppression_strength}
-                    onChange={(val) => {
-                      setDraft((p) => ({
-                        ...p,
-                        audio: {
-                          ...p.audio,
-                          mic_noise_suppression_strength: val,
-                        },
-                      }));
-                      applyLiveRnnoise(
-                        draft.audio.mic_noise_suppression,
-                        val,
-                        draft.audio.mic_noise_gate_db
-                      );
-                    }}
-                  />
-
-                  <div className="space-y-2.5">
-                    <ToggleSwitch
-                      checked={draft.audio.mic_noise_gate_db !== null}
-                      onChange={(en) => {
-                        const gate = en ? -50 : null;
-                        setDraft((p) => ({
+                  <div className="flex flex-col justify-center">
+                    <AccentSlider
+                      label={t.settings.rnnoiseStrength}
+                      valueBadge={`${Math.round(
+                        draft.audio.mic_noise_suppression_strength * 100
+                      )}%`}
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      disabled={!draft.audio.mic_noise_suppression}
+                      value={draft.audio.mic_noise_suppression_strength}
+                      onChange={(val) => {
+                        updateDebounced((p) => ({
                           ...p,
-                          audio: { ...p.audio, mic_noise_gate_db: gate },
+                          audio: {
+                            ...p.audio,
+                            mic_noise_suppression_strength: val,
+                          },
                         }));
                         applyLiveRnnoise(
                           draft.audio.mic_noise_suppression,
-                          draft.audio.mic_noise_suppression_strength,
-                          gate
+                          val,
+                          draft.audio.mic_noise_gate_db
                         );
                       }}
-                      label={t.settings.noiseGateTitle(
-                        draft.audio.mic_noise_gate_db !== null
-                          ? `${draft.audio.mic_noise_gate_db} dBFS`
-                          : t.settings.disabledOption
-                      )}
                     />
-                    {draft.audio.mic_noise_gate_db !== null && (
-                      <AccentSlider
-                        valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
-                        min={-80}
-                        max={-20}
-                        step={1}
-                        value={draft.audio.mic_noise_gate_db}
-                        onChange={(g) => {
-                          setDraft((p) => ({
-                            ...p,
-                            audio: { ...p.audio, mic_noise_gate_db: g },
-                          }));
-                          applyLiveRnnoise(
-                            draft.audio.mic_noise_suppression,
-                            draft.audio.mic_noise_suppression_strength,
-                            g
-                          );
-                        }}
-                      />
-                    )}
                   </div>
                 </div>
 
                 <div className="border-t border-white/[0.06] pt-4">
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                     <div>
-                      <div className={labelTitleCls}>
-                        {t.settings.micActivationMode}
+                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                        <span>{t.settings.micActivationMode}</span>
+                        <InfoTooltip text={t.settings.tips.micActivation} />
                       </div>
                       <CustomSelect
                         value={draft.audio.mic_activation_mode.mode}
@@ -1592,7 +2244,7 @@ export function SettingsView({
                             draft.audio.mic_activation_mode.mode === "always_on"
                               ? 150
                               : draft.audio.mic_activation_mode.release_delay_ms;
-                          setDraft((p) => ({
+                          updateImmediate((p) => ({
                             ...p,
                             audio: {
                               ...p.audio,
@@ -1628,7 +2280,7 @@ export function SettingsView({
                               const combo = keyEventToComboString(e);
                               if (!combo) return;
                               e.preventDefault();
-                              setDraft((p) => {
+                              updateImmediate((p) => {
                                 if (
                                   p.audio.mic_activation_mode.mode ===
                                   "always_on"
@@ -1648,7 +2300,7 @@ export function SettingsView({
                             }}
                             onChange={(e) => {
                               const v = e.target.value;
-                              setDraft((p) => {
+                              updateDebounced((p) => {
                                 if (
                                   p.audio.mic_activation_mode.mode ===
                                   "always_on"
@@ -1681,7 +2333,7 @@ export function SettingsView({
                               draft.audio.mic_activation_mode.release_delay_ms
                             }
                             onChange={(ms) => {
-                              setDraft((p) => {
+                              updateDebounced((p) => {
                                 if (
                                   p.audio.mic_activation_mode.mode ===
                                   "always_on"
@@ -1705,6 +2357,94 @@ export function SettingsView({
                     )}
                   </div>
                 </div>
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.advancedAudioHint}
+                >
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.separate_tracks}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, separate_tracks: v },
+                        }))
+                      }
+                      label={t.settings.separateTracks}
+                      tooltip={t.settings.tips.separateTracks}
+                    />
+                    <ToggleSwitch
+                      checked={draft.audio.apply_volumes_to_editor ?? true}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, apply_volumes_to_editor: v },
+                        }))
+                      }
+                      label={t.settings.applyVolumesToEditor}
+                      tooltip={t.settings.tips.applyVolumesToEditor}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.mic_soft_limiter}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, mic_soft_limiter: v },
+                        }))
+                      }
+                      label={t.settings.softLimiterLabel}
+                      hint={t.settings.softLimiterHint}
+                    />
+
+                    <div className="space-y-2.5">
+                      <ToggleSwitch
+                        checked={draft.audio.mic_noise_gate_db !== null}
+                        onChange={(en) => {
+                          const gate = en ? -50 : null;
+                          updateImmediate((p) => ({
+                            ...p,
+                            audio: { ...p.audio, mic_noise_gate_db: gate },
+                          }));
+                          applyLiveRnnoise(
+                            draft.audio.mic_noise_suppression,
+                            draft.audio.mic_noise_suppression_strength,
+                            gate
+                          );
+                        }}
+                        label={t.settings.noiseGateTitle(
+                          draft.audio.mic_noise_gate_db !== null
+                            ? `${draft.audio.mic_noise_gate_db} dBFS`
+                            : t.settings.disabledOption
+                        )}
+                        tooltip={t.settings.tips.noiseGate}
+                      />
+                      {draft.audio.mic_noise_gate_db !== null && (
+                        <AccentSlider
+                          valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
+                          min={-80}
+                          max={-20}
+                          step={1}
+                          value={draft.audio.mic_noise_gate_db}
+                          onChange={(g) => {
+                            updateDebounced((p) => ({
+                              ...p,
+                              audio: { ...p.audio, mic_noise_gate_db: g },
+                            }));
+                            applyLiveRnnoise(
+                              draft.audio.mic_noise_suppression,
+                              draft.audio.mic_noise_suppression_strength,
+                              g
+                            );
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </AdvancedAccordion>
               </section>
             </>
           )}
@@ -1719,7 +2459,7 @@ export function SettingsView({
                   <ToggleSwitch
                     checked={draft.notifications.overlay_toast_enabled}
                     onChange={(v) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         notifications: {
                           ...p.notifications,
@@ -1729,12 +2469,13 @@ export function SettingsView({
                     }
                     label={t.settings.toastOverlayLabel}
                     hint={t.settings.toastOverlayHint}
+                    tooltip={t.settings.tips.toastOverlay}
                   />
 
                   <ToggleSwitch
                     checked={draft.notifications.sound_enabled}
                     onChange={(v) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         notifications: {
                           ...p.notifications,
@@ -1744,6 +2485,7 @@ export function SettingsView({
                     }
                     label={t.settings.rodioSoundLabel}
                     hint={t.settings.rodioSoundHint}
+                    tooltip={t.settings.tips.soundMaster}
                   />
                 </div>
 
@@ -1758,7 +2500,7 @@ export function SettingsView({
                     step={0.05}
                     value={draft.notifications.sound_volume}
                     onChange={(val) =>
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         notifications: {
                           ...p.notifications,
@@ -1778,7 +2520,7 @@ export function SettingsView({
                     step={250}
                     value={draft.notifications.overlay_duration_ms}
                     onChange={(val) =>
-                      setDraft((p) => ({
+                      updateDebounced((p) => ({
                         ...p,
                         notifications: {
                           ...p.notifications,
@@ -1791,9 +2533,12 @@ export function SettingsView({
               </section>
 
               <section className={sectionCls}>
-                <h2 className="text-sm font-bold text-white">
-                  {t.settings.eventSoundsTitle}
-                </h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-sm font-bold text-white">
+                    {t.settings.eventSoundsTitle}
+                  </h2>
+                  <InfoTooltip text={t.settings.tips.soundEvents} />
+                </div>
                 <div className="space-y-2.5">
                   {(
                     [
@@ -1804,6 +2549,11 @@ export function SettingsView({
                     ] as [SoundNotificationKind, string][]
                   ).map(([kind, label]) => {
                     const entry = draft.notifications.sounds[kind];
+                    const presetOpts = soundPresetOptionsFor(kind);
+                    const normalizedPreset =
+                      entry.source.kind === "preset"
+                        ? normalizePresetValueForKind(kind, entry.source.value)
+                        : defaultPresetForKind(kind);
                     return (
                       <div
                         key={kind}
@@ -1822,7 +2572,10 @@ export function SettingsView({
                                   ...prev,
                                   source:
                                     k === "preset"
-                                      ? { kind: "preset", value: "chime" }
+                                      ? {
+                                          kind: "preset",
+                                          value: defaultPresetForKind(kind),
+                                        }
                                       : k === "custom_file"
                                         ? { kind: "custom_file", value: "" }
                                         : { kind: "silent" },
@@ -1835,37 +2588,62 @@ export function SettingsView({
 
                             {entry.source.kind === "preset" && (
                               <CustomSelect
-                                value={entry.source.value}
-                                options={soundPresetOptions}
+                                value={normalizedPreset}
+                                options={presetOpts}
                                 onChange={(val) =>
                                   updateSoundEntry(kind, (prev) => ({
                                     ...prev,
                                     source: { kind: "preset", value: val },
                                   }))
                                 }
-                                className="w-40"
-                                menuMinWidth={165}
+                                className="w-56"
+                                menuMinWidth={220}
                                 ariaLabel={label}
                               />
                             )}
 
                             {entry.source.kind === "custom_file" && (
-                              <input
-                                type="text"
-                                value={entry.source.value}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  updateSoundEntry(kind, (prev) => ({
-                                    ...prev,
-                                    source: {
-                                      kind: "custom_file",
-                                      value: val,
-                                    },
-                                  }));
-                                }}
-                                placeholder="C:\Sounds\notify.wav"
-                                className="w-56 rounded-xl bg-black/35 px-2.5 py-1.5 font-mono text-xs text-white ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
-                              />
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={entry.source.value}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateSoundEntry(kind, (prev) => ({
+                                      ...prev,
+                                      source: {
+                                        kind: "custom_file",
+                                        value: val,
+                                      },
+                                    }));
+                                  }}
+                                  placeholder="C:\Sounds\notify.wav"
+                                  className="w-44 rounded-xl bg-black/35 px-2.5 py-1.5 font-mono text-xs text-white ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void api
+                                      .pickAudioFile()
+                                      .then((picked) => {
+                                        if (picked) {
+                                          updateSoundEntry(kind, (prev) => ({
+                                            ...prev,
+                                            source: {
+                                              kind: "custom_file",
+                                              value: picked,
+                                            },
+                                          }));
+                                        }
+                                      })
+                                      .catch(() => {});
+                                  }}
+                                  className={actionChipBtn}
+                                >
+                                  <FolderOpen className="h-3.5 w-3.5" />
+                                  {t.settings.browseSoundFileBtn}
+                                </button>
+                              </div>
                             )}
 
                             <AccentSlider
@@ -1944,6 +2722,94 @@ export function SettingsView({
                     })}
                   </div>
                 </div>
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.advancedAudioHint}
+                >
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.separate_tracks}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, separate_tracks: v },
+                        }))
+                      }
+                      label={t.settings.separateTracks}
+                      tooltip={t.settings.tips.separateTracks}
+                    />
+                    <ToggleSwitch
+                      checked={draft.audio.apply_volumes_to_editor ?? true}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, apply_volumes_to_editor: v },
+                        }))
+                      }
+                      label={t.settings.applyVolumesToEditor}
+                      tooltip={t.settings.tips.applyVolumesToEditor}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.mic_soft_limiter}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, mic_soft_limiter: v },
+                        }))
+                      }
+                      label={t.settings.softLimiterLabel}
+                      hint={t.settings.softLimiterHint}
+                    />
+
+                    <div className="space-y-2.5">
+                      <ToggleSwitch
+                        checked={draft.audio.mic_noise_gate_db !== null}
+                        onChange={(en) => {
+                          const gate = en ? -50 : null;
+                          updateImmediate((p) => ({
+                            ...p,
+                            audio: { ...p.audio, mic_noise_gate_db: gate },
+                          }));
+                          applyLiveRnnoise(
+                            draft.audio.mic_noise_suppression,
+                            draft.audio.mic_noise_suppression_strength,
+                            gate
+                          );
+                        }}
+                        label={t.settings.noiseGateTitle(
+                          draft.audio.mic_noise_gate_db !== null
+                            ? `${draft.audio.mic_noise_gate_db} dBFS`
+                            : t.settings.disabledOption
+                        )}
+                        tooltip={t.settings.tips.noiseGate}
+                      />
+                      {draft.audio.mic_noise_gate_db !== null && (
+                        <AccentSlider
+                          valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
+                          min={-80}
+                          max={-20}
+                          step={1}
+                          value={draft.audio.mic_noise_gate_db}
+                          onChange={(g) => {
+                            updateDebounced((p) => ({
+                              ...p,
+                              audio: { ...p.audio, mic_noise_gate_db: g },
+                            }));
+                            applyLiveRnnoise(
+                              draft.audio.mic_noise_suppression,
+                              draft.audio.mic_noise_suppression_strength,
+                              g
+                            );
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </AdvancedAccordion>
               </section>
 
               {/* 8 Theme Presets + Custom Theme Gallery & Builder */}
@@ -1965,7 +2831,7 @@ export function SettingsView({
                         key={preset.id}
                         type="button"
                         onClick={() => {
-                          setDraft((p) => ({ ...p, theme: preset.id }));
+                          updateImmediate((p) => ({ ...p, theme: preset.id }));
                           onPreviewCustomTheme(null);
                           onPreviewTheme(preset.id);
                         }}
@@ -2047,7 +2913,7 @@ export function SettingsView({
                           const nextCustom = normalizeCustomColors(
                             draft.custom_theme
                           );
-                          setDraft((p) => ({
+                          updateImmediate((p) => ({
                             ...p,
                             theme: "custom",
                             custom_theme: nextCustom,
@@ -2212,6 +3078,170 @@ export function SettingsView({
                     })}
                   </div>
                 </div>
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.advancedAudioHint}
+                >
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.separate_tracks}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, separate_tracks: v },
+                        }))
+                      }
+                      label={t.settings.separateTracks}
+                      tooltip={t.settings.tips.separateTracks}
+                    />
+                    <ToggleSwitch
+                      checked={draft.audio.apply_volumes_to_editor ?? true}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, apply_volumes_to_editor: v },
+                        }))
+                      }
+                      label={t.settings.applyVolumesToEditor}
+                      tooltip={t.settings.tips.applyVolumesToEditor}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <ToggleSwitch
+                      checked={draft.audio.mic_soft_limiter}
+                      onChange={(v) =>
+                        updateImmediate((p) => ({
+                          ...p,
+                          audio: { ...p.audio, mic_soft_limiter: v },
+                        }))
+                      }
+                      label={t.settings.softLimiterLabel}
+                      hint={t.settings.softLimiterHint}
+                    />
+
+                    <div className="space-y-2.5">
+                      <ToggleSwitch
+                        checked={draft.audio.mic_noise_gate_db !== null}
+                        onChange={(en) => {
+                          const gate = en ? -50 : null;
+                          updateImmediate((p) => ({
+                            ...p,
+                            audio: { ...p.audio, mic_noise_gate_db: gate },
+                          }));
+                          applyLiveRnnoise(
+                            draft.audio.mic_noise_suppression,
+                            draft.audio.mic_noise_suppression_strength,
+                            gate
+                          );
+                        }}
+                        label={t.settings.noiseGateTitle(
+                          draft.audio.mic_noise_gate_db !== null
+                            ? `${draft.audio.mic_noise_gate_db} dBFS`
+                            : t.settings.disabledOption
+                        )}
+                        tooltip={t.settings.tips.noiseGate}
+                      />
+                      {draft.audio.mic_noise_gate_db !== null && (
+                        <AccentSlider
+                          valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
+                          min={-80}
+                          max={-20}
+                          step={1}
+                          value={draft.audio.mic_noise_gate_db}
+                          onChange={(g) => {
+                            updateDebounced((p) => ({
+                              ...p,
+                              audio: { ...p.audio, mic_noise_gate_db: g },
+                            }));
+                            applyLiveRnnoise(
+                              draft.audio.mic_noise_suppression,
+                              draft.audio.mic_noise_suppression_strength,
+                              g
+                            );
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </AdvancedAccordion>
+              </section>
+
+              <section className={sectionCls}>
+                <h2 className="text-sm font-bold text-white">
+                  {t.settings.uiCustomTitle}
+                </h2>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <div className={labelTitleCls}>
+                      {t.settings.cornerRadiusLabel}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-white/[0.04] p-1">
+                      {(
+                        [
+                          ["sharp", t.settings.radiusSharp],
+                          ["medium", t.settings.radiusMedium],
+                          ["soft", t.settings.radiusSoft],
+                        ] as [UiCornerRadius, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateUiSetting({ corner_radius: val })}
+                          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                            currentUi.corner_radius === val
+                              ? "bg-[var(--accent)] text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className={labelTitleCls}>
+                      {t.settings.densityLabel}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white/[0.04] p-1">
+                      {(
+                        [
+                          ["compact", t.settings.densityCompact],
+                          ["normal", t.settings.densityNormal],
+                        ] as [UiDensity, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateUiSetting({ density: val })}
+                          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                            currentUi.density === val
+                              ? "bg-[var(--accent)] text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <ToggleSwitch
+                    checked={currentUi.glass_panels}
+                    onChange={(v) => updateUiSetting({ glass_panels: v })}
+                    label={t.settings.glassPanelsLabel}
+                    hint={t.settings.glassPanelsHint}
+                  />
+
+                  <ToggleSwitch
+                    checked={currentUi.show_card_specs}
+                    onChange={(v) => updateUiSetting({ show_card_specs: v })}
+                    label={t.settings.showCardSpecsLabel}
+                    hint={t.settings.showCardSpecsHint}
+                  />
+                </div>
               </section>
 
               <section className={sectionCls}>
@@ -2221,7 +3251,7 @@ export function SettingsView({
                 <ToggleSwitch
                   checked={draft.launch_at_startup}
                   onChange={(v) =>
-                    setDraft((p) => ({
+                    updateImmediate((p) => ({
                       ...p,
                       launch_at_startup: v,
                     }))
@@ -2238,7 +3268,83 @@ export function SettingsView({
                         )
                       : t.settings.autostartHint
                   }
+                  tooltip={t.settings.tips.autostart}
                 />
+              </section>
+
+              <section className={sectionCls}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Download className="h-4 w-4 text-[var(--accent-hover)]" />
+                    <h2 className="text-sm font-bold text-white">
+                      {t.settings.updatesTitle}
+                    </h2>
+                    <InfoTooltip text={t.settings.tips.updates} />
+                  </div>
+                  <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                    {t.settings.currentVersionLabel}: v
+                    {updateInfo?.current_version || appVersion || "0.2.3"}
+                  </span>
+                </div>
+
+                <ToggleSwitch
+                  checked={draft.check_updates_on_startup}
+                  onChange={(v) =>
+                    updateImmediate((p) => ({
+                      ...p,
+                      check_updates_on_startup: v,
+                    }))
+                  }
+                  label={t.settings.autoCheckUpdates}
+                />
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={checkingUpdates}
+                    onClick={() => void handleCheckUpdates()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-white/[0.1] hover:bg-white/[0.1] disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
+                    />
+                    {checkingUpdates
+                      ? t.settings.checkingUpdates
+                      : t.settings.checkUpdatesBtn}
+                  </button>
+
+                  {updateInfo && !updateInfo.has_update && (
+                    <span className="text-xs font-medium text-emerald-300">
+                      {t.settings.upToDate} (v{updateInfo.latest_version})
+                    </span>
+                  )}
+
+                  {updateInfo?.has_update && (
+                    <button
+                      type="button"
+                      disabled={installingUpdate || !updateInfo.download_url}
+                      onClick={() => void handleInstallUpdate()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {installingUpdate
+                        ? t.settings.installingUpdate
+                        : `${t.settings.downloadInstallBtn} (v${updateInfo.latest_version})`}
+                    </button>
+                  )}
+                </div>
+
+                {updateInfo?.has_update && updateInfo.release_notes && (
+                  <div className="space-y-1 rounded-xl bg-white/[0.025] p-3 ring-1 ring-white/[0.06]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      {t.settings.releaseNotesLabel} — v
+                      {updateInfo.latest_version}
+                    </div>
+                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-200">
+                      {updateInfo.release_notes}
+                    </pre>
+                  </div>
+                )}
               </section>
             </>
           )}
@@ -2251,6 +3357,7 @@ export function SettingsView({
                   <h2 className="text-sm font-bold text-white">
                     {t.settings.hotkeysTitle}
                   </h2>
+                  <InfoTooltip text={t.settings.tips.hotkeys} />
                 </div>
                 <div className="space-y-2">
                   {renderHotkeyInput(
@@ -2258,7 +3365,7 @@ export function SettingsView({
                     t.settings.hkSaveClip,
                     draft.hotkeys.save_clip,
                     (val) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         hotkeys: { ...p.hotkeys, save_clip: val },
                       }))
@@ -2268,7 +3375,7 @@ export function SettingsView({
                     t.settings.hkToggleSession,
                     draft.hotkeys.toggle_session,
                     (val) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         hotkeys: { ...p.hotkeys, toggle_session: val },
                       }))
@@ -2278,7 +3385,7 @@ export function SettingsView({
                     t.settings.hkAddBookmark,
                     draft.hotkeys.add_bookmark,
                     (val) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         hotkeys: { ...p.hotkeys, add_bookmark: val },
                       }))
@@ -2288,7 +3395,7 @@ export function SettingsView({
                     t.settings.hkMicMute,
                     draft.hotkeys.toggle_mic_mute,
                     (val) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         hotkeys: { ...p.hotkeys, toggle_mic_mute: val },
                       }))
@@ -2298,7 +3405,7 @@ export function SettingsView({
                     t.settings.hkPrivacy,
                     draft.hotkeys.toggle_privacy_mode,
                     (val) =>
-                      setDraft((p) => ({
+                      updateImmediate((p) => ({
                         ...p,
                         hotkeys: { ...p.hotkeys, toggle_privacy_mode: val },
                       }))
@@ -2312,9 +3419,12 @@ export function SettingsView({
                   <div className="flex items-center gap-2">
                     <Database className="h-4 w-4 text-[var(--accent-hover)]" />
                     <div>
-                      <h2 className="text-sm font-bold text-white">
-                        {t.settings.editorCacheTitle}
-                      </h2>
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="text-sm font-bold text-white">
+                          {t.settings.editorCacheTitle}
+                        </h2>
+                        <InfoTooltip text={t.settings.tips.editorCache} />
+                      </div>
                       <p className="text-[11px] text-slate-400">
                         {t.settings.editorCacheSubtitle}
                       </p>
@@ -2388,7 +3498,7 @@ export function SettingsView({
                         key={modeId}
                         type="button"
                         onClick={() =>
-                          setDraft((p) => ({
+                          updateImmediate((p) => ({
                             ...p,
                             storage: {
                               ...p.storage,
@@ -2432,7 +3542,7 @@ export function SettingsView({
                             key={mins}
                             type="button"
                             onClick={() =>
-                              setDraft((p) => ({
+                              updateImmediate((p) => ({
                                 ...p,
                                 storage: {
                                   ...p.storage,
@@ -2464,7 +3574,7 @@ export function SettingsView({
                               5,
                               Math.min(1440, Number(e.target.value) || 30)
                             );
-                            setDraft((p) => ({
+                            updateDebounced((p) => ({
                               ...p,
                               storage: {
                                 ...p.storage,
@@ -2489,7 +3599,7 @@ export function SettingsView({
                         step={50}
                         value={draft.storage.editor_cache.max_size_mb}
                         onChange={(val) =>
-                          setDraft((p) => ({
+                          updateDebounced((p) => ({
                             ...p,
                             storage: {
                               ...p.storage,
@@ -2507,7 +3617,7 @@ export function SettingsView({
                             key={mb}
                             type="button"
                             onClick={() =>
-                              setDraft((p) => ({
+                              updateImmediate((p) => ({
                                 ...p,
                                 storage: {
                                   ...p.storage,
@@ -2551,119 +3661,127 @@ export function SettingsView({
               </section>
 
               <section className={sectionCls}>
-                <h2 className="text-sm font-bold text-white">
-                  {t.settings.diskAndQuotaTitle}
-                </h2>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-sm font-bold text-white">
+                    {t.settings.diskAndQuotaTitle}
+                  </h2>
+                  <InfoTooltip text={t.settings.tips.storagePaths} />
+                </div>
 
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div>
+                <div>
+                  <label className="block text-xs text-slate-300">
+                    {t.settings.outputDirLabel}
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="text"
+                        value={draft.storage.output_dir}
+                        onChange={(e) =>
+                          updateDebounced((p) => ({
+                            ...p,
+                            storage: {
+                              ...p.storage,
+                              output_dir: e.target.value,
+                            },
+                          }))
+                        }
+                        className="flex-1 rounded-xl bg-black/35 px-3 py-2 font-mono text-xs text-white ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={onOpenFolder}
+                        className="rounded-xl bg-white/[0.06] px-3.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
+                      >
+                        {t.settings.openBtn}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+
+                <AdvancedAccordion
+                  title={t.settings.advancedSettings}
+                  hint={t.settings.advancedStorageHint}
+                >
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <label className="block text-xs text-slate-300">
-                      {t.settings.outputDirLabel}
-                      <div className="mt-1.5 flex gap-2">
-                        <input
-                          type="text"
-                          value={draft.storage.output_dir}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              storage: {
-                                ...p.storage,
-                                output_dir: e.target.value,
-                              },
-                            }))
-                          }
-                          className="flex-1 rounded-xl bg-black/35 px-3 py-2 font-mono text-xs text-white ring-1 ring-white/[0.08] outline-none focus:ring-[var(--accent)]"
-                        />
-                        <button
-                          type="button"
-                          onClick={onOpenFolder}
-                          className="rounded-xl bg-white/[0.06] px-3.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.12] hover:text-white"
-                        >
-                          {t.settings.openBtn}
-                        </button>
-                      </div>
+                      {t.settings.tempDirLabel}
+                      <input
+                        type="text"
+                        value={draft.storage.temp_dir}
+                        onChange={(e) =>
+                          updateDebounced((p) => ({
+                            ...p,
+                            storage: { ...p.storage, temp_dir: e.target.value },
+                          }))
+                        }
+                        className={`${fieldCls} font-mono`}
+                      />
+                    </label>
+
+                    <label className="block text-xs text-slate-300">
+                      {t.settings.maxStorageLabel}
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder={t.settings.noLimitPlaceholder}
+                        value={draft.storage.max_storage_gb ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value
+                            ? Math.max(1, Number(e.target.value))
+                            : null;
+                          updateDebounced((p) => ({
+                            ...p,
+                            storage: { ...p.storage, max_storage_gb: val },
+                          }));
+                        }}
+                        className={fieldCls}
+                      />
+                    </label>
+
+                    <label className="block text-xs text-slate-300">
+                      {t.settings.maxAgeLabel}
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder={t.settings.noAgeLimitPlaceholder}
+                        value={draft.storage.max_age_days ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value
+                            ? Math.max(1, Number(e.target.value))
+                            : null;
+                          updateDebounced((p) => ({
+                            ...p,
+                            storage: { ...p.storage, max_age_days: val },
+                          }));
+                        }}
+                        className={fieldCls}
+                      />
                     </label>
                   </div>
 
-                  <label className="block text-xs text-slate-300">
-                    {t.settings.tempDirLabel}
-                    <input
-                      type="text"
-                      value={draft.storage.temp_dir}
-                      onChange={(e) =>
-                        setDraft((p) => ({
-                          ...p,
-                          storage: { ...p.storage, temp_dir: e.target.value },
-                        }))
-                      }
-                      className={`${fieldCls} font-mono`}
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.06] pt-3">
+                    <div className="min-w-[260px] flex-1">
+                      <ToggleSwitch
+                        checked={draft.storage.auto_remux_fmp4}
+                        onChange={(v) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            storage: { ...p.storage, auto_remux_fmp4: v },
+                          }))
+                        }
+                        label={t.settings.autoRemuxLabel}
+                      />
+                    </div>
 
-                  <label className="block text-xs text-slate-300">
-                    {t.settings.maxStorageLabel}
-                    <input
-                      type="number"
-                      min={1}
-                      placeholder={t.settings.noLimitPlaceholder}
-                      value={draft.storage.max_storage_gb ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value
-                          ? Math.max(1, Number(e.target.value))
-                          : null;
-                        setDraft((p) => ({
-                          ...p,
-                          storage: { ...p.storage, max_storage_gb: val },
-                        }));
-                      }}
-                      className={fieldCls}
-                    />
-                  </label>
-
-                  <label className="block text-xs text-slate-300">
-                    {t.settings.maxAgeLabel}
-                    <input
-                      type="number"
-                      min={1}
-                      placeholder={t.settings.noAgeLimitPlaceholder}
-                      value={draft.storage.max_age_days ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value
-                          ? Math.max(1, Number(e.target.value))
-                          : null;
-                        setDraft((p) => ({
-                          ...p,
-                          storage: { ...p.storage, max_age_days: val },
-                        }));
-                      }}
-                      className={fieldCls}
-                    />
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.06] pt-3">
-                  <div className="min-w-[260px] flex-1">
-                    <ToggleSwitch
-                      checked={draft.storage.auto_remux_fmp4}
-                      onChange={(v) =>
-                        setDraft((p) => ({
-                          ...p,
-                          storage: { ...p.storage, auto_remux_fmp4: v },
-                        }))
-                      }
-                      label={t.settings.autoRemuxLabel}
-                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCleanupNow()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/35 transition hover:bg-amber-500 hover:text-slate-950"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {t.settings.cleanupDiskBtn}
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCleanupNow()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/35 transition hover:bg-amber-500 hover:text-slate-950"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    {t.settings.cleanupDiskBtn}
-                  </button>
-                </div>
+                </AdvancedAccordion>
               </section>
             </>
           )}

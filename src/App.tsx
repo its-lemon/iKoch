@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import { EditorView } from "./components/EditorView";
-import { LibraryView } from "./components/LibraryView";
+import { LibraryView, type LibraryPersistedState } from "./components/LibraryView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type AppTab } from "./components/Sidebar";
 import { ToastBanner, type UiToast } from "./components/ToastBanner";
@@ -19,6 +19,7 @@ import type {
   DaemonStateSnapshot,
   MonitorInfo,
   RecorderEvent,
+  UiSettings,
   WindowInfo,
 } from "./types";
 import {
@@ -64,6 +65,13 @@ export function App() {
   const [clips, setClips] = useState<ClipMetadata[]>([]);
   const [loadingClips, setLoadingClips] = useState(false);
   const [selectedClip, setSelectedClip] = useState<ClipMetadata | null>(null);
+  const [libraryState, setLibraryState] = useState<LibraryPersistedState>({
+    kindTab: "all",
+    gameFilter: "all",
+    searchQuery: "",
+    sortOrder: "newest",
+  });
+  const libraryScrollTopRef = useRef(0);
 
   const [toasts, setToasts] = useState<UiToast[]>([]);
 
@@ -71,20 +79,22 @@ export function App() {
   const [previewTheme, setPreviewTheme] = useState<AppTheme | null>(null);
   const [previewCustomTheme, setPreviewCustomTheme] =
     useState<CustomThemeColors | null>(null);
+  const [previewUi, setPreviewUi] = useState<UiSettings | null>(null);
   const [previewLang, setPreviewLang] = useState<AppLanguage | null>(null);
 
   const activeTheme: AppTheme =
     previewTheme ?? settings?.theme ?? initialStored.theme;
   const activeCustomTheme: CustomThemeColors =
     previewCustomTheme ?? settings?.custom_theme ?? initialStored.custom;
+  const activeUi: UiSettings | undefined = previewUi ?? settings?.ui;
   const activeLanguage: AppLanguage =
     previewLang ?? settings?.language ?? loadStoredLanguage();
   const t = getTranslations(activeLanguage);
 
   useEffect(() => {
-    applyThemeToDocument(activeTheme, activeCustomTheme);
+    applyThemeToDocument(activeTheme, activeCustomTheme, activeUi);
     saveStoredTheme(activeTheme, activeCustomTheme);
-  }, [activeTheme, activeCustomTheme]);
+  }, [activeTheme, activeCustomTheme, activeUi]);
 
   useEffect(() => {
     saveStoredLanguage(activeLanguage);
@@ -144,6 +154,22 @@ export function App() {
     }
   }, [notify, t.app.libraryLoadError]);
 
+  const handleClipCreatedOrUpdated = useCallback(
+    async (updatedClip?: ClipMetadata, oldFilePath?: string) => {
+      if (updatedClip) {
+        const matchPath = oldFilePath ?? updatedClip.file_path;
+        setSelectedClip((prev) =>
+          prev && prev.file_path === matchPath ? updatedClip : prev
+        );
+        setClips((prev) =>
+          prev.map((c) => (c.file_path === matchPath ? updatedClip : c))
+        );
+      }
+      await refreshClips();
+    },
+    [refreshClips]
+  );
+
   const refreshSources = useCallback(async () => {
     setRefreshingSources(true);
     try {
@@ -172,6 +198,21 @@ export function App() {
         ]);
         setDaemon(st);
         setSettings(cfg);
+        if (cfg.check_updates_on_startup) {
+          void api
+            .checkForUpdates()
+            .then((info) => {
+              if (info.has_update) {
+                const tr = getTranslations(cfg.language);
+                notify(
+                  `${tr.settings.updateAvailable}: v${info.latest_version}`,
+                  tr.settings.updatesTitle,
+                  "info"
+                );
+              }
+            })
+            .catch(() => {});
+        }
       } catch (err) {
         notify(
           getTranslations(loadStoredLanguage()).app.initError,
@@ -211,6 +252,29 @@ export function App() {
     const onHashChange = () => setActiveTab(tabFromHash());
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  // Disable WebView2 browser Back/Forward navigation on mouse side buttons (3/4) and Alt+ArrowLeft/Right.
+  useEffect(() => {
+    const blockMouseNav = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const blockAltArrowNav = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("mousedown", blockMouseNav, true);
+    window.addEventListener("auxclick", blockMouseNav, true);
+    window.addEventListener("keydown", blockAltArrowNav, true);
+    return () => {
+      window.removeEventListener("mousedown", blockMouseNav, true);
+      window.removeEventListener("auxclick", blockMouseNav, true);
+      window.removeEventListener("keydown", blockAltArrowNav, true);
+    };
   }, []);
 
   // Tauri live event bus subscription (cleaned up properly on unmount/reload).
@@ -328,32 +392,24 @@ export function App() {
     );
   };
 
-  const handleSaveSettings = async (next: AppSettings) => {
-    const saved = await api.saveSettings(next);
-    setSettings(saved);
-    setPreviewTheme(null);
-    setPreviewCustomTheme(null);
-    setPreviewLang(null);
-    const snap = await api.getDaemonState();
-    setDaemon(snap);
-    await refreshClips();
-  };
+  const handleSaveSettings = useCallback(
+    async (next: AppSettings) => {
+      const saved = await api.saveSettings(next);
+      setSettings(saved);
+      setPreviewTheme(null);
+      setPreviewCustomTheme(null);
+      setPreviewUi(null);
+      setPreviewLang(null);
+      const snap = await api.getDaemonState();
+      setDaemon(snap);
+      await refreshClips();
+    },
+    [refreshClips]
+  );
 
-  const handleChangeLanguageInstant = async (lang: AppLanguage) => {
+  const handleChangeLanguageInstant = (lang: AppLanguage) => {
     setPreviewLang(lang);
     saveStoredLanguage(lang);
-    if (!settings) return;
-    try {
-      const saved = await api.saveSettings({ ...settings, language: lang });
-      setSettings(saved);
-      setPreviewLang(null);
-    } catch (err) {
-      notify(
-        getTranslations(lang).settings.saveErrorTitle,
-        String(err),
-        "error"
-      );
-    }
   };
 
   const handleOpenFolder = () => {
@@ -414,6 +470,10 @@ export function App() {
               <LibraryView
                 clips={clips}
                 loading={loadingClips}
+                showCardSpecs={activeUi?.show_card_specs ?? true}
+                persistedState={libraryState}
+                onPersistedStateChange={setLibraryState}
+                scrollTopRef={libraryScrollTopRef}
                 onRefresh={refreshClips}
                 onOpenEditor={(clip) => {
                   setSelectedClip(clip);
@@ -449,7 +509,7 @@ export function App() {
                 clip={selectedClip}
                 settings={settings}
                 onBackToLibrary={() => selectTab("library")}
-                onClipCreatedOrUpdated={refreshClips}
+                onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
                 onOpenFolder={handleOpenFolder}
                 onNotify={notify}
               />
@@ -464,6 +524,7 @@ export function App() {
                 onSaveSettings={handleSaveSettings}
                 onPreviewTheme={setPreviewTheme}
                 onPreviewCustomTheme={setPreviewCustomTheme}
+                onPreviewUi={setPreviewUi}
                 onChangeLanguageInstant={(l) =>
                   void handleChangeLanguageInstant(l)
                 }

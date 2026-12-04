@@ -146,6 +146,8 @@ export const ru = {
     ctxRename: "Переименовать",
     ctxDelete: "Удалить",
     ctxDeleteConfirm: "Точно удалить файл?",
+    columnsLabel: "Сетка",
+    columnsAuto: "Авто",
   },
 
   // Editor View
@@ -183,6 +185,29 @@ export const ru = {
     trimAndSubclip: "Обрезка и Sub-clip",
     trimKeepSeparate: "Все дорожки (-c copy)",
     trimMixSingle: "Свести Игру + Мик в 1 трек",
+    saveChoiceTitle: "Как сохранить обрезанный клип?",
+    saveChoiceDesc: "Вы можете заменить исходный файл или сохранить копию в папку Edited/.",
+    replaceOriginalBtn: "Заменить текущий клип",
+    replaceOriginalDesc: "Перезаписывает исходный .mp4, обновляет превью и метаданные",
+    saveAsNewBtn: "Сохранить как новый (в Edited/)",
+    saveAsNewDesc: "Оригинал останется нетронутым, копия появится в Библиотеке",
+    replaceDoneTitle: "Клип успешно обновлён",
+    busyReplacing: "Замена исходного клипа...",
+    addClipBtn: "+ Добавить клип",
+    mergeTitle: "Склейка клипов",
+    mergeHint: "Добавьте 2+ клипа из Библиотеки и объедините в один .mp4",
+    mergeQueueLabel: "Последовательность клипов",
+    mergeAddModalTitle: "Добавить клип в монтаж",
+    mergeAddModalSearch: "Поиск клипа по названию или игре...",
+    mergeEmptyAvailable: "Нет доступных клипов",
+    mergeClipCount: (n: number) => `Клипов в склейке: ${n}`,
+    mergeExportBtn: "Склеить и сохранить (MP4)",
+    busyMerging: "Склейка клипов в MP4...",
+    mergeDoneTitle: "Склейка завершена",
+    mergeErrorTitle: "Ошибка склейки клипов",
+    moveUp: "Выше",
+    moveDown: "Ниже",
+    removeClip: "Убрать",
     trimGameOnly: "Только звук игры",
     trimMicOnly: "Только микрофон",
     trimLosslessBtn: "Обрезать без потерь",
@@ -261,14 +286,28 @@ export const ru = {
       "Параметры сохраняются в %APPDATA%\\iKoch\\settings.json и применяются без перезапуска",
     subtitleWithPath: (path: string) =>
       `Параметры сохраняются в ${path} и применяются без перезапуска`,
-    unsaved: "Есть несохранённые изменения",
     applied: "Настройки применены",
     saving: "Сохранение...",
-    saveBtn: "Сохранить и применить",
     savedTitle: "Настройки сохранены и применены",
     savedMsg: "Изменения записаны в %APPDATA%\\iKoch\\settings.json",
     savedMsgWithPath: (path: string) => `Изменения записаны в ${path}`,
     saveErrorTitle: "Ошибка сохранения настроек",
+    savedPill: "Сохранено",
+    advancedSettings: "Расширенные настройки",
+    advancedCaptureHint: "HDR, выбор GPU-энкодера, курсор, рамка, лимит ОЗУ и списки игр",
+    advancedAudioHint: "Разделение дорожек MP4, Noise Gate, лимитер и синхронизация с Редактором",
+    advancedStorageHint: "Режим автоочистки кэша, временная папка, ремукс fMP4 и квоты диска",
+    qualityPresetLabel: "Качество и вес клипа",
+    qualityDiscord: "Discord (~10 МБ)",
+    qualityOptimal: "Оптимально",
+    qualityHigh: "Высокое",
+    qualityCustom: "Свой",
+    resNativeShort: "Родное",
+    videoSourceDesc: "Выберите источник, разрешение, частоту кадров и качество записи",
+    replayBufferDesc: "Сколько секунд игры постоянно держится в памяти для мгновенного отката",
+    gameDetectionDesc: "Автоматически начинает запись при запуске игры и ставит паузу при сворачивании",
+    audioDevicesDesc: "Выберите, откуда записывать звук игры, голосового чата и микрофона",
+    micProcessingDesc: "Нейросетевой шумодав и режим активации микрофона",
 
     // Tabs in exact required order: Capture -> Audio -> Notifications -> Appearance -> Hotkeys & Cache
     tabCapture: "Захват и Буфер",
@@ -278,7 +317,7 @@ export const ru = {
     tabHotkeysStorage: "Хоткеи и Кэш",
 
     // Capture tab
-    videoSourceTitle: "Источник видео и кодек (Аппаратное ускорение GPU)",
+    videoSourceTitle: "Запись видео",
     refreshSources: "Обновить источники",
     defaultCaptureSource: "Источник захвата по умолчанию",
     hdrConversion: "HDR → SDR Конвертация (GPU)",
@@ -297,6 +336,9 @@ export const ru = {
     codecH264: "H.264 / AVC (макс. совместимость Discord/браузеры)",
     codecHevc: "HEVC / H.265",
     codecAv1: "AV1 (аппаратный)",
+    codecAv1Unsupported: "AV1 (аппаратный — не поддерживается GPU)",
+    codecAv1UnavailableWarning:
+      "Ваша видеокарта не поддерживает аппаратное кодирование AV1 (нужна RTX 40xx / RX 7000 / Arc). Выберите H.264 или HEVC.",
     gpuEncoder: "Предпочтение GPU энкодера",
     gpuAuto: "Авто (выбор лучшего GPU MFT)",
     gpuNvenc: "NVIDIA NVENC",
@@ -311,12 +353,12 @@ export const ru = {
     captureCursor: "Захватывать курсор мыши",
     captureBorder: "Жёлтая рамка WGC (Windows 11)",
 
-    replayBufferTitle: "Фоновый буфер повтора (Replay Buffer)",
-    bufferDurationLabel: "Длина клипа в буфере (15с – 5 мин)",
+    replayBufferTitle: "Откат клипов (Replay Buffer)",
+    bufferDurationLabel: "Длина клипа в буфере",
     bufferRamLabel: "Жёсткий лимит ОЗУ для пакетов",
     enableBufferingStartup: "Включить фоновую буферизацию при запуске",
 
-    gameDetectionTitle: "Автодетект игр (Whitelist / Blacklist .exe)",
+    gameDetectionTitle: "Автоопределение игр",
     autoStartGames: "Автостарт при запуске игры",
     builtinGameList: "Встроенная база игр и движков",
     altTabDelay: "Задержка перед паузой при Alt+Tab",
@@ -351,6 +393,16 @@ export const ru = {
     gameVolume: "Громкость Игры",
     micVolume: "Громкость Микрофона",
     secondaryVolume: "Громкость 2-го канала",
+    applyVolumesToEditor: "Использовать эти громкости по умолчанию в Редакторе",
+    appAudioTitle: "Разделение звука по приложениям",
+    appAudioAddChannel: "+ Добавить канал",
+    appAudioPickRunning: "+ Выбрать из запущенных",
+    appAudioEmpty:
+      "Каналы не добавлены. Нажмите «+ Добавить канал» или «+ Выбрать из запущенных», чтобы записывать Discord, музыку или браузер отдельными дорожками.",
+    appAudioNoRunning: "Нет активных аудиоприложений",
+    appAudioSlotNamePlaceholder: "Название канала (напр. Discord)",
+    appAudioProcessesPlaceholder: "Процессы через запятую (напр. Discord.exe)",
+    appAudioRemove: "Удалить",
     micProcessingTitle: "Обработка микрофона: RNNoise и режим передачи",
     rnnoiseLabel: "Нейросетевое шумоподавление (RNNoise)",
     rnnoiseHint: "Очищает голос от шума клавиатуры и кулеров",
@@ -382,14 +434,32 @@ export const ru = {
     soundPresetOpt: "Встроенный пресет",
     soundCustomOpt: "Свой аудиофайл",
     soundSilentOpt: "Без звука",
-    presetChime: "Chime (Клип)",
-    presetStart: "Start (Старт)",
-    presetStop: "Stop (Стоп)",
-    presetTick: "Tick (Маркер)",
+    presetChime: "Crystal Chime",
+    presetStart: "Double Up",
+    presetStop: "Double Down",
+    presetTick: "Soft Tick",
+    presetClipCrystal: "Crystal Chime (Мягкий аккорд)",
+    presetClipMedal: "Medal Pop (Игровой поп)",
+    presetClipBell: "Soft Bell (Тёплый колокол)",
+    presetClipStudio: "Studio Ding (Студийный)",
+    presetStartDouble: "Double Up (Подъём)",
+    presetStartSynth: "Warm Synth Up (Тёплый синт)",
+    presetStartClick: "Clean Click Up (Чёткий клик)",
+    presetStopDouble: "Double Down (Спуск)",
+    presetStopSynth: "Warm Synth Down (Тёплый синт)",
+    presetStopClick: "Clean Click Down (Чёткий клик)",
+    presetMarkerTick: "Soft Tick (Мягкий тик)",
+    presetMarkerWood: "Woodblock (Деревянный тон)",
+    presetMarkerPulse: "Pulse (Двойной импульс)",
+    browseSoundFileBtn: "Выбрать файл...",
     testSoundBtn: "Тест",
     testSoundError: "Ошибка теста звука",
 
-    // Appearance tab (Language + 8 Presets + Custom Theme + Autostart)
+    resetBufferOnClipLabel: "Очищать буфер ОЗУ после сохранения клипа",
+    resetBufferOnClipHint:
+      "После нажатия F9 буфер сбрасывается и начинает копиться с 0с — следующие клипы не будут содержать уже сохранённый момент",
+
+    // Appearance tab (Language + 8 Presets + Custom Theme + UI Customization + Autostart)
     languageTitle: "Язык интерфейса / Language",
     languageHint:
       "Мгновенно переключает интерфейс приложения, меню трея и уведомления",
@@ -402,9 +472,24 @@ export const ru = {
     customThemeDesc: "Индивидуальная настройка палитры в реальном времени",
     customThemeReset: "Сбросить",
     colorBgApp: "Фон приложения",
+    colorBgSidebar: "Сайдбар",
     colorBgPanel: "Панели и карточки",
+    colorBorder: "Границы и обводки",
     colorAccent: "Акцентный цвет",
-    colorTextPrimary: "Цвет текста",
+    colorTextPrimary: "Основной текст",
+    colorTextSecondary: "Вторичный текст",
+    uiCustomTitle: "Настройка интерфейса и карточек",
+    cornerRadiusLabel: "Скругление углов",
+    radiusSharp: "Острые",
+    radiusMedium: "Средние",
+    radiusSoft: "Мягкие",
+    densityLabel: "Плотность интерфейса",
+    densityCompact: "Компактный",
+    densityNormal: "Обычный",
+    glassPanelsLabel: "Стеклянный эффект панелей",
+    glassPanelsHint: "Включает лёгкое размытие и полупрозрачность панелей",
+    showCardSpecsLabel: "Показывать FPS и разрешение на карточках",
+    showCardSpecsHint: "Отображает 1920x1080 • 60 fps поверх превью в Библиотеке",
     systemTitle: "Система и автозапуск",
     autostartLabel: "Запускать вместе с Windows (свёрнутым в трей)",
     autostartLabelLinux: "Запускать вместе с системой (свёрнутым в трей)",
@@ -464,6 +549,101 @@ export const ru = {
     diskCleanedMsg: (n: number, size: string) =>
       `Удалено файлов: ${n}, освобождено ${size}`,
     diskCleanError: "Ошибка очистки диска",
+
+    tips: {
+      captureSource:
+        "Выберите, что записывать: «Авто (Игра)» сам ловит запущенную игру; «Монитор» пишет весь экран; «Окно» привязывается к конкретной программе.",
+      hdr: "Auto Tone-Map переводит HDR-игры в нормальный SDR-цвет без засветов. Выбирайте Preserve HDR10 только при использовании HEVC и HDR-монитора.",
+      resolution:
+        "Нативное разрешение сохраняет максимум чёткости. 1080p или 720p уменьшают нагрузку на энкодер и размер файла при игре в 1440p/4K.",
+      fps: "60 FPS — золотой стандарт для плавных клипов. 30 FPS снижает размер файла вдвое; 120 FPS требует мощный GPU и даёт большие файлы.",
+      videoCodec:
+        "H.264 открывается везде (Discord, браузеры, Telegram). HEVC/AV1 сжимают лучше при том же битрейте, но не всегда проигрываются в браузерах.",
+      gpuEncoder:
+        "«Авто» выбирает аппаратный блок вашей видеокарты (NVENC/AMF/QSV) почти без потери FPS в играх. Программный режим нагружает процессор.",
+      rateControl:
+        "VBR подстраивает битрейт под динамику сцены и экономит место. CBR держит постоянный поток, а CQP задаёт фиксированное качество.",
+      bitrate:
+        "Чем выше битрейт, тем чётче картинка в движении и больше вес файла. Для 1080p60 оптимально 12–20 Мбит/с.",
+      replayEnabled:
+        "Держит в ОЗУ последние N секунд геймплея, чтобы в любой момент сохранить лучший момент по клавише F9.",
+      replayDuration:
+        "Сколько последних секунд попадёт в клип при нажатии F9. Увеличение длительности прямо увеличивает расход ОЗУ.",
+      replayRam:
+        "Жёсткий потолок оперативной памяти под кольцевой буфер. 512 МБ с запасом хватает для 60–120 секунд в 1080p60.",
+      resetBufferOnClip:
+        "После сохранения клипа F9 очищает буфер и начинает запись с 0с. Удобно, чтобы два соседних отката не дублировали один и тот же момент.",
+      autoGame:
+        "Автоматически запускает буферизацию при обнаружении игры и ставит её на паузу, когда вы сворачиваете игру на рабочий стол.",
+      captureCursor:
+        "Отображает курсор мыши в записанном видео. Полезно для стратегий и рабочего стола, но иногда мешает в шутерах.",
+      captureBorder:
+        "Жёлтая рамка Windows вокруг захватываемого окна (защита конфиденциальности Windows 10/11). На Win11 можно отключить.",
+      autoPauseDelay:
+        "Сколько секунд ждать после Alt+Tab перед паузой захвата — спасает от лишних перезапусков при быстром переключении окон.",
+      builtinGames:
+        "Использует встроенную базу популярных игр (CS2, Dota 2, Valorant и др.) для мгновенного распознавания без ручного добавления.",
+      whitelist:
+        "Процессы, которые всегда считаются играми и запускают запись автоматически, даже если запущены в окне.",
+      blacklist:
+        "Процессы (браузеры, лаунчеры, мессенджеры), которые никогда не будут перехватываться автоматически.",
+      gameAudio:
+        "Источник системного/игрового звука (Track 2). «Только звук игры» изолирует звук выбранной игры от Discord и браузера (Win10/11).",
+      secondaryAudio:
+        "Дополнительный виртуальный канал (Track 4), например отдельный выход Discord или Voicemod.",
+      micDevice:
+        "Микрофон, записываемый на отдельную дорожку (Track 3), чтобы в Редакторе можно было менять громкость голоса независимо от игры.",
+      separateTracks:
+        "Сохраняет в MP4 одновременно общий микс (Track 1) и чистые отдельные дорожки Игры и Микрофона для тонкого монтажа.",
+      appAudio:
+        "Захватывает звук выбранных программ (Discord, музыка, браузер) в отдельные дорожки MP4 через Windows Process Loopback. Если программа не запущена или канал выключен — ресурсы не расходуются.",
+      volumes:
+        "Регулирует баланс громкости дорожек в общем миксе (Track 1), который сразу играет в Discord и плеере.",
+      applyVolumesToEditor:
+        "При открытии клипа в Редакторе сразу выставляет ползунки громкости и Mute для каждой дорожки так же, как настроено здесь (включая 0–500% для приложений).",
+      rnnoise:
+        "Нейросетевое шумоподавление (RNNoise) убирает гул кулеров, клики клавиатуры и фоновый шип только с микрофона.",
+      noiseGate:
+        "Автоматически закрывает микрофон в тишине ниже заданного порога (дБ) и плавно открывается при речи.",
+      micActivation:
+        "Всегда активен пишет микрофон постоянно; Push-to-Talk — только при удержании клавиши; Push-to-Mute — глушит при удержании.",
+      toastOverlay:
+        "Лёгкое полупрозрачное уведомление в углу экрана при сохранении клипа или старте записи (не перехватывает клики в игре).",
+      soundMaster:
+        "Общая громкость всех звуковых подсказок iKoch при сохранении клипов, старте/стопе записи и закладках.",
+      soundEvents:
+        "Выберите приятный встроенный сигнал для каждого события или прикрепите свой .wav/.mp3/.ogg файл кнопкой «Выбрать файл...».",
+      hotkeys:
+        "Глобальные клавиши работают поверх любых полноэкранных игр. Нажмите «Задать» и нажмите нужное сочетание.",
+      editorCache:
+        "Временные аудио-стемы (.m4a) ускоряют повторное открытие клипа в Редакторе. Закладки, избранное и превью не удаляются.",
+      storagePaths:
+        "Папка хранения готовых клипов (Clips/, Edited/, Sessions/) и лимиты автоочистки диска (Избранное защищено от удаления).",
+      autoRemux:
+        "Переупаковывает аварийно-устойчивый .fmp4 поток сессии в стандартный faststart MP4 для мгновенного запуска в Discord и браузере.",
+      autostart:
+        "Запускает iKoch автоматически при входе в систему в свёрнутом виде в системный трей без открытия окна.",
+      appChannels:
+        "Разделяет звук выбранных приложений (Discord, Spotify, браузер) на отдельные дорожки в MP4. Пока приложение не запущено, перехват не стартует (0 МБ ОЗУ).",
+      updates:
+        "Проверяет новые релизы iKoch на GitHub Releases и позволяет скачать и установить обновление в один клик.",
+    },
+    updatesTitle: "Обновления (GitHub Releases)",
+    currentVersionLabel: "Текущая версия",
+    autoCheckUpdates: "Проверять обновления при запуске",
+    checkUpdatesBtn: "Проверить обновления",
+    checkingUpdates: "Проверка...",
+    upToDate: "Установлена последняя версия",
+    updateAvailable: "Доступно обновление",
+    downloadInstallBtn: "Скачать и установить",
+    installingUpdate: "Загрузка установщика...",
+    releaseNotesLabel: "Что нового",
+    appChannelsTitle: "Разделение звука по приложениям",
+    appChannelsAdd: "Добавить канал",
+    appChannelsProcesses: "Процессы (.exe через запятую)",
+    appChannelsPickRunning: "Выбрать из запущенных",
+    appChannelsNoRunning: "Нет активных аудио-приложений",
+    appChannelsRemove: "Удалить",
   },
 } as const;
 

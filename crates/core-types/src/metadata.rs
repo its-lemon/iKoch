@@ -227,6 +227,8 @@ pub struct TrimRequest {
     pub audio_mode: TrimAudioExportMode,
     pub game_volume: f32,
     pub mic_volume: f32,
+    #[serde(default)]
+    pub track_mix: Vec<TrackMixSpec>,
 }
 
 /// Target size presets for the "Compress for Discord" FFmpeg workflow.
@@ -267,6 +269,8 @@ pub struct DiscordCompressRequest {
     pub mix_audio_tracks: bool,
     pub game_volume: f32,
     pub mic_volume: f32,
+    #[serde(default)]
+    pub track_mix: Vec<TrackMixSpec>,
 }
 
 impl DiscordCompressRequest {
@@ -330,7 +334,7 @@ pub struct TextOverlaySpec {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TrackMixSpec {
     pub kind: TrackKind,
-    /// Linear gain multiplier (`0.0..=2.0` -> `0%..200%`).
+    /// Linear gain multiplier (`0.0..=5.0` -> `0%..500%`).
     pub volume: f32,
     pub muted: bool,
 }

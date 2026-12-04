@@ -11,6 +11,7 @@ pub mod commands;
 pub mod ffmpeg_editor;
 pub mod state;
 pub mod tray;
+pub mod updater;
 pub mod webhook;
 
 pub use core_types::{AppSettings, ClipMetadata, DaemonStateSnapshot, RecorderEvent};
@@ -76,9 +77,20 @@ pub fn run() {
         })
         .try_init();
 
+    tracing::info!(
+        "Starting iKoch v{} from '{}'",
+        env!("CARGO_PKG_VERSION"),
+        std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "<unknown>".to_string())
+    );
+
     let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--background");
 
     let builder = tauri::Builder::default()
+        .register_uri_scheme_protocol("ikochmedia", |ctx, request| {
+            serve_ikoch_media(ctx.app_handle(), &request)
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             open_or_focus_main_window(app, None);
         }))
@@ -92,6 +104,7 @@ pub fn run() {
             commands::list_windows,
             commands::list_audio_output_devices,
             commands::list_audio_input_devices,
+            commands::list_active_audio_apps,
             commands::send_recorder_command,
             commands::set_capture_target,
             commands::save_clip_now,
@@ -108,14 +121,20 @@ pub fn run() {
             commands::prepare_editor_media,
             commands::capture_frame_png,
             commands::fast_trim_clip,
+            commands::replace_clip_fast_trim,
             commands::compress_clip_for_discord,
             commands::export_advanced_clip,
+            commands::replace_clip_advanced,
             commands::copy_clip_to_clipboard,
             commands::send_to_discord_webhook,
             commands::open_clips_folder,
             commands::reveal_clip_in_explorer,
             commands::get_editor_cache_stats,
             commands::clear_editor_cache_now,
+            commands::pick_audio_file,
+            commands::get_supported_codecs,
+            commands::check_for_updates,
+            commands::download_and_install_update,
         ])
         .on_window_event(|window, event| {
             // Zero-RAM background design: destroy the main WebView2 process completely when closed.
@@ -338,4 +357,187 @@ fn maybe_generate_background_thumbnail(video_path: &Path) {
                 }
             }
         });
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = &input[i + 1..i + 3];
+            if let Ok(b) = u8::from_str_radix(hex, 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    if total_len == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (start_s, end_s) = spec.split_once('-')?;
+    const MAX_OPEN_CHUNK: u64 = 4 * 1024 * 1024;
+    if start_s.is_empty() {
+        let suffix: u64 = end_s.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return Some((start, total_len - 1));
+    }
+    let start: u64 = start_s.trim().parse().ok()?;
+    if start >= total_len {
+        return None;
+    }
+    let end = if end_s.trim().is_empty() {
+        (start + MAX_OPEN_CHUNK - 1).min(total_len - 1)
+    } else {
+        let parsed: u64 = end_s.trim().parse().ok()?;
+        if parsed < start {
+            return None;
+        }
+        parsed.min(total_len - 1)
+    };
+    Some((start, end))
+}
+
+fn mime_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("m4a") => "audio/mp4",
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "application/octet-stream",
+    }
+}
+
+fn media_error_response(status: tauri::http::StatusCode, msg: &str) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header("Pragma", "no-cache")
+        .body(msg.as_bytes().to_vec())
+        .unwrap_or_default()
+}
+
+fn serve_ikoch_media(
+    app: &AppHandle,
+    request: &tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    use tauri::http::StatusCode;
+
+    if request.method() == tauri::http::Method::OPTIONS {
+        return tauri::http::Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+            .header("Access-Control-Allow-Headers", "Range")
+            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .body(Vec::new())
+            .unwrap_or_default();
+    }
+
+    let raw_path = request.uri().path().trim_start_matches('/');
+    let decoded = percent_decode_utf8(raw_path);
+    let req_path = std::path::PathBuf::from(&decoded);
+    let Ok(canon_path) = std::fs::canonicalize(&req_path) else {
+        return media_error_response(StatusCode::NOT_FOUND, "File not found");
+    };
+
+    let Some(state) = app.try_state::<AppState>() else {
+        return media_error_response(StatusCode::FORBIDDEN, "AppState unavailable");
+    };
+    let settings = state.current_settings();
+    let allowed_roots = [
+        settings.storage.output_dir,
+        settings.storage.temp_dir,
+        core_types::ikoch_cache_root_dir(),
+    ];
+    let is_allowed = allowed_roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|canon_root| canon_path.starts_with(&canon_root))
+            .unwrap_or(false)
+    });
+    if !is_allowed {
+        warn!("ikochmedia blocked out-of-scope path: {}", canon_path.display());
+        return media_error_response(StatusCode::FORBIDDEN, "Path outside allowed media scope");
+    }
+
+    let Ok(mut file) = std::fs::File::open(&canon_path) else {
+        return media_error_response(StatusCode::NOT_FOUND, "Cannot open file");
+    };
+    let Ok(meta) = file.metadata() else {
+        return media_error_response(StatusCode::INTERNAL_SERVER_ERROR, "Cannot read metadata");
+    };
+    let total_len = meta.len();
+    let mime = mime_for_path(&canon_path);
+
+    if let Some(range_hdr) = request
+        .headers()
+        .get("range")
+        .and_then(|v| v.to_str().ok())
+    {
+        let Some((start, end)) = parse_byte_range(range_hdr, total_len) else {
+            return tauri::http::Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("Content-Range", format!("bytes */{total_len}"))
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                .header("Pragma", "no-cache")
+                .body(Vec::new())
+                .unwrap_or_default();
+        };
+        let chunk_len = usize::try_from(end - start + 1).unwrap_or(0);
+        let mut buf = vec![0u8; chunk_len];
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut buf).is_err() {
+            return media_error_response(StatusCode::INTERNAL_SERVER_ERROR, "Range read failed");
+        }
+        return tauri::http::Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header("Content-Type", mime)
+            .header("Accept-Ranges", "bytes")
+            .header("Content-Range", format!("bytes {start}-{end}/{total_len}"))
+            .header("Content-Length", chunk_len.to_string())
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .header("Pragma", "no-cache")
+            .header("Expires", "0")
+            .body(buf)
+            .unwrap_or_default();
+    }
+
+    let mut buf = Vec::with_capacity(usize::try_from(total_len).unwrap_or(0));
+    if file.read_to_end(&mut buf).is_err() {
+        return media_error_response(StatusCode::INTERNAL_SERVER_ERROR, "Read failed");
+    }
+    tauri::http::Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", mime)
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Length", buf.len().to_string())
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header("Pragma", "no-cache")
+        .header("Expires", "0")
+        .body(buf)
+        .unwrap_or_default()
 }

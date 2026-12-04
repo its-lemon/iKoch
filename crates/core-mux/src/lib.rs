@@ -43,6 +43,7 @@ mod tests {
             audio_game: None,
             audio_mic: None,
             audio_secondary: None,
+            app_audio: Vec::new(),
         }
     }
 
@@ -134,6 +135,61 @@ mod tests {
     }
 
     #[test]
+    fn av1_faststart_and_fmp4_mux_writes_av01_av1c_and_colr() -> Result<(), Box<dyn std::error::Error>> {
+        let temp_dir = std::env::temp_dir().join(format!("ikoch_av1_mux_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir)?;
+
+        let seq_hdr = vec![0x0A, 0x03, 0x0A, 0x00, 0x00];
+        let mut av1c = vec![0x81, 0x08, 0x0C, 0x00];
+        av1c.extend_from_slice(&seq_hdr);
+
+        let headers = StreamHeaders {
+            video: VideoStreamHeader {
+                codec: VideoCodec::Av1,
+                width: 1920,
+                height: 1080,
+                fps_num: 60,
+                fps_den: 1,
+                sps: seq_hdr,
+                pps: Vec::new(),
+                vps: None,
+                avcc_or_hvcc: av1c,
+            },
+            audio_mixed: None,
+            audio_game: None,
+            audio_mic: None,
+            audio_secondary: None,
+            app_audio: Vec::new(),
+        };
+
+        let packets = vec![
+            dummy_video_pkt(1, 0, true, 64),
+            dummy_video_pkt(2, 16_666, false, 32),
+        ];
+
+        let faststart_path = temp_dir.join("av1_faststart.mp4");
+        write_faststart_mp4(&faststart_path, &headers, &packets)?;
+        let bytes = fs::read(&faststart_path)?;
+        assert!(bytes.windows(4).any(|w| w == b"av01"));
+        assert!(bytes.windows(4).any(|w| w == b"av1C"));
+        assert!(bytes.windows(4).any(|w| w == b"colr"));
+
+        let session_path = temp_dir.join("av1_session.mp4");
+        let mut fmp4 = Fmp4DiskWriter::create(&session_path, headers)?;
+        for pkt in packets {
+            fmp4.push_packet(pkt)?;
+        }
+        fmp4.finalize(true)?;
+        let remuxed = fs::read(&session_path)?;
+        assert!(remuxed.windows(4).any(|w| w == b"av01"));
+        assert!(remuxed.windows(4).any(|w| w == b"av1C"));
+        assert!(remuxed.windows(4).any(|w| w == b"colr"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
+    #[test]
     fn multi_track_audio_and_video_muxing_sets_mixed_default_and_clean_stems() -> Result<(), Box<dyn std::error::Error>> {
         let temp_dir = std::env::temp_dir().join(format!("rustclip_multi_audio_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
@@ -151,6 +207,14 @@ mod tests {
         headers.audio_game = Some(make_hdr(TrackKind::AudioGame));
         headers.audio_mic = Some(make_hdr(TrackKind::AudioMic));
         headers.audio_secondary = Some(make_hdr(TrackKind::AudioSecondary));
+        headers.app_audio = vec![
+            (0, "Discord".to_string(), make_hdr(TrackKind::AudioApp(0))),
+            (
+                1,
+                "Music / Browser".to_string(),
+                make_hdr(TrackKind::AudioApp(1)),
+            ),
+        ];
 
         let mut rb = GopRingBuffer::new(15, 64 * 1024 * 1024);
         rb.set_headers(headers);
@@ -163,6 +227,8 @@ mod tests {
                 TrackKind::AudioGame,
                 TrackKind::AudioMic,
                 TrackKind::AudioSecondary,
+                TrackKind::AudioApp(0),
+                TrackKind::AudioApp(1),
             ] {
                 rb.push_packet(MediaPacket::new(
                     track,
@@ -182,24 +248,28 @@ mod tests {
         assert!(exported_pkts.iter().any(|p| p.track == TrackKind::AudioGame));
         assert!(exported_pkts.iter().any(|p| p.track == TrackKind::AudioMic));
         assert!(exported_pkts.iter().any(|p| p.track == TrackKind::AudioSecondary));
+        assert!(exported_pkts.iter().any(|p| p.track == TrackKind::AudioApp(0)));
+        assert!(exported_pkts.iter().any(|p| p.track == TrackKind::AudioApp(1)));
 
         let out_mp4 = temp_dir.join("multi_audio_clip.mp4");
         write_faststart_mp4(&out_mp4, &exported_hdrs, &exported_pkts)?;
         let bytes = fs::read(&out_mp4)?;
         let mp4a_count = bytes.windows(4).filter(|w| *w == b"mp4a").count();
-        assert_eq!(mp4a_count, 4, "expected 4 mp4a audio tracks in moov");
+        assert_eq!(mp4a_count, 6, "expected 6 mp4a audio tracks in moov");
         assert!(bytes.windows(11).any(|w| w == b"Mixed Audio"));
         assert!(bytes.windows(10).any(|w| w == b"Game Audio"));
         assert!(bytes.windows(10).any(|w| w == b"Microphone"));
         assert!(bytes.windows(15).any(|w| w == b"Secondary Audio"));
+        assert!(bytes.windows(7).any(|w| w == b"Discord"));
+        assert!(bytes.windows(15).any(|w| w == b"Music / Browser"));
 
-        // Verify tkhd flags: [Video=0x03, Mixed=0x03, Game=0x02, Mic=0x02, Secondary=0x02].
+        // Verify tkhd flags: [Video=0x03, Mixed=0x03, Game=0x02, Mic=0x02, Secondary=0x02, App0=0x02, App1=0x02].
         let tkhd_flags: Vec<u32> = bytes
             .windows(8)
             .filter(|w| &w[0..4] == b"tkhd")
             .map(|w| u32::from_be_bytes([0, w[5], w[6], w[7]]))
             .collect();
-        assert_eq!(tkhd_flags, vec![0x03, 0x03, 0x02, 0x02, 0x02]);
+        assert_eq!(tkhd_flags, vec![0x03, 0x03, 0x02, 0x02, 0x02, 0x02, 0x02]);
 
         let _ = fs::remove_dir_all(&temp_dir);
         Ok(())

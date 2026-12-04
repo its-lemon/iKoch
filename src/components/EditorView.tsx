@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Camera,
   ClipboardCopy,
   Download,
   Film,
@@ -10,17 +9,16 @@ import {
   Minimize2,
   Pause,
   Play,
+  RefreshCw,
   Scissors,
-  Smartphone,
-  Square,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import { api, toAssetUrl } from "../api";
 import type {
   AppLanguage,
   AppSettings,
-  AspectRatioPreset,
   ClipMetadata,
   DiscordPreset,
   PreparedEditorMedia,
@@ -28,24 +26,28 @@ import type {
   TrackKind,
   TrackMixSpec,
   TrackWaveform,
-  TrimAudioExportMode,
 } from "../types";
 import { useI18n } from "../i18n";
 import {
   deriveExportPath,
   formatBytes,
   formatTimePrecise,
+  localizeClipTitle,
+  localizeGameName,
   trackDisplayName,
+  trackKindKey,
 } from "../utils/format";
 import { sliderFillStyle } from "./AccentSlider";
-import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { TimelinePanel } from "./TimelinePanel";
 
 interface EditorViewProps {
   clip: ClipMetadata | null;
   settings: AppSettings;
   onBackToLibrary: () => void;
-  onClipCreatedOrUpdated: () => Promise<void>;
+  onClipCreatedOrUpdated: (
+    updatedClip?: ClipMetadata,
+    oldFilePath?: string
+  ) => Promise<void>;
   onOpenFolder: () => void;
   onNotify: (
     title: string,
@@ -57,7 +59,7 @@ interface EditorViewProps {
 interface TrackMixState {
   kind: TrackKind;
   label: string;
-  volume: number; // 0.0 .. 2.0
+  volume: number; // 0.0 .. 5.0
   muted: boolean;
 }
 
@@ -66,21 +68,51 @@ interface EditHistoryState {
   playbackSpeed: number;
   fadeInSec: number;
   fadeOutSec: number;
-  aspectRatio: AspectRatioPreset;
 }
 
 function defaultMixList(
   waveforms: TrackWaveform[],
-  lang: AppLanguage
+  lang: AppLanguage,
+  settings: AppSettings | null
 ): TrackMixState[] {
   const stems = waveforms.filter((w) => w.kind !== "audio_mixed");
   const active = stems.length > 0 ? stems : waveforms;
-  return active.map((w) => ({
-    kind: w.kind,
-    label: trackDisplayName(w.kind, w.label, lang),
-    volume: 1.0,
-    muted: false,
-  }));
+  const applySettings = settings?.audio.apply_volumes_to_editor ?? true;
+
+  return active.map((w) => {
+    let volume = 1.0;
+    let muted = false;
+
+    if (applySettings && settings) {
+      if (w.kind === "audio_game") {
+        volume = settings.audio.game_volume;
+        muted = settings.audio.game_muted;
+      } else if (w.kind === "audio_mic") {
+        volume = settings.audio.mic_volume;
+        muted = settings.audio.mic_muted;
+      } else if (w.kind === "audio_secondary") {
+        volume = settings.audio.secondary_volume;
+        muted = settings.audio.secondary_muted;
+      } else if (typeof w.kind === "object" && "audio_app" in w.kind) {
+        const slots = settings.audio.app_audio_slots ?? [];
+        const labelLower = w.label.trim().toLowerCase();
+        const matched =
+          slots.find((s) => s.label.trim().toLowerCase() === labelLower) ??
+          slots[w.kind.audio_app];
+        if (matched) {
+          volume = matched.volume;
+          muted = matched.muted;
+        }
+      }
+    }
+
+    return {
+      kind: w.kind,
+      label: trackDisplayName(w.kind, w.label, lang),
+      volume: Math.min(5, Math.max(0, volume)),
+      muted,
+    };
+  });
 }
 
 export function EditorView({
@@ -96,6 +128,8 @@ export function EditorView({
   tRef.current = t;
   const langRef = useRef(lang);
   langRef.current = lang;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const playerWrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -113,6 +147,8 @@ export function EditorView({
   const [prepared, setPrepared] = useState<PreparedEditorMedia | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
   const [stemsReady, setStemsReady] = useState(false);
+  const stemsReadyRef = useRef(false);
+  stemsReadyRef.current = stemsReady;
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -124,18 +160,19 @@ export function EditorView({
   const [selectedSegmentIdx, setSelectedSegmentIdx] = useState(0);
 
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
-  const [aspectRatio, setAspectRatio] =
-    useState<AspectRatioPreset>("original");
   const [fadeInSec, setFadeInSec] = useState(0);
   const [fadeOutSec, setFadeOutSec] = useState(0);
+
+  const [isReplacing, setIsReplacing] = useState(false);
+  const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
+  const [saveChoiceModal, setSaveChoiceModal] = useState<
+    "trim" | "advanced" | null
+  >(null);
 
   const [undoStack, setUndoStack] = useState<EditHistoryState[]>([]);
   const [redoStack, setRedoStack] = useState<EditHistoryState[]>([]);
 
   const [trackMix, setTrackMix] = useState<TrackMixState[]>([]);
-  const [trimAudioMode, setTrimAudioMode] = useState<TrimAudioExportMode>(
-    "keep_separate_tracks"
-  );
 
   const [discordPresetKind, setDiscordPresetKind] = useState<
     "mb10" | "mb50" | "custom_mb"
@@ -145,7 +182,6 @@ export function EditorView({
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [busyElapsedSec, setBusyElapsedSec] = useState(0);
   const [lastOutputPath, setLastOutputPath] = useState<string | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<"quick" | "export">("quick");
 
   useEffect(() => {
     const onFsChange = () => {
@@ -175,9 +211,8 @@ export function EditorView({
       playbackSpeed,
       fadeInSec,
       fadeOutSec,
-      aspectRatio,
     }),
-    [aspectRatio, fadeInSec, fadeOutSec, playbackSpeed, segments]
+    [fadeInSec, fadeOutSec, playbackSpeed, segments]
   );
 
   const pushUndoSnapshot = useCallback(() => {
@@ -191,7 +226,6 @@ export function EditorView({
     setPlaybackSpeed(snap.playbackSpeed);
     setFadeInSec(snap.fadeInSec);
     setFadeOutSec(snap.fadeOutSec);
-    setAspectRatio(snap.aspectRatio);
     setSelectedSegmentIdx((idx) =>
       Math.min(idx, Math.max(0, snap.segments.length - 1))
     );
@@ -231,7 +265,7 @@ export function EditorView({
   const cleanupStemAudio = useCallback(() => {
     for (const node of stemNodesRef.current.values()) {
       node.audio.pause();
-      node.audio.src = "";
+      node.audio.removeAttribute("src");
       try {
         node.source.disconnect();
         node.gain.disconnect();
@@ -244,26 +278,37 @@ export function EditorView({
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
     }
+    stemsReadyRef.current = false;
     setStemsReady(false);
   }, []);
 
-  // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches.
+  const releaseVideoDecoder = useCallback(() => {
+    const vid = videoRef.current;
+    if (vid) {
+      vid.pause();
+    }
+  }, []);
+
+  // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches or replace finishes.
   useEffect(() => {
     cleanupStemAudio();
     setPrepared(null);
     setIsPlaying(false);
     setCurrentTime(0);
     setLastOutputPath(null);
+    setMasterVolume(1);
     setPlaybackSpeed(1);
-    setAspectRatio("original");
     setFadeInSec(0);
     setFadeOutSec(0);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedSegmentIdx(0);
     setTrackMix([]);
+    setSaveChoiceModal(null);
 
-    if (!clip) return;
+    if (!clip || isReplacing) {
+      return;
+    }
 
     const initialDur = Math.max(clip.duration_sec || 1, 0.2);
     setDurationSec(initialDur);
@@ -283,13 +328,17 @@ export function EditorView({
         );
         setDurationSec(exactDur);
         setSegments([{ start_sec: 0, end_sec: Number(exactDur.toFixed(2)) }]);
-        setTrackMix(defaultMixList(res.waveforms, langRef.current));
+        setTrackMix(
+          defaultMixList(res.waveforms, langRef.current, settingsRef.current)
+        );
 
         const stems = res.waveforms.filter((w) => w.kind !== "audio_mixed");
         const playable = stems.length > 0 ? stems : res.waveforms;
         if (playable.length === 0) return;
 
         try {
+          cleanupStemAudio();
+          if (cancelled) return;
           const Ctx =
             window.AudioContext ||
             (
@@ -327,12 +376,20 @@ export function EditorView({
             source.connect(gain);
             gain.connect(ctx.destination);
 
-            stemNodesRef.current.set(wf.kind, { audio, gain, source });
+            stemNodesRef.current.set(trackKindKey(wf.kind), {
+              audio,
+              gain,
+              source,
+            });
           }
 
           await Promise.all(readyPromises);
-          if (cancelled) return;
+          if (cancelled) {
+            cleanupStemAudio();
+            return;
+          }
 
+          stemsReadyRef.current = true;
           setStemsReady(true);
           const vid = videoRef.current;
           if (vid) {
@@ -342,13 +399,16 @@ export function EditorView({
                 await ctx.resume().catch(() => {});
               }
               for (const node of stemNodesRef.current.values()) {
-                node.audio.currentTime = vid.currentTime;
+                if (node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+                  node.audio.currentTime = vid.currentTime;
+                }
                 node.audio.playbackRate = vid.playbackRate;
                 void node.audio.play().catch(() => {});
               }
             }
           }
         } catch {
+          stemsReadyRef.current = false;
           setStemsReady(false);
         }
       })
@@ -368,23 +428,27 @@ export function EditorView({
     return () => {
       cancelled = true;
       cleanupStemAudio();
+      releaseVideoDecoder();
     };
-  }, [cleanupStemAudio, clip?.file_path]);
+  }, [cleanupStemAudio, releaseVideoDecoder, clip?.file_path, mediaReloadNonce, isReplacing]);
 
-  // Apply live track volume (0..200%) & mute + masterVolume directly to Web Audio GainNodes.
+  // Apply live track volume (0..500%) & mute + masterVolume directly to Web Audio GainNodes.
   useEffect(() => {
     for (const mix of trackMix) {
-      const node = stemNodesRef.current.get(mix.kind);
+      const node = stemNodesRef.current.get(trackKindKey(mix.kind));
       if (node) {
         node.gain.gain.value = mix.muted
           ? 0
-          : Math.min(2, Math.max(0, mix.volume)) * masterVolume;
+          : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
       }
     }
-    if (videoRef.current && !stemsReady) {
-      videoRef.current.volume = masterVolume;
+    if (videoRef.current) {
+      videoRef.current.muted = stemsReady;
+      if (!stemsReady) {
+        videoRef.current.volume = masterVolume;
+      }
     }
-  }, [masterVolume, stemsReady, trackMix]);
+  }, [masterVolume, stemsReady, trackMix, mediaReloadNonce]);
 
   // Sync playbackRate across <video> and all stem <audio> elements.
   useEffect(() => {
@@ -394,7 +458,36 @@ export function EditorView({
     for (const node of stemNodesRef.current.values()) {
       node.audio.playbackRate = playbackSpeed;
     }
-  }, [playbackSpeed]);
+  }, [playbackSpeed, mediaReloadNonce]);
+
+  // Force the remounted <video> element to initialize and paint its first frame after clip switch/replace.
+  useEffect(() => {
+    if (isReplacing || !clip) return;
+    const vid = videoRef.current;
+    if (!vid) return;
+    vid.playbackRate = playbackSpeed;
+    vid.muted = stemsReady;
+    if (vid.networkState === HTMLMediaElement.NETWORK_EMPTY) {
+      vid.load();
+    }
+  }, [clip?.id, clip?.file_path, mediaReloadNonce, isReplacing]);
+
+  // Smoothly update timeline playhead via requestAnimationFrame while playing.
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        setCurrentTime(vid.currentTime);
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, mediaReloadNonce]);
 
   const seekAll = useCallback(
     (sec: number) => {
@@ -418,12 +511,18 @@ export function EditorView({
 
   const syncPlayAllStems = useCallback(
     async (timeSec: number, rate: number) => {
-      if (!stemsReady) return;
+      if (!stemsReadyRef.current) return;
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+      }
       if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
         await audioCtxRef.current.resume().catch(() => {});
       }
       for (const node of stemNodesRef.current.values()) {
-        if (Math.abs(node.audio.currentTime - timeSec) > 0.22) {
+        if (
+          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(node.audio.currentTime - timeSec) > 0.22
+        ) {
           node.audio.currentTime = timeSec;
         }
         node.audio.playbackRate = rate;
@@ -432,7 +531,7 @@ export function EditorView({
         }
       }
     },
-    [stemsReady]
+    []
   );
 
   const togglePlay = useCallback(async () => {
@@ -440,6 +539,11 @@ export function EditorView({
     if (!vid) return;
 
     if (vid.paused) {
+      const useStems = stemsReadyRef.current;
+      vid.muted = useStems;
+      if (!useStems) {
+        vid.volume = masterVolume;
+      }
       const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
       if (sorted.length > 0) {
         const insideAny = sorted.some(
@@ -451,6 +555,9 @@ export function EditorView({
         }
       }
       try {
+        if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+          void audioCtxRef.current.resume().catch(() => {});
+        }
         await vid.play();
         await syncPlayAllStems(vid.currentTime, playbackSpeed);
         setIsPlaying(true);
@@ -598,9 +705,13 @@ export function EditorView({
     const t = vid.currentTime;
     setCurrentTime(t);
 
-    if (stemsReady && !vid.paused) {
+    if (stemsReadyRef.current && !vid.paused) {
+      vid.muted = true;
       for (const node of stemNodesRef.current.values()) {
-        if (Math.abs(node.audio.currentTime - t) > 0.24) {
+        if (
+          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(node.audio.currentTime - t) > 0.45
+        ) {
           node.audio.currentTime = t;
         }
       }
@@ -661,7 +772,8 @@ export function EditorView({
 
   const liveLevelForTrack = (kind: TrackKind, volume: number, muted: boolean) => {
     if (muted || !prepared) return 0;
-    const wf = prepared.waveforms.find((w) => w.kind === kind);
+    const key = trackKindKey(kind);
+    const wf = prepared.waveforms.find((w) => trackKindKey(w.kind) === key);
     if (!wf || wf.peaks.length === 0) return 0;
     const frac = Math.min(0.999, Math.max(0, currentTime / Math.max(durationSec, 0.1)));
     const idx = Math.floor(frac * wf.peaks.length);
@@ -695,18 +807,57 @@ export function EditorView({
   const micTrack = trackMix.find((tr) => tr.kind === "audio_mic");
 
   const toTrackMixSpec = (): TrackMixSpec[] =>
-    trackMix.map((tr) => ({
-      kind: tr.kind,
-      volume: tr.volume,
-      muted: tr.muted,
-    }));
+    trackMix.map((tr) => {
+      const effectiveVol = tr.muted
+        ? 0
+        : Math.min(5, Math.max(0, tr.volume * masterVolume));
+      return {
+        kind: tr.kind,
+        volume: effectiveVol,
+        muted: tr.muted || effectiveVol <= 0.001,
+      };
+    });
 
-  const handleFastTrim = async () => {
+  const releaseMediaHandlesForReplace = async () => {
+    setIsPlaying(false);
+    setIsReplacing(true);
+    const ctxToClose = audioCtxRef.current;
+    audioCtxRef.current = null;
+    for (const node of stemNodesRef.current.values()) {
+      node.audio.pause();
+      node.audio.removeAttribute("src");
+      try {
+        node.source.disconnect();
+        node.gain.disconnect();
+      } catch {
+        // Ignore disconnected nodes
+      }
+    }
+    stemNodesRef.current.clear();
+    setStemsReady(false);
+    if (ctxToClose) {
+      await ctxToClose.close().catch(() => {});
+    }
+    if (videoRef.current) {
+      videoRef.current.pause();
+    }
+    await new Promise((r) => window.setTimeout(r, 120));
+  };
+
+  const handleFastTrim = async (replaceOriginal = false) => {
     const seg = segments[selectedSegmentIdx] ?? segments[0];
     if (!seg) return;
-    setBusyTask(t.editor.busyLosslessTrim);
+    setSaveChoiceModal(null);
+    setBusyTask(
+      replaceOriginal ? t.editor.busyReplacing : t.editor.busyLosslessTrim
+    );
     try {
-      const outPath = await api.fastTrimClip({
+      const hasCustomMixer =
+        Math.abs(masterVolume - 1.0) > 0.02 ||
+        trackMix.some(
+          (tr) => tr.muted || Math.abs(tr.volume - 1.0) > 0.02
+        );
+      const req = {
         clip_id: clip.id,
         source_path: clip.file_path,
         output_path: deriveExportPath(
@@ -718,14 +869,48 @@ export function EditorView({
         ),
         start_sec: seg.start_sec,
         end_sec: seg.end_sec,
-        audio_mode: trimAudioMode,
-        game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-        mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
-      });
+        audio_mode: (hasCustomMixer
+          ? "mix_to_single_track"
+          : "keep_separate_tracks") as "mix_to_single_track" | "keep_separate_tracks",
+        game_volume:
+          gameTrack && !gameTrack.muted
+            ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+            : 0,
+        mic_volume:
+          micTrack && !micTrack.muted
+            ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+            : 0,
+        track_mix: toTrackMixSpec(),
+      };
+      let outPath: string;
+      let replacedClip: ClipMetadata | undefined;
+      const oldPath = clip.file_path;
+      if (replaceOriginal) {
+        await releaseMediaHandlesForReplace();
+        replacedClip = await api.replaceClipFastTrim(req);
+        outPath = replacedClip.file_path;
+        await onClipCreatedOrUpdated(replacedClip, oldPath);
+        const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
+        setCurrentTime(0);
+        setDurationSec(newDur);
+        setSegments([{ start_sec: 0, end_sec: Number(newDur.toFixed(2)) }]);
+        setSelectedSegmentIdx(0);
+        setUndoStack([]);
+        setRedoStack([]);
+        setMediaReloadNonce((n) => n + 1);
+        setIsReplacing(false);
+      } else {
+        outPath = await api.fastTrimClip(req);
+        await onClipCreatedOrUpdated();
+      }
       setLastOutputPath(outPath);
-      await onClipCreatedOrUpdated();
-      onNotify(t.editor.trimDoneTitle, outPath, "success");
+      onNotify(
+        replaceOriginal ? t.editor.replaceDoneTitle : t.editor.trimDoneTitle,
+        outPath,
+        "success"
+      );
     } catch (err) {
+      setIsReplacing(false);
       onNotify(t.editor.trimErrorTitle, String(err), "error");
     } finally {
       setBusyTask(null);
@@ -760,8 +945,15 @@ export function EditorView({
           end_sec: last ? last.end_sec : durationSec,
           audio_bitrate_kbps: 128,
           mix_audio_tracks: true,
-          game_volume: gameTrack && !gameTrack.muted ? gameTrack.volume : 0,
-          mic_volume: micTrack && !micTrack.muted ? micTrack.volume : 0,
+          game_volume:
+            gameTrack && !gameTrack.muted
+              ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
+              : 0,
+          mic_volume:
+            micTrack && !micTrack.muted
+              ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
+              : 0,
+          track_mix: toTrackMixSpec(),
         },
         durationSec
       );
@@ -776,33 +968,30 @@ export function EditorView({
   };
 
   const handleAdvancedExport = async (opts: {
-    aspectOverride?: AspectRatioPreset;
     gif?: boolean;
     subclip?: boolean;
     withDiscordLimit?: boolean;
+    replaceOriginal?: boolean;
   }) => {
     const isGif = Boolean(opts.gif);
     const isSubclip = Boolean(opts.subclip);
-    const aspect = opts.aspectOverride ?? aspectRatio;
-    const suffix = isGif
-      ? "gif"
-      : isSubclip
-        ? "subclip"
-        : aspect === "vertical9x16_blurred"
-          ? "shorts_9x16"
-          : "edited";
+    const replaceOriginal = Boolean(opts.replaceOriginal) && !isGif && !isSubclip;
+    const suffix = isGif ? "gif" : isSubclip ? "subclip" : "edited";
     const ext = isGif ? "gif" : "mp4";
 
+    setSaveChoiceModal(null);
     setBusyTask(
-      isGif
-        ? t.editor.busyGif
-        : isSubclip
-          ? t.editor.busySubclip
-          : t.editor.busyExport
+      replaceOriginal
+        ? t.editor.busyReplacing
+        : isGif
+          ? t.editor.busyGif
+          : isSubclip
+            ? t.editor.busySubclip
+            : t.editor.busyExport
     );
 
     try {
-      const outPath = await api.exportAdvancedClip({
+      const req = {
         clip_id: clip.id,
         source_path: clip.file_path,
         output_path: deriveExportPath(
@@ -814,7 +1003,7 @@ export function EditorView({
         ),
         segments,
         playback_speed: playbackSpeed,
-        aspect_ratio: aspect,
+        aspect_ratio: "original" as const,
         text_overlays: [],
         fade_in_sec: fadeInSec,
         fade_out_sec: fadeOutSec,
@@ -823,44 +1012,43 @@ export function EditorView({
         export_gif: isGif,
         subclip_from_session: isSubclip,
         discord_webhook_url: null,
-      });
+      };
+      let outPath: string;
+      let replacedClip: ClipMetadata | undefined;
+      const oldPath = clip.file_path;
+      if (replaceOriginal) {
+        await releaseMediaHandlesForReplace();
+        replacedClip = await api.replaceClipAdvanced(req);
+        outPath = replacedClip.file_path;
+        await onClipCreatedOrUpdated(replacedClip, oldPath);
+        const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
+        setCurrentTime(0);
+        setDurationSec(newDur);
+        setSegments([{ start_sec: 0, end_sec: Number(newDur.toFixed(2)) }]);
+        setSelectedSegmentIdx(0);
+        setUndoStack([]);
+        setRedoStack([]);
+        setMediaReloadNonce((n) => n + 1);
+        setIsReplacing(false);
+      } else {
+        outPath = await api.exportAdvancedClip(req);
+        await onClipCreatedOrUpdated();
+      }
       setLastOutputPath(outPath);
-      await onClipCreatedOrUpdated();
       onNotify(
-        isGif
-          ? t.editor.gifDoneTitle
-          : isSubclip
-            ? t.editor.subclipDoneTitle
-            : t.editor.exportDoneTitle,
+        replaceOriginal
+          ? t.editor.replaceDoneTitle
+          : isGif
+            ? t.editor.gifDoneTitle
+            : isSubclip
+              ? t.editor.subclipDoneTitle
+              : t.editor.exportDoneTitle,
         outPath,
         "success"
       );
     } catch (err) {
+      setIsReplacing(false);
       onNotify(t.editor.exportErrorTitle, String(err), "error");
-    } finally {
-      setBusyTask(null);
-    }
-  };
-
-  const handleScreenshotPng = async () => {
-    setBusyTask(t.editor.busyPng);
-    try {
-      const pngPath = await api.captureFramePng({
-        clip_id: clip.id,
-        source_path: clip.file_path,
-        output_png_path: deriveExportPath(
-          clip.file_path,
-          "frame",
-          "png",
-          clip.game_name,
-          settings.storage.output_dir
-        ),
-        timestamp_sec: currentTime,
-      });
-      setLastOutputPath(pngPath);
-      onNotify(t.editor.pngDoneTitle, pngPath, "success");
-    } catch (err) {
-      onNotify(t.editor.pngErrorTitle, String(err), "error");
     } finally {
       setBusyTask(null);
     }
@@ -890,13 +1078,6 @@ export function EditorView({
     }
   };
 
-  const trimAudioOptions: SelectOption[] = [
-    { value: "keep_separate_tracks", label: t.editor.trimKeepSeparate },
-    { value: "mix_to_single_track", label: t.editor.trimMixSingle },
-    { value: "game_track_only", label: t.editor.trimGameOnly },
-    { value: "mic_track_only", label: t.editor.trimMicOnly },
-  ];
-
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-app)]">
       {/* Slim Top Editor Header */}
@@ -913,10 +1094,10 @@ export function EditorView({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 className="truncate text-sm font-bold text-white">
-                {clip.title}
+                {localizeClipTitle(clip.title, lang)}
               </h2>
               <span className="shrink-0 rounded-md bg-[rgb(var(--accent-rgb)/0.16)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-hover)]">
-                {clip.game_name}
+                {localizeGameName(clip.game_name, lang)}
               </span>
             </div>
             <p className="truncate text-[11px] text-slate-400">
@@ -930,39 +1111,6 @@ export function EditorView({
               {t.editor.shortcutsHint}
             </p>
           </div>
-        </div>
-
-        {/* Framing preset pills */}
-        <div className="flex items-center gap-1 rounded-xl bg-white/[0.04] p-1">
-          {(
-            [
-              ["original", t.editor.aspect16x9],
-              ["vertical9x16_blurred", t.editor.aspect9x16],
-              ["square1x1", t.editor.aspect1x1],
-            ] as [AspectRatioPreset, string][]
-          ).map(([preset, label]) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => {
-                if (aspectRatio !== preset) {
-                  pushUndoSnapshot();
-                  setAspectRatio(preset);
-                }
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                aspectRatio === preset
-                  ? "bg-[var(--accent)] text-white shadow-sm"
-                  : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
-              }`}
-            >
-              {preset === "vertical9x16_blurred" && (
-                <Smartphone className="h-3.5 w-3.5" />
-              )}
-              {preset === "square1x1" && <Square className="h-3 w-3" />}
-              {label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -980,77 +1128,90 @@ export function EditorView({
             }`}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
-              <video
-                ref={videoRef}
-                src={toAssetUrl(clip.file_path)}
-                muted={stemsReady}
-                onPlay={() => {
-                  setIsPlaying(true);
-                  if (videoRef.current) {
-                    void syncPlayAllStems(
-                      videoRef.current.currentTime,
-                      videoRef.current.playbackRate
+              {!isReplacing && (
+                <video
+                  key={`${clip.file_path}-${mediaReloadNonce}`}
+                  ref={videoRef}
+                  preload="auto"
+                  playsInline
+                  src={toAssetUrl(clip.file_path)}
+                  muted={stemsReady}
+                  onPlay={() => {
+                    setIsPlaying(true);
+                    if (videoRef.current) {
+                      void syncPlayAllStems(
+                        videoRef.current.currentTime,
+                        videoRef.current.playbackRate
+                      );
+                    }
+                  }}
+                  onPause={() => {
+                    setIsPlaying(false);
+                    pauseAllStems();
+                  }}
+                  onSeeked={() => {
+                    if (videoRef.current) {
+                      const tPos = videoRef.current.currentTime;
+                      for (const node of stemNodesRef.current.values()) {
+                        if (
+                          node.audio.readyState >=
+                          HTMLMediaElement.HAVE_CURRENT_DATA
+                        ) {
+                          node.audio.currentTime = tPos;
+                        }
+                      }
+                    }
+                  }}
+                  onRateChange={() => {
+                    if (videoRef.current) {
+                      const r = videoRef.current.playbackRate;
+                      for (const node of stemNodesRef.current.values()) {
+                        node.audio.playbackRate = r;
+                      }
+                    }
+                  }}
+                  onTimeUpdate={handleVideoTimeUpdate}
+                  onLoadedMetadata={(e) => {
+                    const dur = e.currentTarget.duration;
+                    if (Number.isFinite(dur) && dur > 0) {
+                      setDurationSec((prev) =>
+                        prev <= 1 || !prepared ? dur : prev
+                      );
+                    }
+                  }}
+                  onLoadedData={(e) => {
+                    if (
+                      e.currentTarget.paused &&
+                      e.currentTarget.currentTime === 0
+                    ) {
+                      e.currentTarget.currentTime = 0.001;
+                    }
+                  }}
+                  onError={(e) => {
+                    if (isReplacing || !e.currentTarget.getAttribute("src")) {
+                      return;
+                    }
+                    const err = e.currentTarget.error;
+                    const msg = err
+                      ? `code=${err.code}${err.message ? `: ${err.message}` : ""}`
+                      : "Unknown media error";
+                    console.error(
+                      "Editor <video> error:",
+                      msg,
+                      e.currentTarget.src
                     );
-                  }
-                }}
-                onPause={() => {
-                  setIsPlaying(false);
-                  pauseAllStems();
-                }}
-                onSeeked={() => {
-                  if (videoRef.current) {
-                    const tPos = videoRef.current.currentTime;
-                    for (const node of stemNodesRef.current.values()) {
-                      node.audio.currentTime = tPos;
-                    }
-                  }
-                }}
-                onRateChange={() => {
-                  if (videoRef.current) {
-                    const r = videoRef.current.playbackRate;
-                    for (const node of stemNodesRef.current.values()) {
-                      node.audio.playbackRate = r;
-                    }
-                  }
-                }}
-                onTimeUpdate={handleVideoTimeUpdate}
-                onLoadedMetadata={(e) => {
-                  const dur = e.currentTarget.duration;
-                  if (Number.isFinite(dur) && dur > 0) {
-                    setDurationSec((prev) => (prev <= 1 ? dur : prev));
-                  }
-                }}
-                onEnded={() => {
-                  setIsPlaying(false);
-                  pauseAllStems();
-                }}
-                onClick={() => void togglePlay()}
-                onDoubleClick={() => void toggleFullscreen()}
-                className="h-full w-full cursor-pointer object-contain"
-              />
-
-              {aspectRatio === "vertical9x16_blurred" && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-all">
-                  <div className="h-full flex-1 bg-black/65 backdrop-blur-sm" />
-                  <div className="relative aspect-[9/16] h-full border-x-2 border-[var(--accent)] shadow-[0_0_24px_rgb(var(--accent-rgb)/0.35)]">
-                    <span className="absolute left-2 top-2 rounded bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      {t.editor.badge9x16}
-                    </span>
-                  </div>
-                  <div className="h-full flex-1 bg-black/65 backdrop-blur-sm" />
-                </div>
-              )}
-
-              {aspectRatio === "square1x1" && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-all">
-                  <div className="h-full flex-1 bg-black/60 backdrop-blur-[2px]" />
-                  <div className="relative aspect-square h-full border-x-2 border-violet-400">
-                    <span className="absolute left-2 top-2 rounded bg-violet-600/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      {t.editor.badge1x1}
-                    </span>
-                  </div>
-                  <div className="h-full flex-1 bg-black/60 backdrop-blur-[2px]" />
-                </div>
+                    setIsPlaying(false);
+                    pauseAllStems();
+                    onNotify(t.editor.playErrorTitle, msg, "error");
+                  }}
+                  onEnded={() => {
+                    setIsPlaying(false);
+                    pauseAllStems();
+                  }}
+                  onClick={() => void togglePlay()}
+                  onDoubleClick={() => void toggleFullscreen()}
+                  className="h-full w-full cursor-pointer object-contain"
+                />
               )}
             </div>
 
@@ -1124,9 +1285,10 @@ export function EditorView({
                             ? "bg-violet-400"
                             : "bg-sky-400";
 
+                      const tKey = trackKindKey(track.kind);
                       return (
                         <div
-                          key={track.kind}
+                          key={tKey}
                           className="relative flex items-center gap-1.5 overflow-hidden rounded-lg bg-white/[0.05] px-2 py-1"
                           title={`${trackDisplayName(track.kind, track.label, lang)}: ${
                             track.muted
@@ -1139,7 +1301,7 @@ export function EditorView({
                             onClick={() =>
                               setTrackMix((prev) =>
                                 prev.map((tr) =>
-                                  tr.kind === track.kind
+                                  trackKindKey(tr.kind) === tKey
                                     ? { ...tr, muted: !tr.muted }
                                     : tr
                                 )
@@ -1168,7 +1330,7 @@ export function EditorView({
                           <input
                             type="range"
                             min={0}
-                            max={2}
+                            max={5}
                             step={0.05}
                             value={track.volume}
                             disabled={track.muted}
@@ -1176,7 +1338,7 @@ export function EditorView({
                               const v = Number(e.target.value);
                               setTrackMix((prev) =>
                                 prev.map((tr) =>
-                                  tr.kind === track.kind
+                                  trackKindKey(tr.kind) === tKey
                                     ? { ...tr, volume: v }
                                     : tr
                                 )
@@ -1185,7 +1347,7 @@ export function EditorView({
                             style={sliderFillStyle(
                               track.muted ? 0 : track.volume,
                               0,
-                              2
+                              5
                             )}
                             className="ikoch-slider w-14"
                           />
@@ -1333,237 +1495,177 @@ export function EditorView({
             </div>
           )}
 
-          {/* 2-Tab Switcher: Quick | Export */}
-          <div className="grid grid-cols-2 rounded-xl bg-white/[0.04] p-1">
-            <button
-              type="button"
-              onClick={() => setSidebarTab("quick")}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                sidebarTab === "quick"
-                  ? "bg-[var(--accent)] text-white shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {t.editor.tabQuick}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarTab("export")}
-              className={`rounded-lg py-1.5 text-xs font-semibold transition ${
-                sidebarTab === "export"
-                  ? "bg-[var(--accent)] text-white shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {t.editor.tabExport}
-            </button>
+          <div className="space-y-3">
+            {/* Trim */}
+            <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {t.editor.trimAndSubclip}
+              </div>
+
+              <button
+                type="button"
+                disabled={Boolean(busyTask)}
+                onClick={() => setSaveChoiceModal("trim")}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600/90 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
+              >
+                <Scissors className="h-3.5 w-3.5" />
+                {t.editor.trimLosslessBtn}
+              </button>
+            </div>
+
+            {/* Compress for Discord */}
+            <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {t.editor.forDiscord}
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  ~{estimatedDiscordBitrateKbps} kbps
+                </span>
+              </div>
+
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    ["mb10", t.editor.preset10Mb],
+                    ["mb50", t.editor.preset50Mb],
+                    ["custom_mb", t.editor.presetCustom],
+                  ] as const
+                ).map(([presetId, label]) => (
+                  <button
+                    key={presetId}
+                    type="button"
+                    onClick={() => setDiscordPresetKind(presetId)}
+                    className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                      discordPresetKind === presetId
+                        ? "bg-[#5865F2] text-white"
+                        : "bg-white/[0.05] text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {discordPresetKind === "custom_mb" && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={2}
+                    max={500}
+                    value={customDiscordMb}
+                    onChange={(e) =>
+                      setCustomDiscordMb(
+                        Math.max(1, Number(e.target.value) || 10)
+                      )
+                    }
+                    className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
+                  />
+                  <span className="text-xs text-slate-400">
+                    {t.editor.mbLimit}
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={Boolean(busyTask)}
+                onClick={() => void handleDiscordCompress()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2 text-xs font-semibold text-white transition hover:bg-[#4752C4] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                {t.editor.compressDiscordBtn}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyPathForDiscord(clip.file_path)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] py-1.5 text-[11px] font-medium text-slate-300 transition hover:bg-white/[0.1] hover:text-white"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5" />
+                {t.editor.copySourceCtrlV}
+              </button>
+            </div>
           </div>
-
-          {sidebarTab === "quick" ? (
-            <div className="space-y-3">
-              {/* Lossless Trim & Sub-clip */}
-              <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {t.editor.trimAndSubclip}
-                </div>
-
-                <CustomSelect
-                  value={trimAudioMode}
-                  options={trimAudioOptions}
-                  onChange={(val) =>
-                    setTrimAudioMode(val as TrimAudioExportMode)
-                  }
-                  ariaLabel={t.editor.trimAndSubclip}
-                />
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyTask)}
-                  onClick={() => void handleFastTrim()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600/90 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
-                >
-                  <Scissors className="h-3.5 w-3.5" />
-                  {t.editor.trimLosslessBtn}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyTask)}
-                  onClick={() => void handleAdvancedExport({ subclip: true })}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.06] py-2 text-xs font-semibold text-violet-300 transition hover:bg-violet-600 hover:text-white disabled:opacity-40"
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  {t.editor.subclipBtn}
-                </button>
-              </div>
-
-              {/* Compress for Discord */}
-              <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    {t.editor.forDiscord}
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-400">
-                    ~{estimatedDiscordBitrateKbps} kbps
-                  </span>
-                </div>
-
-                <div className="flex gap-1.5">
-                  {(
-                    [
-                      ["mb10", t.editor.preset10Mb],
-                      ["mb50", t.editor.preset50Mb],
-                      ["custom_mb", t.editor.presetCustom],
-                    ] as const
-                  ).map(([presetId, label]) => (
-                    <button
-                      key={presetId}
-                      type="button"
-                      onClick={() => setDiscordPresetKind(presetId)}
-                      className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                        discordPresetKind === presetId
-                          ? "bg-[#5865F2] text-white"
-                          : "bg-white/[0.05] text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {discordPresetKind === "custom_mb" && (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={2}
-                      max={500}
-                      value={customDiscordMb}
-                      onChange={(e) =>
-                        setCustomDiscordMb(
-                          Math.max(1, Number(e.target.value) || 10)
-                        )
-                      }
-                      className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
-                    />
-                    <span className="text-xs text-slate-400">
-                      {t.editor.mbLimit}
-                    </span>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyTask)}
-                  onClick={() => void handleDiscordCompress()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2 text-xs font-semibold text-white transition hover:bg-[#4752C4] disabled:opacity-40"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t.editor.compressDiscordBtn}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPathForDiscord(clip.file_path)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] py-1.5 text-[11px] font-medium text-slate-300 transition hover:bg-white/[0.1] hover:text-white"
-                >
-                  <ClipboardCopy className="h-3.5 w-3.5" />
-                  {t.editor.copySourceCtrlV}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {/* Full Export */}
-              <div className="space-y-2 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {t.editor.renderAndFormats}
-                </div>
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyTask)}
-                  onClick={() => void handleAdvancedExport({})}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] py-2.5 text-xs font-semibold text-white shadow transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
-                >
-                  <Film className="h-3.5 w-3.5" />
-                  {t.editor.exportMp4Hq}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={Boolean(busyTask)}
-                  onClick={() =>
-                    void handleAdvancedExport({
-                      aspectOverride: "vertical9x16_blurred",
-                    })
-                  }
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.06] py-2 text-xs font-semibold text-[var(--accent-hover)] transition hover:bg-[var(--accent)] hover:text-white disabled:opacity-40"
-                >
-                  <Smartphone className="h-3.5 w-3.5" />
-                  {t.editor.exportShorts}
-                </button>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={Boolean(busyTask)}
-                    onClick={() => void handleAdvancedExport({ gif: true })}
-                    className="flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-40"
-                  >
-                    {t.editor.exportGif}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyTask)}
-                    onClick={() => void handleScreenshotPng()}
-                    className="flex items-center justify-center gap-1.5 rounded-xl bg-white/[0.05] py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.1] disabled:opacity-40"
-                  >
-                    <Camera className="h-3.5 w-3.5" />
-                    {t.editor.capturePng}
-                  </button>
-                </div>
-              </div>
-
-              {/* Fade In / Fade Out */}
-              <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {t.editor.fadeTitle}
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="text-[11px] text-slate-400">
-                    <div>{t.editor.fadeIn(fadeInSec.toFixed(1))}</div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={3}
-                      step={0.1}
-                      value={fadeInSec}
-                      onPointerDown={pushUndoSnapshot}
-                      onChange={(e) => setFadeInSec(Number(e.target.value))}
-                      style={sliderFillStyle(fadeInSec, 0, 3)}
-                      className="ikoch-slider mt-1.5 w-full"
-                    />
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    <div>{t.editor.fadeOut(fadeOutSec.toFixed(1))}</div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={3}
-                      step={0.1}
-                      value={fadeOutSec}
-                      onPointerDown={pushUndoSnapshot}
-                      onChange={(e) => setFadeOutSec(Number(e.target.value))}
-                      style={sliderFillStyle(fadeOutSec, 0, 3)}
-                      className="ikoch-slider mt-1.5 w-full"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </aside>
       </div>
+
+      {/* Save Choice Modal: Replace Original vs Save as New */}
+      {saveChoiceModal && (
+        <div
+          onClick={() => setSaveChoiceModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--bg-panel)] p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {t.editor.saveChoiceTitle}
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  {t.editor.saveChoiceDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaveChoiceModal(null)}
+                className="rounded-lg p-1 text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (saveChoiceModal === "trim") {
+                    void handleFastTrim(true);
+                  } else {
+                    void handleAdvancedExport({ replaceOriginal: true });
+                  }
+                }}
+                className="flex w-full items-start gap-3 rounded-xl bg-amber-500/15 p-3 text-left ring-1 ring-amber-400/35 transition hover:bg-amber-500/25"
+              >
+                <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <div className="text-xs font-bold text-amber-200">
+                    {t.editor.replaceOriginalBtn}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    {t.editor.replaceOriginalDesc}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (saveChoiceModal === "trim") {
+                    void handleFastTrim(false);
+                  } else {
+                    void handleAdvancedExport({ replaceOriginal: false });
+                  }
+                }}
+                className="flex w-full items-start gap-3 rounded-xl bg-[rgb(var(--accent-rgb)/0.15)] p-3 text-left ring-1 ring-[rgb(var(--accent-rgb)/0.35)] transition hover:bg-[rgb(var(--accent-rgb)/0.25)]"
+              >
+                <Film className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-hover)]" />
+                <div>
+                  <div className="text-xs font-bold text-white">
+                    {t.editor.saveAsNewBtn}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    {t.editor.saveAsNewDesc}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

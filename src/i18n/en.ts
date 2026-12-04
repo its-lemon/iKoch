@@ -141,6 +141,8 @@ export const en: Translations = {
     ctxRename: "Rename",
     ctxDelete: "Delete",
     ctxDeleteConfirm: "Confirm delete file?",
+    columnsLabel: "Grid",
+    columnsAuto: "Auto",
   },
 
   editor: {
@@ -177,6 +179,29 @@ export const en: Translations = {
     trimAndSubclip: "Trim & Sub-clip",
     trimKeepSeparate: "All tracks (-c copy)",
     trimMixSingle: "Mix Game + Mic to 1 track",
+    saveChoiceTitle: "How would you like to save?",
+    saveChoiceDesc: "Replace the original clip in place or save a new copy to Edited/.",
+    replaceOriginalBtn: "Replace current clip",
+    replaceOriginalDesc: "Overwrites the source .mp4 and refreshes thumbnail & metadata",
+    saveAsNewBtn: "Save as new (in Edited/)",
+    saveAsNewDesc: "Keeps the original untouched and adds a new file to Library",
+    replaceDoneTitle: "Clip replaced successfully",
+    busyReplacing: "Replacing original clip...",
+    addClipBtn: "+ Add clip",
+    mergeTitle: "Multi-Clip Merge",
+    mergeHint: "Add 2+ clips from Library and export them as a single .mp4",
+    mergeQueueLabel: "Clip sequence",
+    mergeAddModalTitle: "Add clip to sequence",
+    mergeAddModalSearch: "Search clip by title or game...",
+    mergeEmptyAvailable: "No clips available",
+    mergeClipCount: (n: number) => `${n} clips in sequence`,
+    mergeExportBtn: "Merge & Export (MP4)",
+    busyMerging: "Merging clips into MP4...",
+    mergeDoneTitle: "Merge complete",
+    mergeErrorTitle: "Failed to merge clips",
+    moveUp: "Move up",
+    moveDown: "Move down",
+    removeClip: "Remove",
     trimGameOnly: "Game audio only",
     trimMicOnly: "Microphone only",
     trimLosslessBtn: "Lossless Trim",
@@ -252,14 +277,28 @@ export const en: Translations = {
       "Saved in %APPDATA%\\iKoch\\settings.json and applied live without restart",
     subtitleWithPath: (path: string) =>
       `Saved in ${path} and applied live without restart`,
-    unsaved: "Unsaved changes",
     applied: "Settings applied",
     saving: "Saving...",
-    saveBtn: "Save & Apply",
     savedTitle: "Settings Saved & Applied",
     savedMsg: "Written to %APPDATA%\\iKoch\\settings.json",
     savedMsgWithPath: (path: string) => `Written to ${path}`,
     saveErrorTitle: "Failed to save settings",
+    savedPill: "Saved",
+    advancedSettings: "Advanced settings",
+    advancedCaptureHint: "HDR tone mapping, GPU preference, cursor, border, RAM cap & game lists",
+    advancedAudioHint: "MP4 track separation, Noise Gate, soft limiter & editor volume sync",
+    advancedStorageHint: "Cache cleanup mode, temp folder, fMP4 remux & disk quotas",
+    qualityPresetLabel: "Clip Quality & Size",
+    qualityDiscord: "Discord (~10 MB)",
+    qualityOptimal: "Optimal",
+    qualityHigh: "High",
+    qualityCustom: "Custom",
+    resNativeShort: "Native",
+    videoSourceDesc: "Choose capture source, resolution, frame rate, and video quality",
+    replayBufferDesc: "How many seconds of gameplay stay ready in RAM for instant replay",
+    gameDetectionDesc: "Automatically starts buffering when a game launches and pauses on Alt+Tab",
+    audioDevicesDesc: "Choose where to capture game audio, voice chat, and your microphone",
+    micProcessingDesc: "Neural noise suppression and microphone activation mode",
 
     tabCapture: "Capture & Buffer",
     tabAudio: "Audio & Mic",
@@ -267,7 +306,7 @@ export const en: Translations = {
     tabAppearance: "Appearance",
     tabHotkeysStorage: "Hotkeys & Cache",
 
-    videoSourceTitle: "Video Source & Codec (GPU Hardware Accelerated)",
+    videoSourceTitle: "Video Capture",
     refreshSources: "Refresh Sources",
     defaultCaptureSource: "Default capture target",
     hdrConversion: "HDR → SDR Tone Mapping (GPU)",
@@ -286,6 +325,9 @@ export const en: Translations = {
     codecH264: "H.264 / AVC (Best Discord/Browser compatibility)",
     codecHevc: "HEVC / H.265",
     codecAv1: "AV1 (Hardware)",
+    codecAv1Unsupported: "AV1 (Hardware — Not supported on GPU)",
+    codecAv1UnavailableWarning:
+      "Your GPU does not expose a hardware AV1 encoder (requires RTX 40xx / RX 7000 / Arc). Please select H.264 or HEVC.",
     gpuEncoder: "GPU Encoder Preference",
     gpuAuto: "Auto (Best hardware MFT)",
     gpuNvenc: "NVIDIA NVENC",
@@ -300,12 +342,12 @@ export const en: Translations = {
     captureCursor: "Capture mouse cursor",
     captureBorder: "WGC yellow capture border (Windows 11)",
 
-    replayBufferTitle: "Background Replay Buffer",
-    bufferDurationLabel: "Clip buffer length (15s – 5 min)",
+    replayBufferTitle: "Instant Replay Buffer",
+    bufferDurationLabel: "Clip buffer length",
     bufferRamLabel: "Hard RAM limit for packets",
     enableBufferingStartup: "Enable background buffering on startup",
 
-    gameDetectionTitle: "Game Auto-Detection (Whitelist / Blacklist .exe)",
+    gameDetectionTitle: "Game Auto-Detection",
     autoStartGames: "Auto-start capture when a game launches",
     builtinGameList: "Built-in game & engine list",
     altTabDelay: "Grace delay on Alt+Tab before pause",
@@ -338,6 +380,16 @@ export const en: Translations = {
     gameVolume: "Game Volume",
     micVolume: "Microphone Volume",
     secondaryVolume: "2nd Channel Volume",
+    applyVolumesToEditor: "Use these volumes by default in Editor",
+    appAudioTitle: "Per-Application Audio Separation",
+    appAudioAddChannel: "+ Add channel",
+    appAudioPickRunning: "+ Pick from running apps",
+    appAudioEmpty:
+      "No app channels added. Click '+ Add channel' or '+ Pick from running apps' to record Discord, music, or browsers as separate tracks.",
+    appAudioNoRunning: "No active audio apps found",
+    appAudioSlotNamePlaceholder: "Channel name (e.g. Discord)",
+    appAudioProcessesPlaceholder: "Processes comma-separated (e.g. Discord.exe)",
+    appAudioRemove: "Remove",
     micProcessingTitle: "Microphone Processing: RNNoise & Activation Mode",
     rnnoiseLabel: "Neural Noise Suppression (RNNoise)",
     rnnoiseHint: "Removes keyboard, fan, and static noise from voice",
@@ -367,12 +419,30 @@ export const en: Translations = {
     soundPresetOpt: "Built-in preset",
     soundCustomOpt: "Custom audio file",
     soundSilentOpt: "Silent",
-    presetChime: "Chime (Clip)",
-    presetStart: "Start (Record)",
-    presetStop: "Stop (Save)",
-    presetTick: "Tick (Bookmark)",
+    presetChime: "Crystal Chime",
+    presetStart: "Double Up",
+    presetStop: "Double Down",
+    presetTick: "Soft Tick",
+    presetClipCrystal: "Crystal Chime (Soft Chord)",
+    presetClipMedal: "Medal Pop (Crisp Game Pop)",
+    presetClipBell: "Soft Bell (Warm Chime)",
+    presetClipStudio: "Studio Ding (Minimal)",
+    presetStartDouble: "Double Up (Rising)",
+    presetStartSynth: "Warm Synth Up",
+    presetStartClick: "Clean Click Up",
+    presetStopDouble: "Double Down (Falling)",
+    presetStopSynth: "Warm Synth Down",
+    presetStopClick: "Clean Click Down",
+    presetMarkerTick: "Soft Tick",
+    presetMarkerWood: "Woodblock",
+    presetMarkerPulse: "Pulse (Double Tap)",
+    browseSoundFileBtn: "Browse...",
     testSoundBtn: "Test",
     testSoundError: "Sound test failed",
+
+    resetBufferOnClipLabel: "Reset RAM buffer after saving clip",
+    resetBufferOnClipHint:
+      "Clears the replay buffer after F9 so the next clip starts fresh from 0s without repeating already saved footage",
 
     languageTitle: "Interface Language / Язык",
     languageHint:
@@ -386,9 +456,24 @@ export const en: Translations = {
     customThemeDesc: "Customize palette colors with real-time preview",
     customThemeReset: "Reset",
     colorBgApp: "App Background",
+    colorBgSidebar: "Sidebar",
     colorBgPanel: "Panels & Cards",
+    colorBorder: "Borders & Outlines",
     colorAccent: "Accent Color",
-    colorTextPrimary: "Text Color",
+    colorTextPrimary: "Primary Text",
+    colorTextSecondary: "Secondary Text",
+    uiCustomTitle: "Interface & Card Customization",
+    cornerRadiusLabel: "Corner Roundness",
+    radiusSharp: "Sharp",
+    radiusMedium: "Medium",
+    radiusSoft: "Soft",
+    densityLabel: "Interface Density",
+    densityCompact: "Compact",
+    densityNormal: "Normal",
+    glassPanelsLabel: "Glass / Translucent Panels",
+    glassPanelsHint: "Adds subtle backdrop blur to panels and sidebars",
+    showCardSpecsLabel: "Show FPS & resolution on Library cards",
+    showCardSpecsHint: "Displays 1920x1080 • 60 fps over card thumbnails",
     systemTitle: "System & Startup",
     autostartLabel: "Launch with Windows (minimized to tray)",
     autostartLabelLinux: "Launch with system (minimized to tray)",
@@ -447,5 +532,100 @@ export const en: Translations = {
     diskCleanedMsg: (n: number, size: string) =>
       `Removed ${n} file(s), freed ${size}`,
     diskCleanError: "Disk cleanup error",
+
+    tips: {
+      captureSource:
+        "Choose what to capture: 'Auto (Game)' tracks launched games automatically; 'Monitor' captures the entire screen; 'Window' locks onto one app.",
+      hdr: "Auto Tone-Map converts HDR games into clean SDR without blown-out highlights. Pick Preserve HDR10 only with HEVC and an HDR display.",
+      resolution:
+        "Native keeps full sharpness. 1080p or 720p reduces GPU encoder load and file size when gaming at 1440p/4K.",
+      fps: "60 FPS is the sweet spot for smooth clips. 30 FPS halves file size; 120 FPS needs more GPU headroom and produces larger files.",
+      videoCodec:
+        "H.264 plays everywhere (Discord, browsers, Telegram). HEVC/AV1 compress better at the same bitrate, though browser playback varies.",
+      gpuEncoder:
+        "'Auto' uses your GPU hardware encoder (NVENC/AMF/QSV) with near-zero FPS impact. Software mode uses CPU.",
+      rateControl:
+        "VBR adapts bitrate to scene motion and saves space. CBR keeps a constant bitrate, while CQP targets fixed visual quality.",
+      bitrate:
+        "Higher bitrate improves motion clarity at the cost of larger files and more RAM. 12–20 Mbps is ideal for 1080p60.",
+      replayEnabled:
+        "Continuously keeps the last N seconds in RAM so you can save a clip anytime with F9.",
+      replayDuration:
+        "How many seconds are saved when pressing F9. Longer buffers proportionally increase RAM usage.",
+      replayRam:
+        "Hard RAM cap for the compressed replay buffer. 512 MB easily covers 60–120s at 1080p60.",
+      resetBufferOnClip:
+        "Clears the RAM buffer right after saving a clip so the next replay starts at 0s without duplicating already saved moments.",
+      autoGame:
+        "Automatically starts buffering when a game launches and pauses when you Alt+Tab to the desktop.",
+      captureCursor:
+        "Includes your mouse cursor in recordings. Helpful for desktop/strategy games, optional for shooters.",
+      captureBorder:
+        "Controls the yellow Windows 10/11 capture indicator border around the captured window (can be hidden on Win11).",
+      autoPauseDelay:
+        "Grace period before pausing capture after Alt+Tab — prevents unnecessary restarts during quick tab-outs.",
+      builtinGames:
+        "Uses the built-in database of popular games (CS2, Dota 2, Valorant, etc.) for instant detection.",
+      whitelist:
+        "Processes always treated as games even when running in windowed mode.",
+      blacklist:
+        "Processes (browsers, launchers, chat apps) that will never trigger Auto Game capture.",
+      gameAudio:
+        "System/game audio source (Track 2). 'Game Process Audio Only' isolates the game from Discord and browsers (Win10/11).",
+      secondaryAudio:
+        "Optional extra output channel (Track 4), such as a virtual cable for Discord or Voicemod.",
+      micDevice:
+        "Microphone recorded to its own stem (Track 3) so you can adjust voice volume independently in the Editor.",
+      separateTracks:
+        "Saves both a ready-to-play mixed track (Track 1) and separate Game/Mic stems inside the MP4.",
+      appAudio:
+        "Captures audio from selected apps (Discord, music, browser) into separate MP4 tracks via Windows Process Loopback. Uses zero resources when the app is not running or the channel is disabled.",
+      volumes:
+        "Controls the mix balance written into Track 1 (played by default in Discord and media players).",
+      applyVolumesToEditor:
+        "When opening a clip in the Editor, initializes each track's volume slider and Mute state from these settings (including 0–500% app boosts).",
+      rnnoise:
+        "Neural noise suppression (RNNoise) removes keyboard clicks, fan hum, and static from your microphone only.",
+      noiseGate:
+        "Silences the microphone below the dBFS threshold and opens smoothly when you speak.",
+      micActivation:
+        "Always Active records mic continuously; Push-to-Talk records only while held; Push-to-Mute mutes while held.",
+      toastOverlay:
+        "Shows a lightweight click-through toast in the corner of your screen when saving clips or starting a session.",
+      soundMaster:
+        "Master volume for all iKoch audio cues (clip saved, start/stop recording, bookmark added).",
+      soundEvents:
+        "Pick a curated multi-tone preset per event or attach any custom .wav/.mp3/.ogg file using Browse.",
+      hotkeys:
+        "Global shortcuts work over fullscreen games. Click Bind and press your desired key combination.",
+      editorCache:
+        "Temporary audio stems (.m4a) speed up reopening clips in the Editor. Bookmarks, favorites, and thumbnails stay safe.",
+      storagePaths:
+        "Configures where Clips/, Edited/, and Sessions/ are stored along with disk cleanup limits (Favorites are protected).",
+      autoRemux:
+        "Converts crash-safe fMP4 sessions into faststart MP4s so they start playing instantly in Discord and browsers.",
+      autostart:
+        "Starts iKoch automatically with Windows, minimized to the system tray.",
+      appChannels:
+        "Separates selected apps (Discord, Spotify, browser) into their own MP4 audio stems. Idle apps consume 0 threads and 0 MB RAM until launched.",
+      updates:
+        "Checks GitHub Releases for newer iKoch versions and downloads + launches the Windows installer in one click.",
+    },
+    updatesTitle: "Updates (GitHub Releases)",
+    currentVersionLabel: "Current version",
+    autoCheckUpdates: "Check for updates on startup",
+    checkUpdatesBtn: "Check for Updates",
+    checkingUpdates: "Checking...",
+    upToDate: "You are on the latest version",
+    updateAvailable: "Update available",
+    downloadInstallBtn: "Download & Install",
+    installingUpdate: "Downloading installer...",
+    releaseNotesLabel: "Release notes",
+    appChannelsTitle: "Per-App Audio Separation",
+    appChannelsAdd: "Add channel",
+    appChannelsProcesses: "Processes (.exe comma-separated)",
+    appChannelsPickRunning: "Pick running app",
+    appChannelsNoRunning: "No active audio apps found",
+    appChannelsRemove: "Remove",
   },
 };

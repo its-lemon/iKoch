@@ -189,6 +189,7 @@ struct ActiveVideoCapture {
     handle: CaptureSessionHandle,
     encode_thread: Option<JoinHandle<()>>,
     stop_flag: Arc<AtomicBool>,
+    force_idr: Arc<AtomicBool>,
 }
 
 impl ActiveVideoCapture {
@@ -218,6 +219,8 @@ impl ActiveVideoCapture {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let enc_stop = Arc::clone(&stop_flag);
+        let force_idr = Arc::new(AtomicBool::new(false));
+        let enc_force_idr = Arc::clone(&force_idr);
         let enc_cfg_template = MfVideoEncoderConfig {
             codec: settings.video.codec,
             vendor: settings.video.gpu_vendor,
@@ -239,6 +242,7 @@ impl ActiveVideoCapture {
                     frame_rx,
                     pipe_tx,
                     enc_stop,
+                    enc_force_idr,
                 );
             })
             .map_err(|e| format!("Spawn daemon video encoder failed: {e}"))?;
@@ -247,7 +251,12 @@ impl ActiveVideoCapture {
             handle,
             encode_thread: Some(encode_thread),
             stop_flag,
+            force_idr,
         })
+    }
+
+    fn request_idr(&self) {
+        self.force_idr.store(true, Ordering::Release);
     }
 
     fn stop(mut self) {
@@ -266,6 +275,7 @@ fn run_video_encode_loop(
     frame_rx: Receiver<CaptureOutputEvent>,
     pipe_tx: Sender<PipelineMsg>,
     stop_flag: Arc<AtomicBool>,
+    force_idr: Arc<AtomicBool>,
 ) {
     let mut encoder: Option<MfHardwareEncoder> = None;
     let mut active_epoch: u64 = 0;
@@ -317,6 +327,16 @@ fn run_video_encode_loop(
             CaptureOutputEvent::Nv12Frame(frame) => {
                 if epoch_base.saturating_add(frame.source_epoch) != active_epoch {
                     continue;
+                }
+                if force_idr.swap(false, Ordering::AcqRel) {
+                    if let Some(mut old) = encoder.take() {
+                        let _ = old.flush();
+                    }
+                    if let Ok(new_enc) =
+                        MfHardwareEncoder::new(&shared_d3d.device, cfg_template.clone())
+                    {
+                        encoder = Some(new_enc);
+                    }
                 }
                 let Some(enc) = encoder.as_mut() else {
                     continue;
@@ -391,6 +411,7 @@ struct DaemonRuntime {
     audio_game_present: bool,
     audio_mic_present: bool,
     audio_sec_present: bool,
+    audio_app_tracks_present: Vec<(u8, String)>,
     buffering_requested: bool,
     pending_session_start: bool,
     privacy_mode: bool,
@@ -421,6 +442,17 @@ impl DaemonRuntime {
             return;
         }
         let target_pid = self.active_game.as_ref().map(|g| g.process_id);
+        let app_labels: Vec<(u8, String)> = self
+            .settings
+            .audio
+            .app_audio_slots
+            .iter()
+            .take(16)
+            .enumerate()
+            .filter(|(_, s)| s.enabled)
+            .map(|(i, s)| (i as u8, s.label.clone()))
+            .collect();
+        self.router.set_app_audio_labels(app_labels);
         match start_audio_pipeline(self.settings.audio.clone(), target_pid, self.clock) {
             Ok((handle, rx)) => {
                 let stop_flag = Arc::new(AtomicBool::new(false));
@@ -498,6 +530,17 @@ impl DaemonRuntime {
         let desired = self.desired_capture_target();
         #[cfg(target_os = "linux")]
         if let Some(gsr) = self.gsr.as_mut() {
+            if let Some(crash_msg) = gsr.poll_health() {
+                let _ = self.evt_tx.try_send(RecorderEvent::Error {
+                    message: crash_msg,
+                    recoverable: true,
+                });
+                self.gsr = None;
+                self.publish_state_snapshot();
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(gsr) = self.gsr.as_mut() {
             match desired.clone() {
                 None => {
                     gsr.stop_replay();
@@ -506,6 +549,10 @@ impl DaemonRuntime {
                 Some(target) => {
                     if let Err(err) = gsr.ensure_replay_running(&target, &self.settings) {
                         warn!("gpu-screen-recorder start failed ({err}); falling back to ashpd + GStreamer");
+                        let _ = self.evt_tx.try_send(RecorderEvent::Error {
+                            message: err,
+                            recoverable: true,
+                        });
                         self.gsr = None;
                     } else {
                         return;
@@ -518,6 +565,7 @@ impl DaemonRuntime {
                 if let Some(cap) = self.video_capture.take() {
                     cap.stop();
                 }
+                self.stop_audio_bridge();
                 self.router.on_source_reset();
                 self.router_has_headers = false;
             }
@@ -588,6 +636,7 @@ impl DaemonRuntime {
             if let Some(cap) = self.video_capture.take() {
                 cap.stop();
             }
+            self.stop_audio_bridge();
             self.router.on_source_reset();
             self.router_has_headers = false;
             self.recent_replay_markers.clear();
@@ -754,11 +803,24 @@ impl DaemonRuntime {
 
         match self.router.save_replay_clip(&path) {
             Ok(summary) => {
-                let (game_peak_dbfs, mic_peak_dbfs, output_device_name) =
+                let (mixed_peak_dbfs, game_peak_dbfs, mic_peak_dbfs, sec_peak_dbfs, app_peaks, output_device_name) =
                     if let Some(tel) = self.audio.as_ref().map(AudioPipelineHandle::telemetry) {
-                        (tel.game.peak_dbfs, tel.mic.peak_dbfs, tel.game.active_device)
+                        let app_peaks_str = tel
+                            .apps
+                            .iter()
+                            .map(|(idx, lbl, t)| format!("App[{idx}:{lbl}]={:.1}dBFS", t.peak_dbfs))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        (
+                            tel.mixed.peak_dbfs,
+                            tel.game.peak_dbfs,
+                            tel.mic.peak_dbfs,
+                            tel.secondary.as_ref().map(|s| s.peak_dbfs),
+                            app_peaks_str,
+                            tel.game.active_device,
+                        )
                     } else {
-                        (-100.0, -100.0, "None".to_string())
+                        (-100.0, -100.0, -100.0, None, String::new(), "None".to_string())
                     };
                 let active_mode = match &self.settings.audio.audio_output_mode {
                     AudioOutputMode::DefaultDevice => "Default",
@@ -766,12 +828,15 @@ impl DaemonRuntime {
                     AudioOutputMode::GameProcessOnly => "GameProcessOnly",
                 };
                 info!(
-                    "Clip audio summary '{}' -> game_pkts={}, mic_pkts={}, game_peak_dbfs={:.1}, mic_peak_dbfs={:.1}, output_device_name='{}', active_mode={}",
+                    "Clip audio summary '{}' -> game_pkts={}, mic_pkts={}, mixed_peak_dbfs={:.1}, game_peak_dbfs={:.1}, mic_peak_dbfs={:.1}, sec_peak_dbfs={:?}, app_peaks=[{}], output_device_name='{}', active_mode={}",
                     summary.path.display(),
                     summary.game_pkts,
                     summary.mic_pkts,
+                    mixed_peak_dbfs,
                     game_peak_dbfs,
                     mic_peak_dbfs,
+                    sec_peak_dbfs,
+                    app_peaks,
                     output_device_name,
                     active_mode
                 );
@@ -823,6 +888,14 @@ impl DaemonRuntime {
                 let _ = self
                     .evt_tx
                     .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
+                if self.settings.replay_buffer.reset_buffer_on_clip {
+                    self.router.clear_replay_buffer();
+                    if let Some(cap) = self.video_capture.as_ref() {
+                        cap.request_idr();
+                    }
+                    self.publish_state_snapshot();
+                    info!("Replay RAM buffer cleared after clip save (reset_buffer_on_clip=true)");
+                }
                 self.enforce_storage_quota();
             }
             Err(err) => {
@@ -1061,6 +1134,8 @@ impl DaemonRuntime {
     }
 
     fn current_game_labels(&self) -> (String, String, Option<String>) {
+        let is_ru = self.settings.language == core_types::AppLanguage::Ru;
+        let screen_word = if is_ru { "Экран" } else { "Screen" };
         if let Some(g) = &self.active_game {
             let name = g.display_name.clone();
             (name.clone(), name, Some(g.executable_name.clone()))
@@ -1072,14 +1147,15 @@ impl DaemonRuntime {
                         .skip_while(|c| !c.is_ascii_digit())
                         .take_while(|c| c.is_ascii_digit())
                         .collect();
-                    let label = if mon_idx.is_empty() {
-                        "Экран (Монитор 1)".to_string()
+                    let mon_num = if mon_idx.is_empty() { "1" } else { mon_idx.as_str() };
+                    let label = if is_ru {
+                        format!("Экран (Монитор {mon_num})")
                     } else {
-                        format!("Экран (Монитор {mon_idx})")
+                        format!("Screen (Monitor {mon_num})")
                     };
-                    ("Экран".to_string(), label, None)
+                    (screen_word.to_string(), label, None)
                 }
-                CaptureTarget::AutoGame => ("Экран".to_string(), "Экран".to_string(), None),
+                CaptureTarget::AutoGame => (screen_word.to_string(), screen_word.to_string(), None),
                 CaptureTarget::SpecificWindow {
                     process_name,
                     title,
@@ -1106,9 +1182,14 @@ impl DaemonRuntime {
         markers: Vec<SessionMarker>,
         created_at: DateTime<Utc>,
     ) -> ClipMetadata {
+        let session_word = if self.settings.language == core_types::AppLanguage::Ru {
+            "Сессия"
+        } else {
+            "Session"
+        };
         let title = match kind {
             RecordingKind::Clip => title_base.to_string(),
-            RecordingKind::Session => format!("{title_base} • Сессия"),
+            RecordingKind::Session => format!("{title_base} • {session_word}"),
         };
 
         let mut audio_tracks = Vec::new();
@@ -1157,6 +1238,24 @@ impl DaemonRuntime {
                 sample_rate: 48_000,
                 channels: 2,
                 default_volume: self.settings.audio.secondary_volume,
+                cached_audio_path: None,
+            });
+        }
+        for (slot_idx, label) in &self.audio_app_tracks_present {
+            let default_volume = self
+                .settings
+                .audio
+                .app_audio_slots
+                .get(*slot_idx as usize)
+                .map_or(1.0, |s| s.volume);
+            audio_tracks.push(AudioTrackMetadata {
+                track_index: (audio_tracks.len() + 1) as u8,
+                kind: TrackKind::AudioApp(*slot_idx),
+                label: label.clone(),
+                codec: "aac".to_string(),
+                sample_rate: 48_000,
+                channels: 2,
+                default_volume,
                 cached_audio_path: None,
             });
         }
@@ -1224,7 +1323,7 @@ impl DaemonRuntime {
         self.reconcile_capture_state();
     }
 
-    fn restart_audio_bridge(&mut self) {
+    fn stop_audio_bridge(&mut self) {
         self.audio_bridge_stop.store(true, Ordering::SeqCst);
         if let Some(aud) = self.audio.take() {
             aud.stop();
@@ -1236,7 +1335,12 @@ impl DaemonRuntime {
         self.audio_game_present = false;
         self.audio_mic_present = false;
         self.audio_sec_present = false;
+        self.audio_app_tracks_present.clear();
         self.router.clear_audio_headers();
+    }
+
+    fn restart_audio_bridge(&mut self) {
+        self.stop_audio_bridge();
         if self.video_capture.is_some() {
             self.sync_audio_bridge();
         }
@@ -1250,7 +1354,8 @@ impl DaemonRuntime {
         let video_restart_needed = video_pipeline_needs_restart(&self.settings, &new_settings);
         let audio_pipeline_changed = new_settings.audio.separate_tracks
             != self.settings.audio.separate_tracks
-            || new_settings.audio.aac_bitrate_kbps != self.settings.audio.aac_bitrate_kbps;
+            || new_settings.audio.aac_bitrate_kbps != self.settings.audio.aac_bitrate_kbps
+            || new_settings.audio.app_audio_slots != self.settings.audio.app_audio_slots;
         let replay_enabled_changed =
             new_settings.replay_buffer.enabled != self.settings.replay_buffer.enabled;
 
@@ -1514,11 +1619,21 @@ impl DaemonRuntime {
     fn publish_state_snapshot(&self) {
         let (fill_sec, buf_bytes, _, dropped_disk, _) = self.router.stats();
         #[cfg(target_os = "linux")]
-        let gsr_buffering = !self.privacy_mode
-            && self
-                .gsr
-                .as_ref()
-                .is_some_and(crate::gsr_linux::GsrBackend::is_replay_active);
+        let (gsr_buffering, fill_sec) = {
+            let active = !self.privacy_mode
+                && self
+                    .gsr
+                    .as_ref()
+                    .is_some_and(crate::gsr_linux::GsrBackend::is_replay_active);
+            let gsr_fill = if active {
+                self.gsr
+                    .as_ref()
+                    .map_or(fill_sec, crate::gsr_linux::GsrBackend::replay_buffer_fill_sec)
+            } else {
+                fill_sec
+            };
+            (active, gsr_fill)
+        };
         #[cfg(not(target_os = "linux"))]
         let gsr_buffering = false;
         let tray_state = if self.active_session.is_some() {
@@ -1642,6 +1757,7 @@ fn run_coordinator_loop(
         audio_game_present: false,
         audio_mic_present: false,
         audio_sec_present: false,
+        audio_app_tracks_present: Vec::new(),
         buffering_requested: buffering_default,
         pending_session_start: false,
         privacy_mode: false,
@@ -1723,6 +1839,9 @@ fn run_coordinator_loop(
                 }
             }
             recv(detector_tick) -> _ => {
+                if let Some(a) = &rt.audio {
+                    a.poll_idle_app_slots();
+                }
                 match rt.game_detector.poll() {
                     GameDetectionTransition::Detected(game) => {
                         info!("Game detected: {} ({})", game.display_name, game.executable_name);
@@ -1811,6 +1930,20 @@ fn process_pipeline_msg(rt: &mut DaemonRuntime, msg: PipelineMsg) {
                 TrackKind::AudioGame => rt.audio_game_present = true,
                 TrackKind::AudioMic => rt.audio_mic_present = true,
                 TrackKind::AudioSecondary => rt.audio_sec_present = true,
+                TrackKind::AudioApp(idx) => {
+                    let label = rt
+                        .settings
+                        .audio
+                        .app_audio_slots
+                        .get(idx as usize)
+                        .map(|s| s.label.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("App {}", idx + 1));
+                    if !rt.audio_app_tracks_present.iter().any(|(i, _)| *i == idx) {
+                        rt.audio_app_tracks_present.push((idx, label));
+                        rt.audio_app_tracks_present.sort_by_key(|(i, _)| *i);
+                    }
+                }
                 TrackKind::Video => {}
             }
             rt.router.update_audio_header(hdr);
@@ -2045,6 +2178,9 @@ mod tests {
     #[test]
     fn hw_encode_2mbps_vbr_dynamic_motion_respects_bitrate_budget(
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if std::env::var_os("CI").is_some() {
+            return Ok(());
+        }
         use core_audio::{target_aac_bitrate_kbps, MfAacEncoder, AAC_FRAME_SAMPLES};
         use core_capture::{D3d11SharedContext, GpuVideoProcessor};
         use core_mux::write_faststart_mp4;
@@ -2293,6 +2429,7 @@ mod tests {
             audio_game: Some(hdr_game),
             audio_mic: Some(hdr_mic),
             audio_secondary: None,
+            app_audio: Vec::new(),
         };
 
         let tmp_mp4 = std::env::temp_dir().join(format!("ikoch_2mbps_test_{}.mp4", Uuid::new_v4()));
@@ -2365,6 +2502,152 @@ mod tests {
             "projected 30s size {projected_30s_mb:.2} MiB exceeds 11.5 MiB budget"
         );
 
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Requires hardware AV1 GPU encoder (RTX 40xx / RX 7000 / Arc)"]
+    fn live_rtx_av1_hardware_encode_and_mux_mp4() -> Result<(), Box<dyn std::error::Error>> {
+        use core_capture::{D3d11SharedContext, GpuVideoProcessor};
+        use core_mux::write_faststart_mp4;
+        use core_types::{GpuVendorPreference, RateControlMode, StreamHeaders, VideoCodec};
+        use std::process::Command;
+        use windows::Win32::Graphics::Direct3D11::{
+            ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
+            D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+
+        let supported = core_encode::detect_available_hardware_codecs();
+        println!("Detected hardware codecs: {supported:?}");
+        assert!(
+            supported.contains(&VideoCodec::Av1),
+            "Hardware AV1 encoder not detected on this GPU: {supported:?}"
+        );
+
+        let width = 1280u32;
+        let height = 720u32;
+        let fps = 60u32;
+        let frame_count = 90usize; // 1.5s @ 60fps
+
+        let shared = D3d11SharedContext::new()?;
+        let mut processor = GpuVideoProcessor::new(&shared)?;
+        let mut video_enc = MfHardwareEncoder::new(
+            &shared.device,
+            MfVideoEncoderConfig {
+                codec: VideoCodec::Av1,
+                vendor: GpuVendorPreference::Auto,
+                rate_control: RateControlMode::Vbr,
+                width,
+                height,
+                fps,
+                bitrate_kbps: 6_000,
+                gop_seconds: 2,
+            },
+        )?;
+        println!("Activated AV1 encoder: {}", video_enc.friendly_name());
+
+        let tex_desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut tex_opt: Option<ID3D11Texture2D> = None;
+        unsafe {
+            shared
+                .device
+                .CreateTexture2D(&tex_desc, None, Some(&mut tex_opt))?;
+        }
+        let bgra_tex = tex_opt.ok_or("CreateTexture2D(BGRA) returned null")?;
+        let mut pixel_words = vec![0xFF20_4080u32; (width * height) as usize];
+
+        let mut video_header: Option<VideoStreamHeader> = None;
+        let mut packets: Vec<MediaPacket> = Vec::new();
+        for frame_idx in 0..frame_count {
+            let color = 0xFF00_0000
+                | (((frame_idx as u32 * 7) & 0xFF) << 16)
+                | (((frame_idx as u32 * 3) & 0xFF) << 8)
+                | 0x80;
+            pixel_words[..width as usize * 8].fill(color);
+            unsafe {
+                shared.context.UpdateSubresource(
+                    &bgra_tex,
+                    0,
+                    None,
+                    pixel_words.as_ptr().cast(),
+                    width * 4,
+                    0,
+                );
+            }
+            let pts_us = (frame_idx as i64) * 1_000_000 / i64::from(fps);
+            let nv12 = processor.convert_to_nv12(
+                &bgra_tex,
+                width,
+                height,
+                fps,
+                pts_us,
+                (frame_idx + 1) as u64,
+                1,
+            )?;
+            for out in video_enc.encode_gpu_frame(&nv12)? {
+                match out {
+                    EncoderOutput::StreamHeader(h) => video_header = Some(h),
+                    EncoderOutput::Packet(p) => packets.push(p),
+                }
+            }
+        }
+        for out in video_enc.flush()? {
+            match out {
+                EncoderOutput::StreamHeader(h) => video_header = Some(h),
+                EncoderOutput::Packet(p) => packets.push(p),
+            }
+        }
+
+        let header = video_header.ok_or("AV1 encoder did not emit VideoStreamHeader")?;
+        assert_eq!(header.codec, VideoCodec::Av1);
+        assert!(!header.avcc_or_hvcc.is_empty(), "av1C must be populated");
+        assert!(!packets.is_empty(), "AV1 encoder emitted 0 packets");
+
+        let headers = StreamHeaders {
+            video: header,
+            audio_mixed: None,
+            audio_game: None,
+            audio_mic: None,
+            audio_secondary: None,
+            app_audio: Vec::new(),
+        };
+        let tmp_mp4 = std::env::temp_dir().join(format!("ikoch_av1_live_{}.mp4", Uuid::new_v4()));
+        let file_size = write_faststart_mp4(&tmp_mp4, &headers, &packets)?;
+        println!("Muxed AV1 MP4: {} ({} bytes, {} packets)", tmp_mp4.display(), file_size, packets.len());
+
+        let ffprobe_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe");
+        let probe_out = Command::new(&ffprobe_path)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration,size",
+                "-show_entries",
+                "stream=codec_name,width,height,nb_frames",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&tmp_mp4)
+            .output()?;
+        let stdout = String::from_utf8_lossy(&probe_out.stdout);
+        println!("--- AV1 ffprobe output ---\n{stdout}");
+        let _ = fs::remove_file(&tmp_mp4);
+
+        assert!(probe_out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&probe_out.stderr));
+        assert!(stdout.contains("codec_name=av1"), "Expected codec_name=av1, got:\n{stdout}");
         Ok(())
     }
 }

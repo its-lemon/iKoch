@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
   Bookmark,
   Check,
@@ -8,6 +8,7 @@ import {
   FolderOpen,
   FolderSearch,
   Gamepad2,
+  LayoutGrid,
   Monitor,
   Pencil,
   Play,
@@ -22,15 +23,49 @@ import {
 import { api, toAssetUrl } from "../api";
 import { useI18n } from "../i18n";
 import type { ClipMetadata, RecordingKind } from "../types";
-import { formatBytes, formatDate, formatDuration } from "../utils/format";
+import {
+  formatBytes,
+  formatBytesCompact,
+  formatDate,
+  formatDateCompact,
+  formatDuration,
+  localizeClipTitle,
+  localizeGameName,
+} from "../utils/format";
 import { CustomSelect } from "./CustomSelect";
 
-type KindTab = "all" | RecordingKind | "favorites";
-type SortOrder = "newest" | "oldest" | "longest" | "largest";
+export type KindTab = "all" | RecordingKind | "favorites";
+export type SortOrder = "newest" | "oldest" | "longest" | "largest";
+export type GridColumnsChoice = "auto" | 2 | 3 | 4 | 5;
+
+export interface LibraryPersistedState {
+  kindTab: KindTab;
+  gameFilter: string;
+  searchQuery: string;
+  sortOrder: SortOrder;
+}
+
+const COLUMNS_STORAGE_KEY = "ikoch_library_columns";
+
+function loadStoredColumns(): GridColumnsChoice {
+  try {
+    const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
+    if (raw === "2" || raw === "3" || raw === "4" || raw === "5") {
+      return Number(raw) as 2 | 3 | 4 | 5;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return "auto";
+}
 
 interface LibraryViewProps {
   clips: ClipMetadata[];
   loading: boolean;
+  showCardSpecs?: boolean;
+  persistedState: LibraryPersistedState;
+  onPersistedStateChange: (next: LibraryPersistedState) => void;
+  scrollTopRef: MutableRefObject<number>;
   onRefresh: () => Promise<void>;
   onOpenEditor: (clip: ClipMetadata) => void;
   onClipUpdated: (clip: ClipMetadata) => void;
@@ -48,6 +83,10 @@ interface LibraryViewProps {
 export function LibraryView({
   clips,
   loading,
+  showCardSpecs = true,
+  persistedState,
+  onPersistedStateChange,
+  scrollTopRef,
   onRefresh,
   onOpenEditor,
   onClipUpdated,
@@ -58,12 +97,49 @@ export function LibraryView({
   onNotify,
 }: LibraryViewProps) {
   const { lang, t } = useI18n();
-  const [kindTab, setKindTab] = useState<KindTab>("all");
-  const [gameFilter, setGameFilter] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
+  const { kindTab, gameFilter, searchQuery, sortOrder } = persistedState;
+  const setKindTab = (v: KindTab) =>
+    onPersistedStateChange({ ...persistedState, kindTab: v });
+  const setGameFilter = (v: string) =>
+    onPersistedStateChange({ ...persistedState, gameFilter: v });
+  const setSearchQuery = (v: string) =>
+    onPersistedStateChange({ ...persistedState, searchQuery: v });
+  const setSortOrder = (v: SortOrder) =>
+    onPersistedStateChange({ ...persistedState, sortOrder: v });
+
+  const [gridColumns, setGridColumns] = useState<GridColumnsChoice>(() =>
+    loadStoredColumns()
+  );
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const targetScroll = scrollTopRef.current;
+    if (targetScroll <= 0) return;
+    const el = gridContainerRef.current;
+    if (!el) return;
+    el.scrollTop = targetScroll;
+    const rafId = requestAnimationFrame(() => {
+      if (gridContainerRef.current) {
+        gridContainerRef.current.scrollTop = targetScroll;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [scrollTopRef]);
+
+  const handleChangeGridColumns = (choice: GridColumnsChoice) => {
+    setGridColumns(choice);
+    try {
+      localStorage.setItem(COLUMNS_STORAGE_KEY, String(choice));
+    } catch {
+      // Ignore storage access errors
+    }
+  };
 
   const [hoveredCardPath, setHoveredCardPath] = useState<string | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const hoverVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [visibleCount, setVisibleCount] = useState(36);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -80,6 +156,26 @@ export function LibraryView({
     Record<string, string>
   >({});
   const attemptedThumbsRef = useRef<Set<string>>(new Set());
+  const thumbQueueRunningRef = useRef(false);
+
+  const releaseHoverVideo = () => {
+    const vid = hoverVideoRef.current;
+    if (vid) {
+      vid.pause();
+      vid.removeAttribute("src");
+      vid.load();
+      hoverVideoRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+      releaseHoverVideo();
+    };
+  }, []);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -97,40 +193,43 @@ export function LibraryView({
     };
   }, [contextMenu]);
 
-  // Automatically generate missing thumbnails sequentially in the background.
+  // Automatically generate missing thumbnails strictly 1 clip at a time in a single queue.
   useEffect(() => {
+    if (thumbQueueRunningRef.current) return;
     let cancelled = false;
     const missing = clips.filter(
-      (c) =>
-        !c.thumbnail_path &&
-        !generatedThumbs[c.file_path] &&
-        !attemptedThumbsRef.current.has(c.file_path)
+      (c) => !c.thumbnail_path && !attemptedThumbsRef.current.has(c.file_path)
     );
     if (missing.length === 0) return;
 
+    thumbQueueRunningRef.current = true;
     (async () => {
-      for (const item of missing.slice(0, 6)) {
-        if (cancelled) break;
-        attemptedThumbsRef.current.add(item.file_path);
-        try {
-          const prep = await api.prepareEditorMedia(item.file_path, 48);
+      try {
+        for (const item of missing.slice(0, 6)) {
           if (cancelled) break;
-          if (prep.thumbnail_path) {
-            setGeneratedThumbs((prev) => ({
-              ...prev,
-              [item.file_path]: prep.thumbnail_path,
-            }));
+          attemptedThumbsRef.current.add(item.file_path);
+          try {
+            const prep = await api.prepareEditorMedia(item.file_path, 48);
+            if (cancelled) break;
+            if (prep.thumbnail_path) {
+              setGeneratedThumbs((prev) => ({
+                ...prev,
+                [item.file_path]: prep.thumbnail_path,
+              }));
+            }
+          } catch {
+            // Unreadable files are skipped gracefully.
           }
-        } catch {
-          // Video fallback handles unreadable files gracefully.
         }
+      } finally {
+        thumbQueueRunningRef.current = false;
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [clips, generatedThumbs]);
+  }, [clips]);
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();
@@ -178,6 +277,32 @@ export function LibraryView({
 
     return filtered;
   }, [clips, kindTab, gameFilter, searchQuery, sortOrder]);
+
+  useEffect(() => {
+    setVisibleCount(36);
+  }, [searchQuery, gameFilter, kindTab, sortOrder]);
+
+  const visibleClips = useMemo(
+    () => filteredClips.slice(0, visibleCount),
+    [filteredClips, visibleCount]
+  );
+
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    const root = gridContainerRef.current;
+    if (!sentinel || !root || visibleCount >= filteredClips.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((n) => Math.min(filteredClips.length, n + 36));
+        }
+      },
+      { root, rootMargin: "320px 0px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [filteredClips.length, visibleCount]);
 
   const handleCopyForDiscord = async (clip: ClipMetadata) => {
     try {
@@ -240,7 +365,7 @@ export function LibraryView({
 
   const gameOptions = [
     { value: "all", label: t.library.allGames },
-    ...uniqueGames.map((g) => ({ value: g, label: g })),
+    ...uniqueGames.map((g) => ({ value: g, label: localizeGameName(g, lang) })),
   ];
 
   const sortOptions: { value: SortOrder; label: string }[] = [
@@ -345,15 +470,38 @@ export function LibraryView({
             className="w-40"
             menuMinWidth={170}
           />
+
+          <div
+            className="ml-auto inline-flex items-center gap-0.5 rounded-xl bg-white/[0.04] p-1 ring-1 ring-white/[0.06]"
+            title={t.library.columnsLabel}
+          >
+            <LayoutGrid className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
+            {(["auto", 2, 3, 4, 5] as GridColumnsChoice[]).map((col) => (
+              <button
+                key={String(col)}
+                type="button"
+                onClick={() => handleChangeGridColumns(col)}
+                className={`rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                  gridColumns === col
+                    ? "bg-[var(--accent)] text-white shadow-sm"
+                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+                }`}
+              >
+                {col === "auto" ? t.library.columnsAuto : col}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Cards Grid */}
       <div
-        onScroll={() => {
+        ref={gridContainerRef}
+        onScroll={(e) => {
+          scrollTopRef.current = e.currentTarget.scrollTop;
           if (contextMenu) setContextMenu(null);
         }}
-        className="flex-1 overflow-y-auto p-6"
+        className="library-scroll-stable flex-1 overflow-y-auto p-6"
       >
         {filteredClips.length === 0 ? (
           <div className="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.02] p-8 text-center">
@@ -386,20 +534,48 @@ export function LibraryView({
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {filteredClips.map((clip) => {
+          <>
+          <div
+            className={`grid grid-cols-1 gap-5 ${
+              gridColumns === 2
+                ? "sm:grid-cols-2"
+                : gridColumns === 3
+                  ? "sm:grid-cols-2 lg:grid-cols-3"
+                  : gridColumns === 4
+                    ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+                    : gridColumns === 5
+                      ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+                      : "md:grid-cols-2 xl:grid-cols-3"
+            }`}
+          >
+            {visibleClips.map((clip) => {
               const thumbSrc =
                 clip.thumbnail_path || generatedThumbs[clip.file_path] || null;
               const isHovered = hoveredCardPath === clip.file_path;
               const isCopied = copiedPath === clip.file_path;
               const isRenaming = renamingPath === clip.file_path;
               const isConfirmDelete = confirmDeletePath === clip.file_path;
+              const isCompactGrid = gridColumns === 4 || gridColumns === 5;
 
               return (
                 <div
                   key={clip.id || clip.file_path}
-                  onMouseEnter={() => setHoveredCardPath(clip.file_path)}
+                  onMouseEnter={() => {
+                    if (hoverTimerRef.current !== null) {
+                      window.clearTimeout(hoverTimerRef.current);
+                    }
+                    const path = clip.file_path;
+                    hoverTimerRef.current = window.setTimeout(() => {
+                      hoverTimerRef.current = null;
+                      setHoveredCardPath(path);
+                    }, 240);
+                  }}
                   onMouseLeave={() => {
+                    if (hoverTimerRef.current !== null) {
+                      window.clearTimeout(hoverTimerRef.current);
+                      hoverTimerRef.current = null;
+                    }
+                    releaseHoverVideo();
                     setHoveredCardPath((prev) =>
                       prev === clip.file_path ? null : prev
                     );
@@ -419,7 +595,7 @@ export function LibraryView({
                       confirmDelete: false,
                     });
                   }}
-                  className="group flex flex-col overflow-hidden rounded-2xl bg-white/[0.025] ring-1 ring-white/[0.05] transition duration-200 hover:-translate-y-0.5 hover:bg-white/[0.04] hover:ring-[rgb(var(--accent-rgb)/0.55)] hover:shadow-[0_18px_40px_rgba(0,0,0,0.55)]"
+                  className="clip-card-perf group flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-card,rgba(255,255,255,0.03))] ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition-colors duration-150 hover:ring-[rgb(var(--accent-rgb)/0.55)]"
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
@@ -428,27 +604,34 @@ export function LibraryView({
                   >
                     {thumbSrc ? (
                       <img
-                        src={toAssetUrl(thumbSrc)}
+                        src={toAssetUrl(
+                          thumbSrc,
+                          `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
+                        )}
                         alt={clip.title}
                         loading="lazy"
-                        className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <video
-                        src={toAssetUrl(clip.file_path)}
-                        preload="metadata"
-                        muted
+                        decoding="async"
                         className="h-full w-full object-cover"
                       />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black">
+                        <Film className="h-8 w-8 text-slate-600" />
+                      </div>
                     )}
 
                     {isHovered && (
                       <video
-                        src={toAssetUrl(clip.file_path)}
+                        ref={hoverVideoRef}
+                        key={`${clip.file_path}-${clip.file_size_bytes}`}
+                        src={toAssetUrl(
+                          clip.file_path,
+                          `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
+                        )}
                         autoPlay
                         muted
                         loop
                         playsInline
+                        preload="auto"
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     )}
@@ -456,18 +639,18 @@ export function LibraryView({
                     {/* Top-left Status Badges */}
                     <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5">
                       {clip.kind === "session" && (
-                        <span className="rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow">
+                        <span className="rounded-md bg-violet-600/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
                           {t.library.sessionBadge}
                         </span>
                       )}
                       {clip.favorite && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow">
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950">
                           <Star className="h-2.5 w-2.5 fill-current" />
                         </span>
                       )}
                       {clip.is_edited && (
                         <span
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/95 px-2 py-0.5 text-[10px] font-bold text-slate-950"
                           title={t.library.editedHint}
                         >
                           <Scissors className="h-2.5 w-2.5" />
@@ -476,7 +659,7 @@ export function LibraryView({
                     </div>
 
                     {clip.markers.length > 0 && (
-                      <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-sm">
+                      <div className="pointer-events-none absolute right-3 top-3 flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
                         <Bookmark className="h-2.5 w-2.5 fill-current" />
                         {clip.markers.length}
                       </div>
@@ -485,12 +668,12 @@ export function LibraryView({
                     {/* Hover Floating Quick Actions Bar */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-x-3 bottom-9 flex translate-y-1 items-center justify-center gap-1.5 opacity-0 transition duration-200 group-hover:translate-y-0 group-hover:opacity-100"
+                      className="absolute inset-x-3 bottom-9 flex items-center justify-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
                     >
                       <button
                         type="button"
                         onClick={() => onOpenEditor(clip)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition hover:bg-[var(--accent-hover)]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
                       >
                         <Play className="h-3 w-3 fill-current" />
                         {t.library.editBtn}
@@ -500,10 +683,10 @@ export function LibraryView({
                         type="button"
                         onClick={() => void handleCopyForDiscord(clip)}
                         title={t.library.copyHint}
-                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                           isCopied
                             ? "bg-emerald-600 text-white"
-                            : "bg-black/75 text-slate-100 hover:bg-emerald-600 hover:text-white"
+                            : "bg-black/80 text-slate-100 hover:bg-emerald-600 hover:text-white"
                         }`}
                       >
                         {isCopied ? (
@@ -520,10 +703,10 @@ export function LibraryView({
                         title={
                           clip.favorite ? t.library.favRemove : t.library.favAdd
                         }
-                        className={`rounded-xl p-1.5 shadow-lg backdrop-blur-md transition ${
+                        className={`rounded-xl p-1.5 transition-colors ${
                           clip.favorite
                             ? "bg-amber-500 text-slate-950"
-                            : "bg-black/75 text-slate-200 hover:bg-amber-500 hover:text-slate-950"
+                            : "bg-black/80 text-slate-200 hover:bg-amber-500 hover:text-slate-950"
                         }`}
                       >
                         <Star
@@ -536,9 +719,13 @@ export function LibraryView({
 
                     {/* Bottom overlay stats + Duration pill */}
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/90 via-black/40 to-transparent px-3 pb-2.5 pt-8 text-[11px] font-medium text-slate-200">
-                      <span className="truncate text-[10px] text-slate-300/90">
-                        {clip.width}x{clip.height} • {clip.fps} fps
-                      </span>
+                      {showCardSpecs ? (
+                        <span className="truncate text-[10px] text-slate-300/90">
+                          {clip.width}x{clip.height} • {clip.fps} fps
+                        </span>
+                      ) : (
+                        <span />
+                      )}
                       <span className="rounded-md bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white ring-1 ring-white/10">
                         {formatDuration(clip.duration_sec)}
                       </span>
@@ -585,23 +772,41 @@ export function LibraryView({
                         <h3
                           onClick={() => onOpenEditor(clip)}
                           className="cursor-pointer truncate text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-hover)]"
-                          title={clip.title}
+                          title={localizeClipTitle(clip.title, lang)}
                         >
-                          {clip.title}
+                          {localizeClipTitle(clip.title, lang)}
                         </h3>
                       )}
 
-                      <div className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-slate-400">
-                        <span className="font-medium text-[var(--accent-hover)]">
-                          {clip.game_name || t.library.defaultScreen}
-                        </span>
-                        <span>•</span>
-                        <span>{formatDate(clip.created_at, lang)}</span>
-                        <span>•</span>
-                        <span className="font-mono text-slate-500">
-                          {formatBytes(clip.file_size_bytes, lang)}
-                        </span>
-                      </div>
+                      {isCompactGrid ? (
+                        <div className="mt-1 space-y-0.5 text-[11px] text-[var(--text-secondary,rgb(148,163,184))]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate font-medium text-[var(--accent-hover)]">
+                              {localizeGameName(clip.game_name, lang)}
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] opacity-80">
+                              {formatBytesCompact(clip.file_size_bytes, lang)}
+                            </span>
+                          </div>
+                          <div className="truncate text-[10px] opacity-75">
+                            {formatDateCompact(clip.created_at)}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-[var(--text-secondary,rgb(148,163,184))]">
+                          <span className="truncate font-medium text-[var(--accent-hover)]">
+                            {localizeGameName(clip.game_name, lang)}
+                          </span>
+                          <span className="shrink-0">•</span>
+                          <span className="shrink-0">
+                            {formatDate(clip.created_at, lang)}
+                          </span>
+                          <span className="shrink-0">•</span>
+                          <span className="shrink-0 font-mono opacity-80">
+                            {formatBytes(clip.file_size_bytes, lang)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Subtle rename / delete controls on hover */}
@@ -646,6 +851,10 @@ export function LibraryView({
               );
             })}
           </div>
+          {visibleCount < filteredClips.length && (
+            <div ref={loadMoreSentinelRef} className="h-10 w-full" />
+          )}
+          </>
         )}
       </div>
 
