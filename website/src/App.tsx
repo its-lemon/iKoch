@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Check,
   Code2,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
@@ -10,6 +12,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Terminal,
 } from "lucide-react";
 import { COPY, type Lang } from "./i18n";
 import { SimulatorApp } from "./simulator/SimulatorApp";
@@ -18,11 +21,16 @@ import { THEME_PRESETS } from "./themes";
 const RELEASES_URL = "https://github.com/its-lemon/iKoch/releases/latest";
 const GITHUB_LATEST_API = "https://api.github.com/repos/its-lemon/iKoch/releases/latest";
 const REPO_URL = "https://github.com/its-lemon/iKoch";
+const LINUX_INSTALL_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash";
 
 export function App() {
   const [lang, setLang] = useState<Lang>("ru");
   const [version, setVersion] = useState<string>(__IKOCH_VERSION__);
   const [downloadUrl, setDownloadUrl] = useState<string>(RELEASES_URL);
+  const [linuxAppImageUrl, setLinuxAppImageUrl] = useState<string>(RELEASES_URL);
+  const [linuxDebUrl, setLinuxDebUrl] = useState<string>(RELEASES_URL);
+  const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [activeAccent, setActiveAccent] = useState<string>(THEME_PRESETS[0].accent);
   const [activeBgPanel, setActiveBgPanel] = useState<string>(THEME_PRESETS[0].bgPanel);
   const [activeBgCard, setActiveBgCard] = useState<string>(THEME_PRESETS[0].bgCard);
@@ -48,10 +56,26 @@ export function App() {
           const exeAsset = data.assets?.find((a) =>
             a.name?.toLowerCase().endsWith(".exe")
           );
+          const appImageAsset = data.assets?.find((a) =>
+            a.name?.toLowerCase().endsWith(".appimage")
+          );
+          const debAsset = data.assets?.find((a) =>
+            a.name?.toLowerCase().endsWith(".deb")
+          );
           if (exeAsset?.browser_download_url) {
             setDownloadUrl(exeAsset.browser_download_url);
           } else if (data.html_url) {
             setDownloadUrl(data.html_url);
+          }
+          if (appImageAsset?.browser_download_url) {
+            setLinuxAppImageUrl(appImageAsset.browser_download_url);
+          } else if (data.html_url) {
+            setLinuxAppImageUrl(data.html_url);
+          }
+          if (debAsset?.browser_download_url) {
+            setLinuxDebUrl(debAsset.browser_download_url);
+          } else if (data.html_url) {
+            setLinuxDebUrl(data.html_url);
           }
         }
       )
@@ -161,6 +185,13 @@ export function App() {
               {t.downloadBtn(version)}
             </a>
             <a
+              href="#install-linux"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/[0.1]"
+            >
+              <Terminal className="h-4 w-4" />
+              {t.downloadLinuxBtn}
+            </a>
+            <a
               href={REPO_URL}
               target="_blank"
               rel="noreferrer"
@@ -220,9 +251,10 @@ export function App() {
           </div>
         </section>
 
-        {/* Installation + SmartScreen */}
+        {/* Installation (Windows + Linux) */}
         <section
-          className="mt-20 rounded-2xl border border-white/[0.08] p-6 sm:p-8"
+          id="install"
+          className="mt-20 space-y-6 rounded-2xl border border-white/[0.08] p-6 sm:p-8"
           style={{ backgroundColor: activeBgPanel }}
         >
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
@@ -242,11 +274,73 @@ export function App() {
             </a>
           </div>
 
-          <div className="mt-6 flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-4">
+          <div className="flex items-start gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 p-4">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
             <div>
               <div className="text-sm font-bold text-amber-200">{t.smartScreenTitle}</div>
               <p className="mt-1 text-xs leading-relaxed text-amber-100/80">{t.smartScreenDesc}</p>
+            </div>
+          </div>
+
+          <div id="install-linux" className="border-t border-white/[0.08] pt-6">
+            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
+              <div>
+                <h2 className="text-xl font-extrabold text-white sm:text-2xl">
+                  {t.installLinuxTitle}
+                </h2>
+                <p className="mt-2 max-w-2xl text-sm text-slate-300">{t.installLinuxSub}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href={linuxAppImageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white shadow-lg transition hover:opacity-90"
+                  style={{ backgroundColor: activeAccent }}
+                >
+                  <Download className="h-4 w-4" />
+                  {t.installLinuxAppImageBtn}
+                </a>
+                <a
+                  href={linuxDebUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-white/[0.1]"
+                >
+                  <Download className="h-4 w-4" />
+                  {t.installLinuxDebBtn}
+                </a>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <div className="mb-2 text-xs font-medium text-slate-400">
+                {t.installLinuxTerminalLabel}
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/40 px-4 py-3 font-mono text-xs text-slate-200">
+                <code className="overflow-x-auto whitespace-nowrap">{LINUX_INSTALL_CMD}</code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(LINUX_INSTALL_CMD).catch(() => {});
+                    setCopiedCmd(true);
+                    setTimeout(() => setCopiedCmd(false), 2000);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-sans font-semibold text-slate-200 transition hover:bg-white/[0.12]"
+                >
+                  {copiedCmd ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      {t.copied}
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      {t.copyCmd}
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </section>

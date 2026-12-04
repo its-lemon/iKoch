@@ -7,8 +7,9 @@ export const COPY = {
     heroDesc:
       "Мгновенные откаты (F9), запись сессий (F10), разделение звука по приложениям (Игра / Discord / Музыка / Мик) и встроенный редактор под Discord — без рекламы, аккаунтов и телеметрии.",
     downloadBtn: (v: string) => `Скачать для Windows (v${v})`,
+    downloadLinuxBtn: "Для Linux (.AppImage / .deb)",
     githubBtn: "GitHub",
-    trustLine: "Windows 10/11 x64 • ~58 МБ • Без рекламы и аккаунтов",
+    trustLine: "Windows 10/11 & Linux (Wayland / X11) • ~58 МБ • Без рекламы и аккаунтов",
     tryDemoHint: "Живое окно iKoch прямо в браузере — переключайте вкладки и настраивайте темы",
     advantagesTitle: "Почему iKoch, а не обычные клипперы?",
     advantagesSub: "Максимум FPS в играх и чистый многодорожечный звук без фонового раздувания памяти.",
@@ -23,7 +24,7 @@ export const COPY = {
         icon: "cpu",
         metric: "Zero-Copy",
         title: "GPU NVENC / AMF / QSV",
-        desc: "Windows.Graphics.Capture и DXGI Desktop Duplication без жёлтой рамки на Win 10 — кадры идут напрямую в аппаратный энкодер.",
+        desc: "Windows.Graphics.Capture / DXGI на Windows и gpu-screen-recorder / PipeWire на Linux — кадры идут напрямую в аппаратный энкодер.",
       },
       {
         icon: "sliders",
@@ -35,7 +36,7 @@ export const COPY = {
         icon: "shield",
         metric: "0 хуков",
         title: "Без DLL-инъекций",
-        desc: "Никаких рисков для античитов (Vanguard, EAC, BattlEye, VAC). Захват работает на уровне системных API Windows.",
+        desc: "Никаких рисков для античитов (Vanguard, EAC, BattlEye, VAC). Захват работает через системные API Windows и Linux.",
       },
       {
         icon: "code",
@@ -48,6 +49,14 @@ export const COPY = {
     installSub:
       "Требуется 64-битная Windows 10 или Windows 11. Изолированный захват звука приложений (Process Loopback) поддерживается на Win 10 build 20348+ и Windows 11.",
     installBtn: (v: string) => `Скачать iKoch_${v}_x64-setup.exe`,
+    installLinuxTitle: "Установка на Linux (Wayland / X11)",
+    installLinuxSub:
+      "Приоритетный захват через gpu-screen-recorder (с фолбэком на PipeWire + xdg-desktop-portal + GStreamer) и глобальные хоткеи через evdev.",
+    installLinuxAppImageBtn: "Скачать .AppImage",
+    installLinuxDebBtn: "Скачать .deb",
+    installLinuxTerminalLabel: "Быстрая установка в терминале (Debian/Ubuntu → .deb, Arch/CachyOS/Fedora → .AppImage):",
+    copyCmd: "Копировать",
+    copied: "Скопировано",
     smartScreenTitle: "Если Windows Defender SmartScreen показал предупреждение",
     smartScreenDesc:
       "iKoch — бесплатный open-source проект без платного коммерческого сертификата подписи кода. При первом запуске установщика нажмите «Подробнее» → «Выполнить в любом случае». Весь код открыт на GitHub.",
@@ -59,8 +68,9 @@ export const COPY = {
     heroDesc:
       "Instant replays (F9), crash-safe sessions (F10), per-app audio separation (Game / Discord / Music / Mic), and built-in Discord editor — zero ads, no accounts, no telemetry.",
     downloadBtn: (v: string) => `Download for Windows (v${v})`,
+    downloadLinuxBtn: "For Linux (.AppImage / .deb)",
     githubBtn: "GitHub",
-    trustLine: "Windows 10/11 x64 • ~58 MB • No ads or accounts",
+    trustLine: "Windows 10/11 & Linux (Wayland / X11) • ~58 MB • No ads or accounts",
     tryDemoHint: "Live iKoch window in your browser — click tabs, mix tracks, and switch themes",
     advantagesTitle: "Why iKoch over bloated clippers?",
     advantagesSub: "Engineered for maximum FPS and clean multi-track audio without background RAM waste.",
@@ -75,7 +85,7 @@ export const COPY = {
         icon: "cpu",
         metric: "Zero-Copy",
         title: "GPU NVENC / AMF / QSV",
-        desc: "Windows.Graphics.Capture & DXGI Desktop Duplication (no yellow border on Win 10) feed GPU encoders directly.",
+        desc: "WGC / DXGI Desktop Duplication on Windows and gpu-screen-recorder / PipeWire on Linux feed hardware encoders directly.",
       },
       {
         icon: "sliders",
@@ -87,7 +97,7 @@ export const COPY = {
         icon: "shield",
         metric: "0 Hooks",
         title: "Anti-Cheat Safe",
-        desc: "No DLL injections into games. Captures cleanly via official Windows graphics and audio APIs.",
+        desc: "No DLL injections into games. Captures cleanly via official Windows and Linux system APIs.",
       },
       {
         icon: "code",
@@ -100,6 +110,14 @@ export const COPY = {
     installSub:
       "Requires 64-bit Windows 10 or Windows 11. Isolated per-app audio capture (Process Loopback) requires Windows 10 build 20348+ or Windows 11.",
     installBtn: (v: string) => `Download iKoch_${v}_x64-setup.exe`,
+    installLinuxTitle: "Installation for Linux (Wayland / X11)",
+    installLinuxSub:
+      "Priority capture via gpu-screen-recorder (with PipeWire + xdg-desktop-portal + GStreamer fallback) and global hotkeys via evdev.",
+    installLinuxAppImageBtn: "Download .AppImage",
+    installLinuxDebBtn: "Download .deb",
+    installLinuxTerminalLabel: "Quick terminal install (Debian/Ubuntu → .deb, Arch/CachyOS/Fedora → .AppImage):",
+    copyCmd: "Copy",
+    copied: "Copied",
     smartScreenTitle: "Windows Defender SmartScreen Notice",
     smartScreenDesc:
       "iKoch is a free open-source project without a paid commercial code-signing certificate. On first installer launch, click \"More info\" → \"Run anyway\". All source code is open on GitHub.",
