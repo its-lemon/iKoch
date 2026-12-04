@@ -88,6 +88,7 @@ pub struct AudioPipelineTelemetry {
     pub game: AudioTrackTelemetry,
     pub mic: AudioTrackTelemetry,
     pub secondary: Option<AudioTrackTelemetry>,
+    pub apps: Vec<(u8, String, AudioTrackTelemetry)>,
 }
 
 /// Events emitted by the Linux audio capture & AAC encoder pipeline.
@@ -589,6 +590,8 @@ impl AudioPipelineHandle {
     pub fn send_command(&self, cmd: AudioControlCommand) {
         let _ = self.cmd_tx.send(cmd);
     }
+
+    pub fn poll_idle_app_slots(&self) {}
 
     #[must_use]
     pub fn telemetry(&self) -> AudioPipelineTelemetry {

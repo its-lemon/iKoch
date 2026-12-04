@@ -536,7 +536,7 @@ mod tests {
         let args = build_gsr_common_args_with_audio(
             &CaptureTarget::Monitor {
                 monitor_id: "DP-1".to_string(),
-                label: "DP-1".to_string(),
+                name: "DP-1".to_string(),
             },
             &settings,
             true,

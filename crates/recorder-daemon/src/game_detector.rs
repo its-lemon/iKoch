@@ -12,12 +12,11 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
-#[cfg(not(windows))]
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -29,6 +28,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -437,17 +437,9 @@ impl GameDetector {
         };
 
         #[cfg(not(windows))]
-        let sys_alive = {
-            let target_pid = Pid::from_u32(current.process_id);
-            self.sys.as_mut().is_none_or(|sys| {
-                sys.refresh_processes_specifics(
-                    ProcessesToUpdate::Some(&[target_pid]),
-                    true,
-                    ProcessRefreshKind::nothing(),
-                );
-                sys.process(target_pid).is_some()
-            })
-        };
+        let sys_alive = Path::new("/proc")
+            .join(current.process_id.to_string())
+            .exists();
         #[cfg(windows)]
         let sys_alive = is_pid_still_active(current.process_id);
         #[cfg(windows)]

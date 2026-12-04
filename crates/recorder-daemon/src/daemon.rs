@@ -531,9 +531,10 @@ impl DaemonRuntime {
         #[cfg(target_os = "linux")]
         if let Some(gsr) = self.gsr.as_mut() {
             if let Some(crash_msg) = gsr.poll_health() {
-                let _ = self.evt_tx.try_send(RecorderEvent::Error {
+                let _ = self.evt_tx.try_send(RecorderEvent::PipelineError {
+                    component: PipelineComponent::Capture,
                     message: crash_msg,
-                    recoverable: true,
+                    fatal: false,
                 });
                 self.gsr = None;
                 self.publish_state_snapshot();
@@ -549,9 +550,10 @@ impl DaemonRuntime {
                 Some(target) => {
                     if let Err(err) = gsr.ensure_replay_running(&target, &self.settings) {
                         warn!("gpu-screen-recorder start failed ({err}); falling back to ashpd + GStreamer");
-                        let _ = self.evt_tx.try_send(RecorderEvent::Error {
+                        let _ = self.evt_tx.try_send(RecorderEvent::PipelineError {
+                            component: PipelineComponent::Capture,
                             message: err,
-                            recoverable: true,
+                            fatal: false,
                         });
                         self.gsr = None;
                     } else {
