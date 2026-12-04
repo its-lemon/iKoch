@@ -537,6 +537,9 @@ impl DaemonRuntime {
                     fatal: false,
                 });
                 self.gsr = None;
+                if self.video_capture.is_none() {
+                    self.active_session = None;
+                }
                 self.publish_state_snapshot();
             }
         }
@@ -581,7 +584,13 @@ impl DaemonRuntime {
                     self.pipe_tx.clone(),
                 ) {
                     Ok(cap) => self.video_capture = Some(cap),
-                    Err(err) => warn!("Capture start deferred: {err}"),
+                    Err(err) => {
+                        warn!("Capture start deferred: {err}");
+                        if self.gsr.is_none() {
+                            self.active_session = None;
+                        }
+                        self.publish_state_snapshot();
+                    }
                 }
             }
             (Some(target), true) => {
@@ -1621,20 +1630,25 @@ impl DaemonRuntime {
     fn publish_state_snapshot(&self) {
         let (fill_sec, buf_bytes, _, dropped_disk, _) = self.router.stats();
         #[cfg(target_os = "linux")]
-        let (gsr_buffering, fill_sec) = {
+        let (gsr_buffering, fill_sec, buf_bytes) = {
             let active = !self.privacy_mode
                 && self
                     .gsr
                     .as_ref()
                     .is_some_and(crate::gsr_linux::GsrBackend::is_replay_active);
-            let gsr_fill = if active {
-                self.gsr
+            if active {
+                let gsr_fill = self
+                    .gsr
                     .as_ref()
-                    .map_or(fill_sec, crate::gsr_linux::GsrBackend::replay_buffer_fill_sec)
+                    .map_or(fill_sec, crate::gsr_linux::GsrBackend::replay_buffer_fill_sec);
+                let gsr_mem = self
+                    .gsr
+                    .as_ref()
+                    .map_or(buf_bytes, crate::gsr_linux::GsrBackend::replay_memory_bytes);
+                (true, gsr_fill, gsr_mem)
             } else {
-                fill_sec
-            };
-            (active, gsr_fill)
+                (false, fill_sec, buf_bytes)
+            }
         };
         #[cfg(not(target_os = "linux"))]
         let gsr_buffering = false;
@@ -1843,6 +1857,23 @@ fn run_coordinator_loop(
             recv(detector_tick) -> _ => {
                 if let Some(a) = &rt.audio {
                     a.poll_idle_app_slots();
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(crash_msg) = rt
+                    .gsr
+                    .as_mut()
+                    .and_then(crate::gsr_linux::GsrBackend::poll_health)
+                {
+                    let _ = rt.evt_tx.try_send(RecorderEvent::PipelineError {
+                        component: PipelineComponent::Capture,
+                        message: crash_msg,
+                        fatal: false,
+                    });
+                    rt.gsr = None;
+                    if rt.video_capture.is_none() {
+                        rt.active_session = None;
+                    }
+                    rt.reconcile_capture_state();
                 }
                 match rt.game_detector.poll() {
                     GameDetectionTransition::Detected(game) => {

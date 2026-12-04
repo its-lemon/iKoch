@@ -162,11 +162,84 @@ fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
     }
 }
 
+fn is_portal_restore_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("start failed")
+        || lower.contains("restore_token")
+        || lower.contains("exit status: 50")
+        || lower.contains("status: 50")
+}
+
+fn clear_portal_restore_token_cache() {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME") {
+        dirs.push(PathBuf::from(cfg).join("gpu-screen-recorder"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".config").join("gpu-screen-recorder"));
+    }
+    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
+        dirs.push(PathBuf::from(cache).join("gpu-screen-recorder"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".cache").join("gpu-screen-recorder"));
+    }
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
+        dirs.push(PathBuf::from(data).join("gpu-screen-recorder"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("gpu-screen-recorder"),
+        );
+    }
+    if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+        dirs.push(PathBuf::from(state).join("gpu-screen-recorder"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(
+            PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("gpu-screen-recorder"),
+        );
+    }
+
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if (name.contains("restore") || name.contains("token") || name.contains("portal"))
+                && fs::remove_file(&path).is_ok()
+            {
+                info!(
+                    "Removed stale gpu-screen-recorder portal token cache: {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
 fn build_gsr_common_args_with_audio(
     target: &CaptureTarget,
     settings: &AppSettings,
     has_output: bool,
     has_input: bool,
+) -> Vec<String> {
+    build_gsr_common_args_full(target, settings, has_output, has_input, true)
+}
+
+fn build_gsr_common_args_full(
+    target: &CaptureTarget,
+    settings: &AppSettings,
+    has_output: bool,
+    has_input: bool,
+    restore_portal_session: bool,
 ) -> Vec<String> {
     let mut args = vec![
         "-w".to_string(),
@@ -180,11 +253,17 @@ fn build_gsr_common_args_with_audio(
             VideoCodec::Hevc => "hevc".to_string(),
             _ => "h264".to_string(),
         },
-        "-restore-portal-session".to_string(),
-        "yes".to_string(),
+    ];
+    if restore_portal_session {
+        args.extend([
+            "-restore-portal-session".to_string(),
+            "yes".to_string(),
+        ]);
+    }
+    args.extend([
         "-fallback-cpu-encoding".to_string(),
         "yes".to_string(),
-    ];
+    ]);
 
     let want_game = settings.audio.game_enabled && has_output;
     let want_mic = settings.audio.mic_enabled && has_input;
@@ -204,7 +283,11 @@ fn build_gsr_common_args_with_audio(
     args
 }
 
-fn build_gsr_common_args(target: &CaptureTarget, settings: &AppSettings) -> Vec<String> {
+fn build_gsr_common_args(
+    target: &CaptureTarget,
+    settings: &AppSettings,
+    restore_portal_session: bool,
+) -> Vec<String> {
     let has_output = if settings.audio.game_enabled {
         has_audio_endpoint(false)
     } else {
@@ -215,7 +298,13 @@ fn build_gsr_common_args(target: &CaptureTarget, settings: &AppSettings) -> Vec<
     } else {
         false
     };
-    build_gsr_common_args_with_audio(target, settings, has_output, has_input)
+    build_gsr_common_args_full(
+        target,
+        settings,
+        has_output,
+        has_input,
+        restore_portal_session,
+    )
 }
 
 /// Manages `gpu-screen-recorder` replay buffer and session recording processes on Linux.
@@ -225,6 +314,9 @@ pub struct GsrBackend {
     replay_started_at: Option<Instant>,
     replay_duration_secs: f64,
     replay_stderr_tail: Arc<Mutex<Vec<String>>>,
+    last_replay_request: Option<(CaptureTarget, AppSettings)>,
+    restore_portal_session: bool,
+    portal_retry_attempted: bool,
     session_child: Option<(Child, PathBuf, Instant)>,
     session_stderr_tail: Arc<Mutex<Vec<String>>>,
 }
@@ -241,6 +333,9 @@ impl GsrBackend {
             replay_started_at: None,
             replay_duration_secs: 30.0,
             replay_stderr_tail: Arc::new(Mutex::new(Vec::new())),
+            last_replay_request: None,
+            restore_portal_session: true,
+            portal_retry_attempted: false,
             session_child: None,
             session_stderr_tail: Arc::new(Mutex::new(Vec::new())),
         }
@@ -259,6 +354,28 @@ impl GsrBackend {
         }
     }
 
+    /// Reads the live resident memory (`VmRSS`) of the `gpu-screen-recorder` replay process in bytes.
+    #[must_use]
+    pub fn replay_memory_bytes(&self) -> u64 {
+        let Some(child) = self.replay_child.as_ref() else {
+            return 0;
+        };
+        let status_path = format!("/proc/{}/status", child.id());
+        let Ok(contents) = fs::read_to_string(status_path) else {
+            return 0;
+        };
+        for line in contents.lines() {
+            if let Some(kb) = line
+                .strip_prefix("VmRSS:")
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|kb_str| kb_str.parse::<u64>().ok())
+            {
+                return kb.saturating_mul(1024);
+            }
+        }
+        0
+    }
+
     fn format_stderr_tail(tail: &Arc<Mutex<Vec<String>>>) -> String {
         let guard = tail.lock();
         if guard.is_empty() {
@@ -269,6 +386,10 @@ impl GsrBackend {
     }
 
     /// Checks whether active `gpu-screen-recorder` child processes exited unexpectedly.
+    ///
+    /// If the replay process exited due to a stale portal `restore_token` (`Start failed` /
+    /// `exit status: 50`) while `-restore-portal-session yes` was enabled, clears the cached
+    /// portal token and retries once without `-restore-portal-session yes`.
     pub fn poll_health(&mut self) -> Option<String> {
         if let Some(child) = self.replay_child.as_mut() {
             match child.try_wait() {
@@ -279,6 +400,25 @@ impl GsrBackend {
                     let detail = Self::format_stderr_tail(&self.replay_stderr_tail);
                     let msg = format!("gpu-screen-recorder replay exited ({status}){detail}");
                     warn!("{msg}");
+                    if self.restore_portal_session
+                        && !self.portal_retry_attempted
+                        && is_portal_restore_error(&msg)
+                    {
+                        warn!("Detected stale portal restore token; clearing cache and retrying without -restore-portal-session yes");
+                        clear_portal_restore_token_cache();
+                        self.restore_portal_session = false;
+                        self.portal_retry_attempted = true;
+                        if let Some((target, settings)) = self.last_replay_request.clone() {
+                            match self.ensure_replay_running(&target, &settings) {
+                                Ok(()) => return None,
+                                Err(retry_err) => {
+                                    return Some(format!(
+                                        "{msg}; retry without restore-portal-session failed: {retry_err}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     return Some(msg);
                 }
                 Err(err) => {
@@ -329,8 +469,9 @@ impl GsrBackend {
         fs::create_dir_all(&self.replay_staging_dir)
             .map_err(|e| format!("create gsr staging dir failed: {e}"))?;
 
+        self.last_replay_request = Some((target.clone(), settings.clone()));
         let dur_secs = settings.replay_buffer.duration_secs.clamp(15, 300);
-        let mut args = build_gsr_common_args(target, settings);
+        let mut args = build_gsr_common_args(target, settings, self.restore_portal_session);
         args.push("-r".to_string());
         args.push(dur_secs.to_string());
         args.push("-o".to_string());
@@ -460,7 +601,7 @@ impl GsrBackend {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("create session dir failed: {e}"))?;
         }
-        let mut args = build_gsr_common_args(target, settings);
+        let mut args = build_gsr_common_args(target, settings, self.restore_portal_session);
         args.push("-o".to_string());
         args.push(dest_mp4.to_string_lossy().to_string());
 
