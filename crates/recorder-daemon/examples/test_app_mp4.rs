@@ -25,7 +25,7 @@ fn dummy_video_header() -> VideoStreamHeader {
     }
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = MonotonicClock::now();
     let settings = AudioSettings {
         audio_output_mode: AudioOutputMode::DefaultDevice,
@@ -53,14 +53,14 @@ fn main() {
         ..AudioSettings::default()
     };
 
-    let mut router = PacketRouter::new(15, 64 * 1024 * 1024).expect("PacketRouter::new failed");
+    let mut router = PacketRouter::new(15, 64 * 1024 * 1024)?;
     router.update_video_header(dummy_video_header());
     router.set_app_audio_labels(vec![
         (0, "Discord".to_string()),
         (1, "limusic-app".to_string()),
     ]);
 
-    let (handle, rx) = start_audio_pipeline(settings, None, clock).expect("start_audio_pipeline");
+    let (handle, rx) = start_audio_pipeline(settings, None, clock)?;
 
     let start = Instant::now();
     let mut video_seq = 0u64;
@@ -118,7 +118,7 @@ fn main() {
     }
 
     let out = Path::new("test_app_pipeline.mp4");
-    let summary = router.save_replay_clip(out).expect("save_replay_clip failed");
+    let summary = router.save_replay_clip(out)?;
     println!(
         "Saved {} ({:.2}s, {} bytes)",
         summary.path.display(),
@@ -126,4 +126,5 @@ fn main() {
         summary.bytes_written
     );
     handle.stop();
+    Ok(())
 }
