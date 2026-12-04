@@ -11,6 +11,7 @@ pub mod denoise;
 pub mod devices;
 #[cfg(windows)]
 pub mod mf_verify;
+#[cfg(windows)]
 pub mod process_loopback;
 pub mod resampler;
 
@@ -37,6 +38,7 @@ pub use devices::{
 };
 #[cfg(windows)]
 pub use mf_verify::{verify_mp4_audio_with_mf_source_reader, MfAudioVerifyReport};
+#[cfg(windows)]
 pub use process_loopback::{
     enumerate_audio_sessions, find_best_pid_for_processes, is_pid_running, list_active_audio_apps,
     AudioSessionInfo, ProcessLoopbackStream,
@@ -49,8 +51,9 @@ pub use resampler::{
 #[cfg(target_os = "linux")]
 pub use linux::{
     elapsed_48k_frames, enumerate_capture_devices, enumerate_render_devices,
-    enumerate_render_devices_with_activity, is_ptt_key_down, sample_index_to_pts_us,
-    start_audio_pipeline, target_aac_bitrate_kbps, verify_mp4_audio_with_mf_source_reader,
-    AudioControlCommand, AudioOutputEvent, AudioPipelineHandle, AudioPipelineTelemetry,
-    AudioTrackTelemetry, MfAacEncoder, MfAudioVerifyReport,
+    enumerate_render_devices_with_activity, is_ptt_key_down, list_active_audio_apps,
+    sample_index_to_pts_us, start_audio_pipeline, target_aac_bitrate_kbps,
+    verify_mp4_audio_with_mf_source_reader, AudioControlCommand, AudioOutputEvent,
+    AudioPipelineHandle, AudioPipelineTelemetry, AudioTrackTelemetry, MfAacEncoder,
+    MfAudioVerifyReport,
 };

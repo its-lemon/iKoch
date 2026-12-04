@@ -3,12 +3,27 @@
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::fs;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn curl_command() -> Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("C:\\Windows\\System32\\curl.exe");
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("curl")
+    }
+}
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/its-lemon/iKoch/releases/latest";
 
@@ -29,8 +44,7 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     let resp_path =
         std::env::temp_dir().join(format!("ikoch_update_check_{}.json", std::process::id()));
 
-    let mut cmd = Command::new("C:\\Windows\\System32\\curl.exe");
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut cmd = curl_command();
     cmd.arg("-sS")
         .arg("-L")
         .arg("--connect-timeout")
@@ -117,7 +131,17 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     })
 }
 
+#[cfg(not(windows))]
+pub fn download_and_install_update(
+    _app: &AppHandle,
+    _download_url: &str,
+    _installer_name: Option<&str>,
+) -> Result<(), String> {
+    Err("Automatic installer download is only supported on Windows; please update via your package manager or GitHub Releases.".to_string())
+}
+
 /// Downloads the Windows installer to `%TEMP%`, launches it, and cleanly exits `iKoch`.
+#[cfg(windows)]
 pub fn download_and_install_update(
     app: &AppHandle,
     download_url: &str,
@@ -132,8 +156,7 @@ pub fn download_and_install_update(
     let part_path: PathBuf = std::env::temp_dir().join(format!("{filename}.part"));
     let _ = fs::remove_file(&part_path);
 
-    let mut cmd = Command::new("C:\\Windows\\System32\\curl.exe");
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    let mut cmd = curl_command();
     cmd.arg("-fsSL")
         .arg("--connect-timeout")
         .arg("15")

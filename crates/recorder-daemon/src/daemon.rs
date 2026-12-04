@@ -2505,6 +2505,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(windows)]
     #[test]
     #[ignore = "Requires hardware AV1 GPU encoder (RTX 40xx / RX 7000 / Arc)"]
     fn live_rtx_av1_hardware_encode_and_mux_mp4() -> Result<(), Box<dyn std::error::Error>> {

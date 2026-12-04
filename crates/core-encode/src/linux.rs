@@ -51,6 +51,28 @@ fn has_gst_element(name: &str) -> bool {
     gst::ElementFactory::find(name).is_some()
 }
 
+/// Detects available GStreamer video codecs on Linux.
+#[must_use]
+pub fn detect_available_hardware_codecs() -> Vec<VideoCodec> {
+    let _ = gst::init();
+    let mut codecs = Vec::new();
+    if has_gst_element("nvh264enc") || has_gst_element("vaapih264enc") || has_gst_element("x264enc")
+    {
+        codecs.push(VideoCodec::H264);
+    }
+    if has_gst_element("nvh265enc") || has_gst_element("vaapih265enc") || has_gst_element("x265enc")
+    {
+        codecs.push(VideoCodec::Hevc);
+    }
+    if has_gst_element("nvav1enc") || has_gst_element("vaapiav1enc") || has_gst_element("av1enc") {
+        codecs.push(VideoCodec::Av1);
+    }
+    if codecs.is_empty() {
+        codecs.push(VideoCodec::H264);
+    }
+    codecs
+}
+
 fn select_encoder_candidates(
     cfg: &MfVideoEncoderConfig,
 ) -> Result<Vec<(&'static str, String)>, EncodeError> {

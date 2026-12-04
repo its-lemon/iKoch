@@ -18,4 +18,6 @@ pub use mf_video::{
     detect_available_hardware_codecs, EncoderOutput, MfHardwareEncoder, MfVideoEncoderConfig,
 };
 #[cfg(target_os = "linux")]
-pub use linux::{EncoderOutput, MfHardwareEncoder, MfVideoEncoderConfig};
+pub use linux::{
+    detect_available_hardware_codecs, EncoderOutput, MfHardwareEncoder, MfVideoEncoderConfig,
+};

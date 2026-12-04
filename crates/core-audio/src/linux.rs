@@ -6,8 +6,9 @@ use crate::resampler::{
     float_frame_to_i16, linear_to_dbfs, AAC_FRAME_SAMPLES, TARGET_CHANNELS, TARGET_SAMPLE_RATE_HZ,
 };
 use core_types::{
-    AudioDeviceInfo, AudioError, AudioOutputMode, AudioSettings, AudioStreamHeader, MediaPacket,
-    MicActivationMode, MicDeviceConfig, MonotonicClock, TrackKind, AUDIO_CHUNK_CHANNEL_CAPACITY,
+    ActiveAudioAppInfo, AudioDeviceInfo, AudioError, AudioOutputMode, AudioSettings,
+    AudioStreamHeader, MediaPacket, MicActivationMode, MicDeviceConfig, MonotonicClock, TrackKind,
+    AUDIO_CHUNK_CHANNEL_CAPACITY,
 };
 use crossbeam_channel::{bounded, Receiver, Sender};
 use gstreamer as gst;
@@ -889,4 +890,10 @@ pub fn start_audio_pipeline(
         },
         out_rx,
     ))
+}
+
+/// Lists active per-application audio sessions (Windows-only WASAPI process loopback feature;
+/// returns an empty list on Linux where PipeWire/PulseAudio captures full-mix or sink sources).
+pub fn list_active_audio_apps() -> Result<Vec<ActiveAudioAppInfo>, AudioError> {
+    Ok(Vec::new())
 }
