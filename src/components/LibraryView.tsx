@@ -21,6 +21,9 @@ import {
   X,
 } from "lucide-react";
 import { api, toAssetUrl } from "../api";
+
+const IS_LINUX =
+  typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
 import { useI18n } from "../i18n";
 import type { ClipMetadata, RecordingKind } from "../types";
 import {
@@ -166,6 +169,16 @@ export function LibraryView({
       vid.load();
       hoverVideoRef.current = null;
     }
+  };
+
+  const handleOpenEditor = (clip: ClipMetadata) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoveredCardPath(null);
+    releaseHoverVideo();
+    onOpenEditor(clip);
   };
 
   useEffect(() => {
@@ -599,7 +612,7 @@ export function LibraryView({
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
-                    onClick={() => onOpenEditor(clip)}
+                    onClick={() => handleOpenEditor(clip)}
                     className="relative aspect-video cursor-pointer overflow-hidden bg-black"
                   >
                     {thumbSrc ? (
@@ -631,7 +644,7 @@ export function LibraryView({
                         muted
                         loop
                         playsInline
-                        preload="auto"
+                        preload={IS_LINUX ? "metadata" : "auto"}
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     )}
@@ -672,7 +685,7 @@ export function LibraryView({
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenEditor(clip)}
+                        onClick={() => handleOpenEditor(clip)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
                       >
                         <Play className="h-3 w-3 fill-current" />
@@ -770,7 +783,7 @@ export function LibraryView({
                         </div>
                       ) : (
                         <h3
-                          onClick={() => onOpenEditor(clip)}
+                          onClick={() => handleOpenEditor(clip)}
                           className="cursor-pointer truncate text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-hover)]"
                           title={localizeClipTitle(clip.title, lang)}
                         >
@@ -874,7 +887,7 @@ export function LibraryView({
             onClick={() => {
               const c = contextMenu.clip;
               setContextMenu(null);
-              onOpenEditor(c);
+              handleOpenEditor(c);
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-100 transition hover:bg-white/[0.08]"
           >

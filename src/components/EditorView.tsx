@@ -16,6 +16,9 @@ import {
   X,
 } from "lucide-react";
 import { api, toAssetUrl } from "../api";
+
+const IS_LINUX =
+  typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
 import type {
   AppLanguage,
   AppSettings,
@@ -336,6 +339,20 @@ export function EditorView({
         const playable = stems.length > 0 ? stems : res.waveforms;
         if (playable.length === 0) return;
 
+        // On Linux (WebKitGTK), MediaElementAudioSourceNode + crossOrigin="anonymous" on custom
+        // `asset://` stems can deadlock GStreamer. Keep native <video> audio active for playback
+        // while preserving `trackMix` for FFmpeg export/replace.
+        if (IS_LINUX) {
+          cleanupStemAudio();
+          stemsReadyRef.current = false;
+          setStemsReady(false);
+          if (videoRef.current) {
+            videoRef.current.muted = false;
+            videoRef.current.volume = Math.min(1, Math.max(0, masterVolume));
+          }
+          return;
+        }
+
         try {
           cleanupStemAudio();
           if (cancelled) return;
@@ -445,7 +462,7 @@ export function EditorView({
     if (videoRef.current) {
       videoRef.current.muted = stemsReady;
       if (!stemsReady) {
-        videoRef.current.volume = masterVolume;
+        videoRef.current.volume = Math.min(1, Math.max(0, masterVolume));
       }
     }
   }, [masterVolume, stemsReady, trackMix, mediaReloadNonce]);
@@ -1132,7 +1149,7 @@ export function EditorView({
                 <video
                   key={`${clip.file_path}-${mediaReloadNonce}`}
                   ref={videoRef}
-                  preload="auto"
+                  preload={IS_LINUX ? "metadata" : "auto"}
                   playsInline
                   src={toAssetUrl(clip.file_path)}
                   muted={stemsReady}

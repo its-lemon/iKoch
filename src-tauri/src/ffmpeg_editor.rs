@@ -15,8 +15,8 @@ use std::fs;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use tracing::{info, warn};
+use std::process::{Command, Stdio};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 #[cfg(windows)]
@@ -129,6 +129,7 @@ pub fn resolve_sidecar_binary(tool: &str) -> Result<PathBuf, String> {
 
 fn hidden_cmd(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
+    cmd.stdin(Stdio::null());
     apply_no_window(&mut cmd);
     #[cfg(target_os = "linux")]
     recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
@@ -339,8 +340,15 @@ pub fn prepare_editor_media(
     cache_dir: &Path,
     buckets: usize,
 ) -> Result<PreparedEditorMedia, String> {
+    info!("prepare_editor_media start: {}", video_path.display());
     fs::create_dir_all(cache_dir).map_err(|e| format!("create_dir_all cache failed: {e}"))?;
     let mut probed = probe_media_streams(video_path)?;
+    debug!(
+        "prepare_editor_media probed '{}' (duration={:.2}s, audio_streams={})",
+        video_path.display(),
+        probed.duration_sec,
+        probed.audio_streams.len()
+    );
     let sidecar = ClipMetadata::sidecar_path_for(video_path);
     if let Ok(meta) = load_clip_metadata(&sidecar) {
         if meta.audio_tracks.len() == probed.audio_streams.len() {
@@ -374,9 +382,11 @@ pub fn prepare_editor_media(
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
     let mut waveforms = Vec::with_capacity(probed.audio_streams.len());
     for st in &probed.audio_streams {
+        debug!("prepare_editor_media extracting waveform for stream {}", st.ordinal);
         let peaks = extract_waveform_peaks(video_path, st.ordinal, buckets)?;
         let stem_audio_path = cache_dir.join(format!("{stem}_track{}.m4a", st.ordinal));
         let map_arg = format!("0:a:{}", st.ordinal);
+        debug!("prepare_editor_media extracting stem '{}' -> {}", map_arg, stem_audio_path.display());
         let status = hidden_cmd(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(video_path)
@@ -400,6 +410,11 @@ pub fn prepare_editor_media(
         });
     }
 
+    info!(
+        "prepare_editor_media done: {} ({} waveforms)",
+        video_path.display(),
+        waveforms.len()
+    );
     Ok(PreparedEditorMedia {
         thumbnail_path: thumb_path,
         probed,
