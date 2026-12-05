@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
-use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
-};
+#[cfg(not(target_os = "linux"))]
+use tauri::PhysicalPosition;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tracing::{info, warn};
 
 /// Global application state managed by Tauri across background tray & UI windows.
@@ -295,82 +295,112 @@ pub fn open_or_focus_main_window(app: &AppHandle, route_hash: Option<&str>) {
     });
 }
 
-/// Displays a transparent, always-on-top, click-through Toast notification for `duration_ms` ms.
+/// Displays a toast notification: native desktop notification via `notify-send` on Linux
+/// (so tiling Wayland compositors like `niri` don't fullscreen/focus a popup window), or a
+/// transparent, always-on-top, click-through WebView toast on Windows.
 pub fn show_toast_overlay(
     app: &AppHandle,
     title: String,
     message: String,
     duration_ms: u32,
 ) {
-    let handle = app.clone();
     let wait_ms = duration_ms.clamp(500, 10_000);
-    let cfg = app
-        .try_state::<AppState>()
-        .map(|s| s.current_settings())
-        .unwrap_or_default();
-    let theme_slug = cfg.theme.as_str().to_string();
-    let lang_slug = cfg.language.as_str().to_string();
-    let custom_theme = cfg.custom_theme;
 
-    thread::spawn(move || {
-        if let Some(old) = handle.get_webview_window("toast") {
-            let _ = old.destroy();
-        }
-
-        let toast_w = 370u32;
-        let toast_h = 98u32;
-        let margin = 20i32;
-        let (x, y) = if let Ok(Some(mon)) = handle.primary_monitor() {
-            let sz = mon.size();
-            let pos = mon.position();
-            (
-                pos.x + (sz.width as i32) - (toast_w as i32) - margin,
-                pos.y + (sz.height as i32) - (toast_h as i32) - 64,
-            )
-        } else {
-            (40, 40)
-        };
-
-        let mut url_str = format!(
-            "toast.html?title={}&message={}&theme={}&lang={}",
-            percent_encode_query(&title),
-            percent_encode_query(&message),
-            percent_encode_query(&theme_slug),
-            percent_encode_query(&lang_slug)
-        );
-        if theme_slug == "custom" {
-            url_str.push_str(&format!(
-                "&cbg={}&cpanel={}&caccent={}&ctext={}",
-                percent_encode_query(&custom_theme.bg_app),
-                percent_encode_query(&custom_theme.bg_panel),
-                percent_encode_query(&custom_theme.accent),
-                percent_encode_query(&custom_theme.text_primary),
-            ));
-        }
-        let builder = WebviewWindowBuilder::new(&handle, "toast", WebviewUrl::App(url_str.into()))
-            .title("iKoch Notification")
-            .inner_size(f64::from(toast_w), f64::from(toast_h))
-            .transparent(true)
-            .decorations(false)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .focused(false)
-            .resizable(false);
-
-        if let Ok(win) = builder.build() {
-            let _ = win.set_position(PhysicalPosition::new(x, y));
-            let _ = win.set_ignore_cursor_events(true);
-            let _ = win.show();
-
-            thread::sleep(Duration::from_millis(u64::from(wait_ms)));
-            if let Some(still_there) = handle.get_webview_window("toast") {
-                let _ = still_there.destroy();
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        thread::spawn(move || {
+            let mut cmd = std::process::Command::new("notify-send");
+            recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
+            if let Err(err) = cmd
+                .args([
+                    "-a",
+                    "iKoch",
+                    "-t",
+                    &wait_ms.to_string(),
+                    &title,
+                    &message,
+                ])
+                .status()
+            {
+                warn!("notify-send failed ({err}); toast: {title}: {message}");
             }
-        }
-    });
+        });
+        return;
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let handle = app.clone();
+        let cfg = app
+            .try_state::<AppState>()
+            .map(|s| s.current_settings())
+            .unwrap_or_default();
+        let theme_slug = cfg.theme.as_str().to_string();
+        let lang_slug = cfg.language.as_str().to_string();
+        let custom_theme = cfg.custom_theme;
+
+        thread::spawn(move || {
+            if let Some(old) = handle.get_webview_window("toast") {
+                let _ = old.destroy();
+            }
+
+            let toast_w = 370u32;
+            let toast_h = 98u32;
+            let margin = 20i32;
+            let (x, y) = if let Ok(Some(mon)) = handle.primary_monitor() {
+                let sz = mon.size();
+                let pos = mon.position();
+                (
+                    pos.x + (sz.width as i32) - (toast_w as i32) - margin,
+                    pos.y + (sz.height as i32) - (toast_h as i32) - 64,
+                )
+            } else {
+                (40, 40)
+            };
+
+            let mut url_str = format!(
+                "toast.html?title={}&message={}&theme={}&lang={}",
+                percent_encode_query(&title),
+                percent_encode_query(&message),
+                percent_encode_query(&theme_slug),
+                percent_encode_query(&lang_slug)
+            );
+            if theme_slug == "custom" {
+                url_str.push_str(&format!(
+                    "&cbg={}&cpanel={}&caccent={}&ctext={}",
+                    percent_encode_query(&custom_theme.bg_app),
+                    percent_encode_query(&custom_theme.bg_panel),
+                    percent_encode_query(&custom_theme.accent),
+                    percent_encode_query(&custom_theme.text_primary),
+                ));
+            }
+            let builder = WebviewWindowBuilder::new(&handle, "toast", WebviewUrl::App(url_str.into()))
+                .title("iKoch Notification")
+                .inner_size(f64::from(toast_w), f64::from(toast_h))
+                .transparent(true)
+                .decorations(false)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focused(false)
+                .resizable(false);
+
+            if let Ok(win) = builder.build() {
+                let _ = win.set_position(PhysicalPosition::new(x, y));
+                let _ = win.set_ignore_cursor_events(true);
+                let _ = win.show();
+
+                thread::sleep(Duration::from_millis(u64::from(wait_ms)));
+                if let Some(still_there) = handle.get_webview_window("toast") {
+                    let _ = still_there.destroy();
+                }
+            }
+        });
+    }
 }
 
+#[cfg(not(target_os = "linux"))]
 fn percent_encode_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len() * 2);
     for b in input.as_bytes() {

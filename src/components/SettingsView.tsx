@@ -1337,47 +1337,51 @@ export function SettingsView({
                   hint={t.settings.advancedCaptureHint}
                 >
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    <div>
-                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
-                        <span>{t.settings.hdrConversion}</span>
-                        <InfoTooltip text={t.settings.tips.hdr} />
+                    {!isLinux && (
+                      <div>
+                        <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                          <span>{t.settings.hdrConversion}</span>
+                          <InfoTooltip text={t.settings.tips.hdr} />
+                        </div>
+                        <CustomSelect
+                          value={draft.capture.hdr_mode}
+                          options={hdrOptions}
+                          onChange={(val) =>
+                            updateImmediate((p) => ({
+                              ...p,
+                              capture: {
+                                ...p.capture,
+                                hdr_mode: val as HdrMode,
+                              },
+                            }))
+                          }
+                          ariaLabel={t.settings.hdrConversion}
+                        />
                       </div>
-                      <CustomSelect
-                        value={draft.capture.hdr_mode}
-                        options={hdrOptions}
-                        onChange={(val) =>
-                          updateImmediate((p) => ({
-                            ...p,
-                            capture: {
-                              ...p.capture,
-                              hdr_mode: val as HdrMode,
-                            },
-                          }))
-                        }
-                        ariaLabel={t.settings.hdrConversion}
-                      />
-                    </div>
+                    )}
 
-                    <div>
-                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
-                        <span>{t.settings.gpuEncoder}</span>
-                        <InfoTooltip text={t.settings.tips.gpuEncoder} />
+                    {!isLinux && (
+                      <div>
+                        <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                          <span>{t.settings.gpuEncoder}</span>
+                          <InfoTooltip text={t.settings.tips.gpuEncoder} />
+                        </div>
+                        <CustomSelect
+                          value={draft.video.gpu_vendor}
+                          options={gpuOptions}
+                          onChange={(val) =>
+                            updateImmediate((p) => ({
+                              ...p,
+                              video: {
+                                ...p.video,
+                                gpu_vendor: val as GpuVendorPreference,
+                              },
+                            }))
+                          }
+                          ariaLabel={t.settings.gpuEncoder}
+                        />
                       </div>
-                      <CustomSelect
-                        value={draft.video.gpu_vendor}
-                        options={gpuOptions}
-                        onChange={(val) =>
-                          updateImmediate((p) => ({
-                            ...p,
-                            video: {
-                              ...p.video,
-                              gpu_vendor: val as GpuVendorPreference,
-                            },
-                          }))
-                        }
-                        ariaLabel={t.settings.gpuEncoder}
-                      />
-                    </div>
+                    )}
 
                     <div>
                       <div className={`${labelTitleCls} flex items-center gap-1.5`}>
@@ -1413,17 +1417,19 @@ export function SettingsView({
                       label={t.settings.captureCursor}
                       tooltip={t.settings.tips.captureCursor}
                     />
-                    <ToggleSwitch
-                      checked={draft.capture.capture_border}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          capture: { ...p.capture, capture_border: v },
-                        }))
-                      }
-                      label={t.settings.captureBorder}
-                      tooltip={t.settings.tips.captureBorder}
-                    />
+                    {!isLinux && (
+                      <ToggleSwitch
+                        checked={draft.capture.capture_border}
+                        onChange={(v) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            capture: { ...p.capture, capture_border: v },
+                          }))
+                        }
+                        label={t.settings.captureBorder}
+                        tooltip={t.settings.tips.captureBorder}
+                      />
+                    )}
                   </div>
                 </AdvancedAccordion>
               </section>

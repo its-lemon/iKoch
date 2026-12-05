@@ -1799,6 +1799,11 @@ fn run_coordinator_loop(
     rt.publish_state_snapshot();
 
     let detector_tick = tick(Duration::from_millis(250));
+    #[cfg(target_os = "linux")]
+    let snapshot_interval = Duration::from_millis(750);
+    #[cfg(not(target_os = "linux"))]
+    let snapshot_interval = Duration::from_millis(250);
+    let mut last_snapshot_publish = Instant::now();
     let mut last_cache_prune = Instant::now();
 
     while !stop_flag.load(Ordering::Relaxed) {
@@ -1923,7 +1928,10 @@ fn run_coordinator_loop(
                             });
                     }
                 }
-                rt.publish_state_snapshot();
+                if last_snapshot_publish.elapsed() >= snapshot_interval {
+                    last_snapshot_publish = Instant::now();
+                    rt.publish_state_snapshot();
+                }
             }
         }
     }

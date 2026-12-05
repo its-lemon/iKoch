@@ -354,7 +354,8 @@ impl GsrBackend {
         }
     }
 
-    /// Reads the live resident memory (`VmRSS`) of the `gpu-screen-recorder` replay process in bytes.
+    /// Reads the private anonymous RSS (`RssAnon`, falling back to `VmRSS`) of the
+    /// `gpu-screen-recorder` replay process in bytes, excluding shared GPU/driver mappings.
     #[must_use]
     pub fn replay_memory_bytes(&self) -> usize {
         let Some(child) = self.replay_child.as_ref() else {
@@ -364,16 +365,25 @@ impl GsrBackend {
         let Ok(contents) = fs::read_to_string(status_path) else {
             return 0;
         };
+        let mut vm_rss_kb: Option<u64> = None;
         for line in contents.lines() {
             if let Some(kb) = line
-                .strip_prefix("VmRSS:")
+                .strip_prefix("RssAnon:")
                 .and_then(|rest| rest.split_whitespace().next())
                 .and_then(|kb_str| kb_str.parse::<u64>().ok())
             {
                 return usize::try_from(kb.saturating_mul(1024)).unwrap_or(usize::MAX);
             }
+            if vm_rss_kb.is_none() {
+                vm_rss_kb = line
+                    .strip_prefix("VmRSS:")
+                    .and_then(|rest| rest.split_whitespace().next())
+                    .and_then(|kb_str| kb_str.parse::<u64>().ok());
+            }
         }
-        0
+        vm_rss_kb
+            .map(|kb| usize::try_from(kb.saturating_mul(1024)).unwrap_or(usize::MAX))
+            .unwrap_or(0)
     }
 
     fn format_stderr_tail(tail: &Arc<Mutex<Vec<String>>>) -> String {
