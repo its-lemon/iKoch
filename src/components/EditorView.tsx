@@ -15,7 +15,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { api, toAssetUrl } from "../api";
+import { api, initMediaServerBaseUrl, toMediaUrl } from "../api";
 
 const IS_LINUX =
   typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
@@ -320,6 +320,7 @@ export function EditorView({
     let cancelled = false;
     setLoadingMedia(true);
 
+    void initMediaServerBaseUrl();
     api
       .prepareEditorMedia(clip.file_path, 180)
       .then(async (res) => {
@@ -386,7 +387,7 @@ export function EditorView({
             });
             readyPromises.push(readyP);
 
-            audio.src = toAssetUrl(wf.stem_audio_path);
+            audio.src = toMediaUrl(wf.stem_audio_path);
             const source = ctx.createMediaElementSource(audio);
             const gain = ctx.createGain();
             gain.gain.value = 1.0;
@@ -1151,7 +1152,7 @@ export function EditorView({
                   ref={videoRef}
                   preload={IS_LINUX ? "metadata" : "auto"}
                   playsInline
-                  src={toAssetUrl(clip.file_path)}
+                  src={toMediaUrl(clip.file_path)}
                   muted={stemsReady}
                   onPlay={() => {
                     setIsPlaying(true);

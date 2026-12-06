@@ -118,6 +118,20 @@ pub fn allow_media_directory(app: AppHandle, dir: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+pub fn get_media_server_base_url(app: AppHandle) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        app.try_state::<crate::media_server::MediaServerState>()
+            .map(|ms| ms.base_url().to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+#[tauri::command]
 pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
     enumerate_monitors().map_err(|e| e.to_string())
 }

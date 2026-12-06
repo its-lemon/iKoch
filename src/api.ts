@@ -22,6 +22,28 @@ import type {
   WindowInfo,
 } from "./types";
 
+let cachedMediaServerBaseUrl: string | null = null;
+let mediaServerInitPromise: Promise<string | null> | null = null;
+
+export function initMediaServerBaseUrl(): Promise<string | null> {
+  if (cachedMediaServerBaseUrl !== null) {
+    return Promise.resolve(cachedMediaServerBaseUrl);
+  }
+  if (!mediaServerInitPromise) {
+    mediaServerInitPromise = invoke<string | null>("get_media_server_base_url")
+      .then((url) => {
+        if (url) {
+          cachedMediaServerBaseUrl = url;
+        }
+        return cachedMediaServerBaseUrl;
+      })
+      .catch(() => null);
+  }
+  return mediaServerInitPromise;
+}
+
+void initMediaServerBaseUrl();
+
 export function toAssetUrl(
   filePath: string,
   cacheBuster?: string | number
@@ -32,6 +54,20 @@ export function toAssetUrl(
   }
   const sep = url.includes("?") ? "&" : "?";
   return `${url}${sep}v=${encodeURIComponent(String(cacheBuster))}`;
+}
+
+export function toMediaUrl(
+  filePath: string,
+  cacheBuster?: string | number
+): string {
+  if (cachedMediaServerBaseUrl) {
+    let url = `${cachedMediaServerBaseUrl}&path=${encodeURIComponent(filePath)}`;
+    if (cacheBuster !== undefined && cacheBuster !== "") {
+      url += `&v=${encodeURIComponent(String(cacheBuster))}`;
+    }
+    return url;
+  }
+  return toAssetUrl(filePath, cacheBuster);
 }
 
 export const api = {
@@ -46,6 +82,9 @@ export const api = {
 
   allowMediaDirectory: (dir: string) =>
     invoke<void>("allow_media_directory", { dir }),
+
+  getMediaServerBaseUrl: () =>
+    invoke<string | null>("get_media_server_base_url"),
 
   listMonitors: () => invoke<MonitorInfo[]>("list_monitors"),
 

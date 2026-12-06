@@ -20,7 +20,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, toAssetUrl } from "../api";
+import { api, toAssetUrl, toMediaUrl } from "../api";
 
 const IS_LINUX =
   typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
@@ -636,7 +636,7 @@ export function LibraryView({
                       <video
                         ref={hoverVideoRef}
                         key={`${clip.file_path}-${clip.file_size_bytes}`}
-                        src={toAssetUrl(
+                        src={toMediaUrl(
                           clip.file_path,
                           `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
                         )}

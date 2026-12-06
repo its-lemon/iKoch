@@ -252,6 +252,10 @@ pub fn allow_directory_in_asset_scope(app: &AppHandle, dir: &Path) {
     } else {
         info!("Authorized asset:// directory scope -> {}", dir.display());
     }
+    #[cfg(target_os = "linux")]
+    if let Some(ms) = app.try_state::<crate::media_server::MediaServerState>() {
+        ms.allow_directory(dir);
+    }
 }
 
 /// Lazily recreates or focuses the `"main"` WebView2 window without blocking the calling UI/tray thread.

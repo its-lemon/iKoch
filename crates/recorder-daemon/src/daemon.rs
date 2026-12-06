@@ -785,7 +785,7 @@ impl DaemonRuntime {
             match gsr.save_replay_clip(&path, fallback_dur) {
                 Ok((saved_path, duration_sec, bytes_written)) => {
                     let now = Utc::now();
-                    let meta = self.build_clip_metadata(
+                    let mut meta = self.build_clip_metadata(
                         RecordingKind::Clip,
                         &game_name,
                         &title_base,
@@ -796,6 +796,17 @@ impl DaemonRuntime {
                         Vec::new(),
                         now,
                     );
+                    if let Some((probed_dur, w, h)) =
+                        crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
+                    {
+                        if probed_dur > 0.05 {
+                            meta.duration_sec = probed_dur;
+                        }
+                        if w > 0 && h > 0 {
+                            meta.width = w;
+                            meta.height = h;
+                        }
+                    }
                     if let Err(err) = save_clip_metadata(&meta) {
                         warn!("Failed to write clip sidecar JSON: {err}");
                     }
@@ -1082,7 +1093,7 @@ impl DaemonRuntime {
             match gsr.stop_session() {
                 Ok((saved_path, duration_sec, bytes_written)) => {
                     let (game_name, title_base, exe_name) = self.current_game_labels();
-                    let meta = self.build_clip_metadata(
+                    let mut meta = self.build_clip_metadata(
                         RecordingKind::Session,
                         &game_name,
                         &title_base,
@@ -1093,6 +1104,17 @@ impl DaemonRuntime {
                         tracker.markers,
                         Utc::now(),
                     );
+                    if let Some((probed_dur, w, h)) =
+                        crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
+                    {
+                        if probed_dur > 0.05 {
+                            meta.duration_sec = probed_dur;
+                        }
+                        if w > 0 && h > 0 {
+                            meta.width = w;
+                            meta.height = h;
+                        }
+                    }
                     if let Err(err) = save_clip_metadata(&meta) {
                         warn!("Failed to write session sidecar JSON: {err}");
                     }

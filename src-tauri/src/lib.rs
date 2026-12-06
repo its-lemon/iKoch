@@ -9,6 +9,8 @@ pub mod autostart;
 pub mod clipboard;
 pub mod commands;
 pub mod ffmpeg_editor;
+#[cfg(target_os = "linux")]
+pub mod media_server;
 pub mod state;
 pub mod tray;
 pub mod updater;
@@ -100,6 +102,7 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::allow_media_directory,
+            commands::get_media_server_base_url,
             commands::list_monitors,
             commands::list_windows,
             commands::list_audio_output_devices,
@@ -161,6 +164,15 @@ pub fn run() {
             let settings = load_or_init_settings(&settings_path);
             let output_dir = settings.storage.output_dir.clone();
             let temp_dir = settings.storage.temp_dir.clone();
+
+            #[cfg(target_os = "linux")]
+            if let Some(ms) = media_server::MediaServerState::start(vec![
+                output_dir.clone(),
+                temp_dir.clone(),
+                core_types::ikoch_cache_root_dir(),
+            ]) {
+                app.manage(ms);
+            }
 
             allow_directory_in_asset_scope(app.handle(), &output_dir);
             allow_directory_in_asset_scope(app.handle(), &temp_dir);

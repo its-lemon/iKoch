@@ -151,6 +151,60 @@ fn move_file_cross_fs(src: &Path, dst: &Path) -> Result<u64, String> {
     Ok(bytes)
 }
 
+/// Probes actual `(duration_sec, width, height)` of a saved MP4 via `ffprobe`.
+#[must_use]
+pub fn probe_mp4_metadata(path: &Path) -> Option<(f64, u32, u32)> {
+    let mut cmd = Command::new("ffprobe");
+    clean_appimage_env(&mut cmd);
+    let out = cmd
+        .stdin(Stdio::null())
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "format=duration:stream=width,height",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let duration_sec = json
+        .get("format")
+        .and_then(|f| f.get("duration"))
+        .and_then(|d| {
+            d.as_f64()
+                .or_else(|| d.as_str().and_then(|s| s.parse::<f64>().ok()))
+        })
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .unwrap_or(0.0);
+    let stream0 = json
+        .get("streams")
+        .and_then(|s| s.as_array())
+        .and_then(|a| a.first());
+    let width = stream0
+        .and_then(|s| s.get("width"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0);
+    let height = stream0
+        .and_then(|s| s.get("height"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .unwrap_or(0);
+    if duration_sec > 0.0 || (width > 0 && height > 0) {
+        Some((duration_sec, width, height))
+    } else {
+        None
+    }
+}
+
 fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
     let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
@@ -627,7 +681,11 @@ impl GsrBackend {
         }
 
         let bytes = move_file_cross_fs(&src, dest_mp4)?;
-        Ok((dest_mp4.to_path_buf(), fallback_duration_secs, bytes))
+        let actual_duration = probe_mp4_metadata(dest_mp4)
+            .map(|(d, _, _)| d)
+            .filter(|d| *d > 0.05)
+            .unwrap_or(fallback_duration_secs);
+        Ok((dest_mp4.to_path_buf(), actual_duration, bytes))
     }
 
     /// Starts a full-length session recording directly into `dest_mp4`.
@@ -693,8 +751,12 @@ impl GsrBackend {
             let _ = child.wait();
         }
         let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        let elapsed_sec = started.elapsed().as_secs_f64().max(0.1);
-        Ok((path, elapsed_sec, bytes))
+        let fallback_elapsed = started.elapsed().as_secs_f64().max(0.1);
+        let actual_duration = probe_mp4_metadata(&path)
+            .map(|(d, _, _)| d)
+            .filter(|d| *d > 0.05)
+            .unwrap_or(fallback_elapsed);
+        Ok((path, actual_duration, bytes))
     }
 }
 
