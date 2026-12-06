@@ -4,7 +4,7 @@
 //! (`SIGUSR1` to save replay) and session recording (`SIGINT` to finalize), while `iKoch` manages
 //! `Clips/` / `Sessions/` output paths, `.json` sidecar metadata, hotkeys, and storage quotas.
 
-use core_types::{CaptureTarget, RateControlMode, VideoCodec};
+use core_types::{AudioTrackMetadata, CaptureTarget, RateControlMode, TrackKind, VideoCodec};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::fs;
@@ -205,6 +205,35 @@ pub fn probe_mp4_metadata(path: &Path) -> Option<(f64, u32, u32)> {
     }
 }
 
+/// Counts actual audio streams present in a saved MP4 via `ffprobe`.
+#[must_use]
+pub fn probe_mp4_audio_stream_count(path: &Path) -> Option<usize> {
+    let mut cmd = Command::new("ffprobe");
+    clean_appimage_env(&mut cmd);
+    let out = cmd
+        .stdin(Stdio::null())
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    json.get("streams")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len)
+}
+
 fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
     let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
@@ -292,6 +321,112 @@ fn clear_portal_restore_token_cache() {
     }
 }
 
+/// Planned GStreamer/GSR `-a` audio track specification: `(gsr_arg, track_kind, label, default_volume)`.
+type PlannedAudioTrack = (String, TrackKind, String, f32);
+
+fn build_gsr_audio_plan(
+    settings: &AppSettings,
+    has_output: bool,
+    has_input: bool,
+) -> Vec<PlannedAudioTrack> {
+    let mut tracks = Vec::new();
+    let want_game = settings.audio.game_enabled && has_output;
+    let want_mic = settings.audio.mic_enabled && has_input;
+
+    if want_game && want_mic {
+        tracks.push((
+            "default_output|default_input".to_string(),
+            TrackKind::AudioMixed,
+            "Mixed Audio".to_string(),
+            1.0,
+        ));
+        if settings.audio.separate_tracks {
+            tracks.push((
+                "default_output".to_string(),
+                TrackKind::AudioGame,
+                "Game Audio".to_string(),
+                settings.audio.game_volume,
+            ));
+            tracks.push((
+                "default_input".to_string(),
+                TrackKind::AudioMic,
+                "Microphone".to_string(),
+                settings.audio.mic_volume,
+            ));
+        }
+    } else if want_game {
+        tracks.push((
+            "default_output".to_string(),
+            TrackKind::AudioGame,
+            "Game Audio".to_string(),
+            settings.audio.game_volume,
+        ));
+    } else if want_mic {
+        tracks.push((
+            "default_input".to_string(),
+            TrackKind::AudioMic,
+            "Microphone".to_string(),
+            settings.audio.mic_volume,
+        ));
+    }
+
+    for (slot_idx, slot) in settings.audio.app_audio_slots.iter().enumerate() {
+        if !slot.enabled || slot.muted || slot.process_names.is_empty() {
+            continue;
+        }
+        let app_sources: Vec<String> = slot
+            .process_names
+            .iter()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("app:{p}"))
+            .collect();
+        if app_sources.is_empty() {
+            continue;
+        }
+        let label = if slot.label.trim().is_empty() {
+            slot.process_names[0].trim().to_string()
+        } else {
+            slot.label.trim().to_string()
+        };
+        let Ok(idx_u8) = u8::try_from(slot_idx) else {
+            continue;
+        };
+        tracks.push((
+            app_sources.join("|"),
+            TrackKind::AudioApp(idx_u8),
+            label,
+            slot.volume,
+        ));
+    }
+
+    tracks
+}
+
+/// Converts planned GSR audio tracks into [`AudioTrackMetadata`] trimmed to `actual_stream_count`.
+#[must_use]
+pub fn build_gsr_audio_tracks_metadata(
+    planned: &[(TrackKind, String, f32)],
+    actual_stream_count: Option<usize>,
+) -> Vec<AudioTrackMetadata> {
+    let limit = actual_stream_count.map_or(planned.len(), |n| n.min(planned.len()));
+    planned
+        .iter()
+        .take(limit)
+        .enumerate()
+        .map(|(i, (kind, label, default_volume))| AudioTrackMetadata {
+            track_index: u8::try_from(i + 1).unwrap_or(u8::MAX),
+            kind: *kind,
+            label: label.clone(),
+            codec: "aac".to_string(),
+            sample_rate: 48_000,
+            channels: 2,
+            default_volume: *default_volume,
+            cached_audio_path: None,
+        })
+        .collect()
+}
+
 fn build_gsr_common_args_with_audio(
     target: &CaptureTarget,
     settings: &AppSettings,
@@ -349,37 +484,9 @@ fn build_gsr_common_args_full(
     }
     args.extend(["-fallback-cpu-encoding".to_string(), "yes".to_string()]);
 
-    let want_game = settings.audio.game_enabled && has_output;
-    let want_mic = settings.audio.mic_enabled && has_input;
-
-    if want_game && want_mic {
-        args.extend(["-a".to_string(), "default_output|default_input".to_string()]);
-        if settings.audio.separate_tracks {
-            args.extend(["-a".to_string(), "default_output".to_string()]);
-            args.extend(["-a".to_string(), "default_input".to_string()]);
-        }
-    } else if want_game {
-        args.extend(["-a".to_string(), "default_output".to_string()]);
-    } else if want_mic {
-        args.extend(["-a".to_string(), "default_input".to_string()]);
-    }
-
-    for slot in &settings.audio.app_audio_slots {
-        if !slot.enabled || slot.muted || slot.process_names.is_empty() {
-            continue;
-        }
-        let app_sources: Vec<String> = slot
-            .process_names
-            .iter()
-            .map(|p| p.trim())
-            .filter(|p| !p.is_empty())
-            .map(|p| format!("app:{p}"))
-            .collect();
-        if app_sources.is_empty() {
-            continue;
-        }
+    for (gsr_arg, _, _, _) in build_gsr_audio_plan(settings, has_output, has_input) {
         args.push("-a".to_string());
-        args.push(app_sources.join("|"));
+        args.push(gsr_arg);
     }
 
     args
@@ -389,7 +496,7 @@ fn build_gsr_common_args(
     target: &CaptureTarget,
     settings: &AppSettings,
     restore_portal_session: bool,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<(TrackKind, String, f32)>) {
     let has_output = if settings.audio.game_enabled {
         has_audio_endpoint(false)
     } else {
@@ -400,13 +507,18 @@ fn build_gsr_common_args(
     } else {
         false
     };
-    build_gsr_common_args_full(
+    let args = build_gsr_common_args_full(
         target,
         settings,
         has_output,
         has_input,
         restore_portal_session,
-    )
+    );
+    let planned_tracks = build_gsr_audio_plan(settings, has_output, has_input)
+        .into_iter()
+        .map(|(_, kind, label, vol)| (kind, label, vol))
+        .collect();
+    (args, planned_tracks)
 }
 
 /// Manages `gpu-screen-recorder` replay buffer and session recording processes on Linux.
@@ -417,9 +529,11 @@ pub struct GsrBackend {
     replay_duration_secs: f64,
     replay_stderr_tail: Arc<Mutex<Vec<String>>>,
     last_replay_request: Option<(CaptureTarget, AppSettings)>,
+    last_replay_audio_tracks: Vec<(TrackKind, String, f32)>,
     restore_portal_session: bool,
     portal_retry_attempted: bool,
     session_child: Option<(Child, PathBuf, Instant)>,
+    last_session_audio_tracks: Vec<(TrackKind, String, f32)>,
     session_stderr_tail: Arc<Mutex<Vec<String>>>,
 }
 
@@ -436,11 +550,23 @@ impl GsrBackend {
             replay_duration_secs: 30.0,
             replay_stderr_tail: Arc::new(Mutex::new(Vec::new())),
             last_replay_request: None,
+            last_replay_audio_tracks: Vec::new(),
             restore_portal_session: true,
             portal_retry_attempted: false,
             session_child: None,
+            last_session_audio_tracks: Vec::new(),
             session_stderr_tail: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    #[must_use]
+    pub fn last_replay_audio_tracks(&self) -> &[(TrackKind, String, f32)] {
+        &self.last_replay_audio_tracks
+    }
+
+    #[must_use]
+    pub fn last_session_audio_tracks(&self) -> &[(TrackKind, String, f32)] {
+        &self.last_session_audio_tracks
     }
 
     #[must_use]
@@ -586,7 +712,9 @@ impl GsrBackend {
 
         self.last_replay_request = Some((target.clone(), settings.clone()));
         let dur_secs = settings.replay_buffer.duration_secs.clamp(15, 300);
-        let mut args = build_gsr_common_args(target, settings, self.restore_portal_session);
+        let (mut args, planned_tracks) =
+            build_gsr_common_args(target, settings, self.restore_portal_session);
+        self.last_replay_audio_tracks = planned_tracks;
         args.push("-r".to_string());
         args.push(dur_secs.to_string());
         args.push("-o".to_string());
@@ -719,7 +847,9 @@ impl GsrBackend {
         if let Some(parent) = dest_mp4.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create session dir failed: {e}"))?;
         }
-        let mut args = build_gsr_common_args(target, settings, self.restore_portal_session);
+        let (mut args, planned_tracks) =
+            build_gsr_common_args(target, settings, self.restore_portal_session);
+        self.last_session_audio_tracks = planned_tracks;
         args.push("-o".to_string());
         args.push(dest_mp4.to_string_lossy().to_string());
 
@@ -846,5 +976,36 @@ mod tests {
             .windows(2)
             .any(|w| w == ["-a", "app:discord|app:vesktop"]));
         assert!(!app_args.iter().any(|a| a.contains("spotify")));
+    }
+
+    #[test]
+    fn audio_plan_matches_track_order_and_labels() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = true;
+        settings.audio.separate_tracks = true;
+        settings.audio.app_audio_slots = vec![core_types::AppAudioSlotConfig {
+            id: "mpv".to_string(),
+            label: "mpv".to_string(),
+            process_names: vec!["mpv".to_string()],
+            volume: 1.25,
+            muted: false,
+            enabled: true,
+        }];
+
+        let plan = build_gsr_audio_plan(&settings, true, true);
+        let planned: Vec<(TrackKind, String, f32)> =
+            plan.into_iter().map(|(_, k, l, v)| (k, l, v)).collect();
+        let meta = build_gsr_audio_tracks_metadata(&planned, Some(4));
+        assert_eq!(meta.len(), 4);
+        assert_eq!(meta[0].kind, TrackKind::AudioMixed);
+        assert_eq!(meta[1].kind, TrackKind::AudioGame);
+        assert_eq!(meta[2].kind, TrackKind::AudioMic);
+        assert_eq!(meta[3].kind, TrackKind::AudioApp(0));
+        assert_eq!(meta[3].label, "mpv");
+        assert_eq!(meta[3].track_index, 4);
+
+        let trimmed = build_gsr_audio_tracks_metadata(&planned, Some(2));
+        assert_eq!(trimmed.len(), 2);
     }
 }

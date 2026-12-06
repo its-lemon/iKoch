@@ -797,13 +797,14 @@ impl DaemonRuntime {
         #[cfg(target_os = "linux")]
         if self.gsr.is_some() {
             let fallback_dur = f64::from(self.settings.replay_buffer.duration_secs);
-            let save_res = self
-                .gsr
-                .as_mut()
-                .map(|gsr| gsr.save_replay_clip(&path, fallback_dur));
+            let save_res = self.gsr.as_mut().map(|gsr| {
+                let tracks = gsr.last_replay_audio_tracks().to_vec();
+                gsr.save_replay_clip(&path, fallback_dur)
+                    .map(|res| (res, tracks))
+            });
             if let Some(res) = save_res {
                 match res {
-                    Ok((saved_path, duration_sec, bytes_written)) => {
+                    Ok(((saved_path, duration_sec, bytes_written), planned_tracks)) => {
                         let now = Utc::now();
                         let mut meta = self.build_clip_metadata(
                             RecordingKind::Clip,
@@ -827,6 +828,12 @@ impl DaemonRuntime {
                                 meta.height = h;
                             }
                         }
+                        let actual_audio =
+                            crate::gsr_linux::probe_mp4_audio_stream_count(&meta.file_path);
+                        meta.audio_tracks = crate::gsr_linux::build_gsr_audio_tracks_metadata(
+                            &planned_tracks,
+                            actual_audio,
+                        );
                         if let Err(err) = save_clip_metadata(&meta) {
                             warn!("Failed to write clip sidecar JSON: {err}");
                         }
@@ -1139,42 +1146,54 @@ impl DaemonRuntime {
             return;
         };
         #[cfg(target_os = "linux")]
-        if let Some(gsr) = self.gsr.as_mut() {
-            match gsr.stop_session() {
-                Ok((saved_path, duration_sec, bytes_written)) => {
-                    let (game_name, title_base, exe_name) = self.current_game_labels();
-                    let mut meta = self.build_clip_metadata(
-                        RecordingKind::Session,
-                        &game_name,
-                        &title_base,
-                        exe_name,
-                        saved_path,
-                        duration_sec,
-                        bytes_written,
-                        tracker.markers,
-                        Utc::now(),
-                    );
-                    if let Some((probed_dur, w, h)) =
-                        crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
-                    {
-                        if probed_dur > 0.05 {
-                            meta.duration_sec = probed_dur;
+        if self.gsr.is_some() {
+            let stop_res = self.gsr.as_mut().map(|gsr| {
+                let tracks = gsr.last_session_audio_tracks().to_vec();
+                gsr.stop_session().map(|res| (res, tracks))
+            });
+            if let Some(res) = stop_res {
+                match res {
+                    Ok(((saved_path, duration_sec, bytes_written), planned_tracks)) => {
+                        let (game_name, title_base, exe_name) = self.current_game_labels();
+                        let mut meta = self.build_clip_metadata(
+                            RecordingKind::Session,
+                            &game_name,
+                            &title_base,
+                            exe_name,
+                            saved_path,
+                            duration_sec,
+                            bytes_written,
+                            tracker.markers,
+                            Utc::now(),
+                        );
+                        if let Some((probed_dur, w, h)) =
+                            crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
+                        {
+                            if probed_dur > 0.05 {
+                                meta.duration_sec = probed_dur;
+                            }
+                            if w > 0 && h > 0 {
+                                meta.width = w;
+                                meta.height = h;
+                            }
                         }
-                        if w > 0 && h > 0 {
-                            meta.width = w;
-                            meta.height = h;
+                        let actual_audio =
+                            crate::gsr_linux::probe_mp4_audio_stream_count(&meta.file_path);
+                        meta.audio_tracks = crate::gsr_linux::build_gsr_audio_tracks_metadata(
+                            &planned_tracks,
+                            actual_audio,
+                        );
+                        if let Err(err) = save_clip_metadata(&meta) {
+                            warn!("Failed to write session sidecar JSON: {err}");
                         }
+                        self.play_sound(SoundNotificationKind::RecordingStopped);
+                        let _ = self
+                            .evt_tx
+                            .try_send(RecorderEvent::SessionStopped(Box::new(meta)));
+                        self.enforce_storage_quota();
                     }
-                    if let Err(err) = save_clip_metadata(&meta) {
-                        warn!("Failed to write session sidecar JSON: {err}");
-                    }
-                    self.play_sound(SoundNotificationKind::RecordingStopped);
-                    let _ = self
-                        .evt_tx
-                        .try_send(RecorderEvent::SessionStopped(Box::new(meta)));
-                    self.enforce_storage_quota();
+                    Err(err) => warn!("gpu-screen-recorder StopSession failed: {err}"),
                 }
-                Err(err) => warn!("gpu-screen-recorder StopSession failed: {err}"),
             }
             self.reconcile_capture_state();
             self.publish_state_snapshot();
