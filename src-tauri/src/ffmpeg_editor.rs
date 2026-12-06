@@ -387,10 +387,19 @@ pub fn prepare_editor_media(
         let stem_audio_path = cache_dir.join(format!("{stem}_track{}.m4a", st.ordinal));
         let map_arg = format!("0:a:{}", st.ordinal);
         debug!("prepare_editor_media extracting stem '{}' -> {}", map_arg, stem_audio_path.display());
+        let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
+            || st.codec_name.eq_ignore_ascii_case("alac");
+        let codec_args: &[&str] = if can_copy_to_m4a {
+            &["-c:a", "copy"]
+        } else {
+            &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+        };
         let status = hidden_cmd(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
             .arg(video_path)
-            .args(["-map", &map_arg, "-vn", "-c:a", "copy", "-movflags", "+faststart"])
+            .args(["-map", &map_arg, "-vn"])
+            .args(codec_args)
+            .args(["-movflags", "+faststart"])
             .arg(&stem_audio_path)
             .output()
             .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))?;

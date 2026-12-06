@@ -3,12 +3,10 @@
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        // Prevent WebKitGTK DMA-BUF / compositing freezes on Wayland (`niri`), NVIDIA, and VMware.
+        // Prevent WebKitGTK DMA-BUF renderer freezes on Wayland (`niri`), NVIDIA, and VMware
+        // while keeping hardware compositing active so the UI does not fall back to CPU rendering.
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
-        }
-        if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
 
         // Preserve any AppImage-bundled GStreamer paths set by AppRun while appending existing

@@ -4,7 +4,7 @@
 //! (`SIGUSR1` to save replay) and session recording (`SIGINT` to finalize), while `iKoch` manages
 //! `Clips/` / `Sessions/` output paths, `.json` sidecar metadata, hotkeys, and storage quotas.
 
-use core_types::{CaptureTarget, VideoCodec};
+use core_types::{CaptureTarget, RateControlMode, VideoCodec};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::fs;
@@ -241,6 +241,12 @@ fn build_gsr_common_args_full(
     has_input: bool,
     restore_portal_session: bool,
 ) -> Vec<String> {
+    let bm = match settings.video.rate_control {
+        RateControlMode::Cbr => "cbr",
+        _ => "vbr",
+    };
+    let bitrate_kbps = settings.video.bitrate_kbps.clamp(1000, 150_000).to_string();
+
     let mut args = vec![
         "-w".to_string(),
         resolve_gsr_window_arg(target),
@@ -251,8 +257,15 @@ fn build_gsr_common_args_full(
         "-k".to_string(),
         match settings.video.codec {
             VideoCodec::Hevc => "hevc".to_string(),
+            VideoCodec::Av1 => "av1".to_string(),
             _ => "h264".to_string(),
         },
+        "-bm".to_string(),
+        bm.to_string(),
+        "-q".to_string(),
+        bitrate_kbps,
+        "-ac".to_string(),
+        "aac".to_string(),
     ];
     if restore_portal_session {
         args.extend([
@@ -684,6 +697,8 @@ mod tests {
         let mut settings = AppSettings::default();
         settings.audio.game_enabled = true;
         settings.audio.mic_enabled = true;
+        settings.video.bitrate_kbps = 5_000;
+        settings.video.rate_control = RateControlMode::Cbr;
         let args = build_gsr_common_args_with_audio(
             &CaptureTarget::Monitor {
                 monitor_id: "DP-1".to_string(),
@@ -694,6 +709,9 @@ mod tests {
             false,
         );
         assert!(args.windows(2).any(|w| w == ["-fallback-cpu-encoding", "yes"]));
+        assert!(args.windows(2).any(|w| w == ["-bm", "cbr"]));
+        assert!(args.windows(2).any(|w| w == ["-q", "5000"]));
+        assert!(args.windows(2).any(|w| w == ["-ac", "aac"]));
         assert!(args.windows(2).any(|w| w == ["-a", "default_output"]));
         assert!(!args.iter().any(|a| a.contains("default_input")));
     }
