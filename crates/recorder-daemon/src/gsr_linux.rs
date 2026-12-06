@@ -85,8 +85,13 @@ fn has_audio_endpoint(is_input: bool) -> bool {
     clean_appimage_env(&mut cmd);
     if let Ok(out) = cmd.arg(pactl_cmd).output() {
         if out.status.success() {
-            let name = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
-            return !name.is_empty() && !name.contains("auto_null") && name != "@default_sink@" && name != "@default_source@";
+            let name = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .to_ascii_lowercase();
+            return !name.is_empty()
+                && !name.contains("auto_null")
+                && name != "@default_sink@"
+                && name != "@default_source@";
         }
     }
 
@@ -132,14 +137,16 @@ fn spawn_stderr_reader(stderr: ChildStderr, label: &'static str, tail: Arc<Mutex
 
 fn move_file_cross_fs(src: &Path, dst: &Path) -> Result<u64, String> {
     if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
     }
     if fs::rename(src, dst).is_ok() {
         return fs::metadata(dst)
             .map(|m| m.len())
             .map_err(|e| format!("stat {}: {e}", dst.display()));
     }
-    let bytes = fs::copy(src, dst).map_err(|e| format!("copy {} -> {}: {e}", src.display(), dst.display()))?;
+    let bytes = fs::copy(src, dst)
+        .map_err(|e| format!("copy {} -> {}: {e}", src.display(), dst.display()))?;
     let _ = fs::remove_file(src);
     Ok(bytes)
 }
@@ -152,9 +159,7 @@ fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
     }
     match target {
         CaptureTarget::Monitor { monitor_id, .. }
-            if !monitor_id.is_empty()
-                && monitor_id != "DISPLAY-0"
-                && monitor_id != "wayland-0" =>
+            if !monitor_id.is_empty() && monitor_id != "DISPLAY-0" && monitor_id != "wayland-0" =>
         {
             monitor_id.clone()
         }
@@ -175,12 +180,20 @@ fn clear_portal_restore_token_cache() {
     if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME") {
         dirs.push(PathBuf::from(cfg).join("gpu-screen-recorder"));
     } else if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".config").join("gpu-screen-recorder"));
+        dirs.push(
+            PathBuf::from(home)
+                .join(".config")
+                .join("gpu-screen-recorder"),
+        );
     }
     if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
         dirs.push(PathBuf::from(cache).join("gpu-screen-recorder"));
     } else if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".cache").join("gpu-screen-recorder"));
+        dirs.push(
+            PathBuf::from(home)
+                .join(".cache")
+                .join("gpu-screen-recorder"),
+        );
     }
     if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
         dirs.push(PathBuf::from(data).join("gpu-screen-recorder"));
@@ -241,11 +254,21 @@ fn build_gsr_common_args_full(
     has_input: bool,
     restore_portal_session: bool,
 ) -> Vec<String> {
-    let bm = match settings.video.rate_control {
-        RateControlMode::Cbr => "cbr",
-        _ => "vbr",
+    let (bm, q) = match settings.video.rate_control {
+        RateControlMode::Cbr => (
+            "cbr",
+            settings.video.bitrate_kbps.clamp(1000, 150_000).to_string(),
+        ),
+        _ => {
+            let quality = match settings.video.bitrate_kbps {
+                0..=8_000 => "medium",
+                8_001..=18_000 => "high",
+                18_001..=35_000 => "very_high",
+                _ => "ultra",
+            };
+            ("vbr", quality.to_string())
+        }
     };
-    let bitrate_kbps = settings.video.bitrate_kbps.clamp(1000, 150_000).to_string();
 
     let mut args = vec![
         "-w".to_string(),
@@ -263,20 +286,14 @@ fn build_gsr_common_args_full(
         "-bm".to_string(),
         bm.to_string(),
         "-q".to_string(),
-        bitrate_kbps,
+        q,
         "-ac".to_string(),
         "aac".to_string(),
     ];
     if restore_portal_session {
-        args.extend([
-            "-restore-portal-session".to_string(),
-            "yes".to_string(),
-        ]);
+        args.extend(["-restore-portal-session".to_string(), "yes".to_string()]);
     }
-    args.extend([
-        "-fallback-cpu-encoding".to_string(),
-        "yes".to_string(),
-    ]);
+    args.extend(["-fallback-cpu-encoding".to_string(), "yes".to_string()]);
 
     let want_game = settings.audio.game_enabled && has_output;
     let want_mic = settings.audio.mic_enabled && has_input;
@@ -362,7 +379,10 @@ impl GsrBackend {
     #[must_use]
     pub fn replay_buffer_fill_sec(&self) -> f64 {
         match (self.replay_child.is_some(), self.replay_started_at) {
-            (true, Some(started)) => started.elapsed().as_secs_f64().min(self.replay_duration_secs),
+            (true, Some(started)) => started
+                .elapsed()
+                .as_secs_f64()
+                .min(self.replay_duration_secs),
             _ => 0.0,
         }
     }
@@ -621,8 +641,7 @@ impl GsrBackend {
             return Err("gpu-screen-recorder session already active".to_string());
         }
         if let Some(parent) = dest_mp4.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("create session dir failed: {e}"))?;
+            fs::create_dir_all(parent).map_err(|e| format!("create session dir failed: {e}"))?;
         }
         let mut args = build_gsr_common_args(target, settings, self.restore_portal_session);
         args.push("-o".to_string());
@@ -699,20 +718,29 @@ mod tests {
         settings.audio.mic_enabled = true;
         settings.video.bitrate_kbps = 5_000;
         settings.video.rate_control = RateControlMode::Cbr;
-        let args = build_gsr_common_args_with_audio(
-            &CaptureTarget::Monitor {
-                monitor_id: "DP-1".to_string(),
-                name: "DP-1".to_string(),
-            },
-            &settings,
-            true,
-            false,
-        );
-        assert!(args.windows(2).any(|w| w == ["-fallback-cpu-encoding", "yes"]));
-        assert!(args.windows(2).any(|w| w == ["-bm", "cbr"]));
-        assert!(args.windows(2).any(|w| w == ["-q", "5000"]));
-        assert!(args.windows(2).any(|w| w == ["-ac", "aac"]));
-        assert!(args.windows(2).any(|w| w == ["-a", "default_output"]));
-        assert!(!args.iter().any(|a| a.contains("default_input")));
+        let target = CaptureTarget::Monitor {
+            monitor_id: "DP-1".to_string(),
+            name: "DP-1".to_string(),
+        };
+
+        let cbr_args = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        assert!(cbr_args
+            .windows(2)
+            .any(|w| w == ["-fallback-cpu-encoding", "yes"]));
+        assert!(cbr_args.windows(2).any(|w| w == ["-bm", "cbr"]));
+        assert!(cbr_args.windows(2).any(|w| w == ["-q", "5000"]));
+        assert!(cbr_args.windows(2).any(|w| w == ["-ac", "aac"]));
+        assert!(cbr_args.windows(2).any(|w| w == ["-a", "default_output"]));
+        assert!(!cbr_args.iter().any(|a| a.contains("default_input")));
+
+        settings.video.rate_control = RateControlMode::Vbr;
+        let vbr_med = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        assert!(vbr_med.windows(2).any(|w| w == ["-bm", "vbr"]));
+        assert!(vbr_med.windows(2).any(|w| w == ["-q", "medium"]));
+
+        settings.video.bitrate_kbps = 15_000;
+        let vbr_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        assert!(vbr_high.windows(2).any(|w| w == ["-bm", "vbr"]));
+        assert!(vbr_high.windows(2).any(|w| w == ["-q", "high"]));
     }
 }
