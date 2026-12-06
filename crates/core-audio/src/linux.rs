@@ -1007,7 +1007,12 @@ fn parse_pw_dump_nodes(raw: &[u8]) -> Vec<ActiveAudioAppInfo> {
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let Some(exe_name) = binary.or(app_name).map(str::to_string) else {
+        let app_id = props
+            .get("application.id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(exe_name) = binary.or(app_name).or(app_id).map(str::to_string) else {
             continue;
         };
         let lower = exe_name.to_ascii_lowercase();
@@ -1058,6 +1063,35 @@ fn clean_appimage_env(cmd: &mut std::process::Command) {
             cmd.env("LD_LIBRARY_PATH", filtered.join(":"));
         }
     }
+    if let Some(ref dir) = appdir {
+        for var in [
+            "LD_PRELOAD",
+            "QT_PLUGIN_PATH",
+            "GTK_PATH",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GIO_EXTRA_MODULES",
+            "GSETTINGS_SCHEMA_DIR",
+        ] {
+            if std::env::var(var).is_ok_and(|v| v.contains(dir.as_str())) {
+                cmd.env_remove(var);
+            }
+        }
+        for path_var in ["XDG_DATA_DIRS", "GST_PLUGIN_SYSTEM_PATH_1_0"] {
+            if let Ok(cur) = std::env::var(path_var) {
+                if cur.contains(dir.as_str()) {
+                    let filtered: Vec<&str> = cur
+                        .split(':')
+                        .filter(|seg| !seg.is_empty() && !seg.starts_with(dir.as_str()))
+                        .collect();
+                    if filtered.is_empty() {
+                        cmd.env_remove(path_var);
+                    } else {
+                        cmd.env(path_var, filtered.join(":"));
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn unquote_pactl_value(raw: &str) -> String {
@@ -1082,6 +1116,7 @@ fn parse_pactl_sink_inputs(stdout: &str) -> Vec<ActiveAudioAppInfo> {
         pid: u32,
         binary: Option<String>,
         app_name: Option<String>,
+        app_id: Option<String>,
         corked: bool,
     }
 
@@ -1095,7 +1130,8 @@ fn parse_pactl_sink_inputs(stdout: &str) -> Vec<ActiveAudioAppInfo> {
         let exe_name = blk
             .binary
             .filter(|s| !s.is_empty())
-            .or(blk.app_name.filter(|s| !s.is_empty()));
+            .or(blk.app_name.filter(|s| !s.is_empty()))
+            .or(blk.app_id.filter(|s| !s.is_empty()));
         let Some(exe_name) = exe_name else {
             return;
         };
@@ -1143,6 +1179,11 @@ fn parse_pactl_sink_inputs(stdout: &str) -> Vec<ActiveAudioAppInfo> {
                 "application.name" => {
                     if !val.is_empty() {
                         blk.app_name = Some(val);
+                    }
+                }
+                "application.id" => {
+                    if !val.is_empty() {
+                        blk.app_id = Some(val);
                     }
                 }
                 _ => {}
