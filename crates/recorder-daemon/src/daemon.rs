@@ -48,9 +48,19 @@ pub enum DaemonError {
 }
 
 enum PipelineMsg {
-    SourceReset { epoch: u64, width: u32, height: u32 },
-    VideoHeader { epoch: u64, header: VideoStreamHeader },
-    VideoPacket { epoch: u64, packet: MediaPacket },
+    SourceReset {
+        epoch: u64,
+        width: u32,
+        height: u32,
+    },
+    VideoHeader {
+        epoch: u64,
+        header: VideoStreamHeader,
+    },
+    VideoPacket {
+        epoch: u64,
+        packet: MediaPacket,
+    },
     AudioHeader(core_types::AudioStreamHeader),
     AudioPacket(MediaPacket),
     Warning(PipelineComponent, String),
@@ -79,7 +89,9 @@ pub struct RecorderDaemon {
 
 impl RecorderDaemon {
     /// Starts the complete recording daemon, spawning audio, hotkey, sound, and orchestrator threads.
-    pub fn start(mut initial_settings: AppSettings) -> Result<(Self, Receiver<RecorderEvent>), DaemonError> {
+    pub fn start(
+        mut initial_settings: AppSettings,
+    ) -> Result<(Self, Receiver<RecorderEvent>), DaemonError> {
         initial_settings.normalize();
         ensure_output_subfolders(&initial_settings.storage.output_dir)
             .map_err(|e| DaemonError::InitFailed(format!("Create output_dir failed: {e}")))?;
@@ -213,9 +225,8 @@ impl ActiveVideoCapture {
             autogame_fallback_to_monitor: autogame_fallback,
         };
 
-        let (handle, frame_rx) =
-            start_capture_thread(shared_d3d.clone(), cap_cfg, clock)
-                .map_err(|e| format!("start_capture_thread failed: {e}"))?;
+        let (handle, frame_rx) = start_capture_thread(shared_d3d.clone(), cap_cfg, clock)
+            .map_err(|e| format!("start_capture_thread failed: {e}"))?;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let enc_stop = Arc::clone(&stop_flag);
@@ -434,9 +445,7 @@ struct DaemonRuntime {
 }
 
 impl DaemonRuntime {
-    fn sync_audio_bridge(
-        &mut self,
-    ) {
+    fn sync_audio_bridge(&mut self) {
         // Already running?
         if self.audio.is_some() {
             return;
@@ -512,17 +521,19 @@ impl DaemonRuntime {
             CaptureTarget::Monitor { .. } | CaptureTarget::SpecificWindow { .. } => {
                 Some(self.settings.capture.target.clone())
             }
-            CaptureTarget::AutoGame => self.active_game.as_ref().map(|g| {
-                CaptureTarget::SpecificWindow {
-                    hwnd: g.hwnd,
-                    process_name: g.executable_name.clone(),
-                    title: if g.window_title.is_empty() {
-                        g.display_name.clone()
-                    } else {
-                        g.window_title.clone()
-                    },
-                }
-            }),
+            CaptureTarget::AutoGame => {
+                self.active_game
+                    .as_ref()
+                    .map(|g| CaptureTarget::SpecificWindow {
+                        hwnd: g.hwnd,
+                        process_name: g.executable_name.clone(),
+                        title: if g.window_title.is_empty() {
+                            g.display_name.clone()
+                        } else {
+                            g.window_title.clone()
+                        },
+                    })
+            }
         }
     }
 
@@ -621,7 +632,11 @@ impl DaemonRuntime {
             return;
         }
 
-        match (&new_target, self.desired_capture_target(), self.video_capture.as_ref()) {
+        match (
+            &new_target,
+            self.desired_capture_target(),
+            self.video_capture.as_ref(),
+        ) {
             (_, Some(resolved), Some(cap)) => {
                 if let Err(err) = cap.handle.switch_target(resolved) {
                     warn!("Live capture target switch failed: {err}");
@@ -780,55 +795,66 @@ impl DaemonRuntime {
         let path = build_output_mp4_path(&self.settings.storage.output_dir, &game_name, "clip");
 
         #[cfg(target_os = "linux")]
-        if let Some(gsr) = self.gsr.as_mut() {
+        if self.gsr.is_some() {
             let fallback_dur = f64::from(self.settings.replay_buffer.duration_secs);
-            match gsr.save_replay_clip(&path, fallback_dur) {
-                Ok((saved_path, duration_sec, bytes_written)) => {
-                    let now = Utc::now();
-                    let mut meta = self.build_clip_metadata(
-                        RecordingKind::Clip,
-                        &game_name,
-                        &title_base,
-                        exe_name,
-                        saved_path,
-                        duration_sec,
-                        bytes_written,
-                        Vec::new(),
-                        now,
-                    );
-                    if let Some((probed_dur, w, h)) =
-                        crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
-                    {
-                        if probed_dur > 0.05 {
-                            meta.duration_sec = probed_dur;
-                        }
-                        if w > 0 && h > 0 {
-                            meta.width = w;
-                            meta.height = h;
-                        }
-                    }
-                    if let Err(err) = save_clip_metadata(&meta) {
-                        warn!("Failed to write clip sidecar JSON: {err}");
-                    }
-                    self.play_sound(SoundNotificationKind::ClipSaved);
-                    let _ = self
-                        .evt_tx
-                        .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
-                    self.enforce_storage_quota();
-                    if self.settings.replay_buffer.reset_buffer_on_clip {
-                        gsr.stop_replay();
-                        if let Some(target) = self.desired_capture_target() {
-                            if let Err(err) = gsr.ensure_replay_running(&target, &self.settings) {
-                                warn!(
-                                    "gpu-screen-recorder replay restart after reset_buffer_on_clip failed: {err}"
-                                );
+            let save_res = self
+                .gsr
+                .as_mut()
+                .map(|gsr| gsr.save_replay_clip(&path, fallback_dur));
+            if let Some(res) = save_res {
+                match res {
+                    Ok((saved_path, duration_sec, bytes_written)) => {
+                        let now = Utc::now();
+                        let mut meta = self.build_clip_metadata(
+                            RecordingKind::Clip,
+                            &game_name,
+                            &title_base,
+                            exe_name,
+                            saved_path,
+                            duration_sec,
+                            bytes_written,
+                            Vec::new(),
+                            now,
+                        );
+                        if let Some((probed_dur, w, h)) =
+                            crate::gsr_linux::probe_mp4_metadata(&meta.file_path)
+                        {
+                            if probed_dur > 0.05 {
+                                meta.duration_sec = probed_dur;
+                            }
+                            if w > 0 && h > 0 {
+                                meta.width = w;
+                                meta.height = h;
                             }
                         }
-                        self.publish_state_snapshot();
+                        if let Err(err) = save_clip_metadata(&meta) {
+                            warn!("Failed to write clip sidecar JSON: {err}");
+                        }
+                        self.play_sound(SoundNotificationKind::ClipSaved);
+                        let _ = self
+                            .evt_tx
+                            .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
+                        self.enforce_storage_quota();
+                        if self.settings.replay_buffer.reset_buffer_on_clip {
+                            let target = self.desired_capture_target();
+                            let settings = self.settings.clone();
+                            if let Some(gsr) = self.gsr.as_mut() {
+                                gsr.stop_replay();
+                                if let Some(target) = target {
+                                    if let Err(err) = gsr.ensure_replay_running(&target, &settings)
+                                    {
+                                        warn!(
+                                            "gpu-screen-recorder replay restart after reset_buffer_on_clip failed: {err}"
+                                        );
+                                    }
+                                }
+                            }
+                            self.publish_state_snapshot();
+                        }
                     }
-                }
-                Err(err) => {
-                    warn!("gpu-screen-recorder SaveReplayClip failed: {err}");
+                    Err(err) => {
+                        warn!("gpu-screen-recorder SaveReplayClip failed: {err}");
+                    }
                 }
             }
             return;
@@ -836,25 +862,38 @@ impl DaemonRuntime {
 
         match self.router.save_replay_clip(&path) {
             Ok(summary) => {
-                let (mixed_peak_dbfs, game_peak_dbfs, mic_peak_dbfs, sec_peak_dbfs, app_peaks, output_device_name) =
-                    if let Some(tel) = self.audio.as_ref().map(AudioPipelineHandle::telemetry) {
-                        let app_peaks_str = tel
-                            .apps
-                            .iter()
-                            .map(|(idx, lbl, t)| format!("App[{idx}:{lbl}]={:.1}dBFS", t.peak_dbfs))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        (
-                            tel.mixed.peak_dbfs,
-                            tel.game.peak_dbfs,
-                            tel.mic.peak_dbfs,
-                            tel.secondary.as_ref().map(|s| s.peak_dbfs),
-                            app_peaks_str,
-                            tel.game.active_device,
-                        )
-                    } else {
-                        (-100.0, -100.0, -100.0, None, String::new(), "None".to_string())
-                    };
+                let (
+                    mixed_peak_dbfs,
+                    game_peak_dbfs,
+                    mic_peak_dbfs,
+                    sec_peak_dbfs,
+                    app_peaks,
+                    output_device_name,
+                ) = if let Some(tel) = self.audio.as_ref().map(AudioPipelineHandle::telemetry) {
+                    let app_peaks_str = tel
+                        .apps
+                        .iter()
+                        .map(|(idx, lbl, t)| format!("App[{idx}:{lbl}]={:.1}dBFS", t.peak_dbfs))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    (
+                        tel.mixed.peak_dbfs,
+                        tel.game.peak_dbfs,
+                        tel.mic.peak_dbfs,
+                        tel.secondary.as_ref().map(|s| s.peak_dbfs),
+                        app_peaks_str,
+                        tel.game.active_device,
+                    )
+                } else {
+                    (
+                        -100.0,
+                        -100.0,
+                        -100.0,
+                        None,
+                        String::new(),
+                        "None".to_string(),
+                    )
+                };
                 let active_mode = match &self.settings.audio.audio_output_mode {
                     AudioOutputMode::DefaultDevice => "Default",
                     AudioOutputMode::SpecificDevice(_) => "Specific",
@@ -1191,7 +1230,11 @@ impl DaemonRuntime {
                         .skip_while(|c| !c.is_ascii_digit())
                         .take_while(|c| c.is_ascii_digit())
                         .collect();
-                    let mon_num = if mon_idx.is_empty() { "1" } else { mon_idx.as_str() };
+                    let mon_num = if mon_idx.is_empty() {
+                        "1"
+                    } else {
+                        mon_idx.as_str()
+                    };
                     let label = if is_ru {
                         format!("Экран (Монитор {mon_num})")
                     } else {
@@ -1441,8 +1484,9 @@ impl DaemonRuntime {
         }
 
         if replay_enabled_changed {
-            self.buffering_requested = !matches!(new_settings.capture.target, CaptureTarget::AutoGame)
-                || new_settings.replay_buffer.enabled;
+            self.buffering_requested =
+                !matches!(new_settings.capture.target, CaptureTarget::AutoGame)
+                    || new_settings.replay_buffer.enabled;
         }
 
         let target_to_switch = new_settings.capture.target.clone();
@@ -1605,7 +1649,8 @@ impl DaemonRuntime {
             } => {
                 self.settings.audio.mic_noise_suppression = enabled;
                 self.settings.audio.mic_noise_suppression_strength = strength.clamp(0.0, 1.0);
-                self.settings.audio.mic_noise_gate_db = noise_gate_db.map(|db| db.clamp(-90.0, -10.0));
+                self.settings.audio.mic_noise_gate_db =
+                    noise_gate_db.map(|db| db.clamp(-90.0, -10.0));
                 *self.settings_lock.write() = self.settings.clone();
                 if let Some(a) = &self.audio {
                     a.set_mic_noise_suppression(
@@ -1670,10 +1715,10 @@ impl DaemonRuntime {
                     .as_ref()
                     .is_some_and(crate::gsr_linux::GsrBackend::is_replay_active);
             if active {
-                let gsr_fill = self
-                    .gsr
-                    .as_ref()
-                    .map_or(fill_sec, crate::gsr_linux::GsrBackend::replay_buffer_fill_sec);
+                let gsr_fill = self.gsr.as_ref().map_or(
+                    fill_sec,
+                    crate::gsr_linux::GsrBackend::replay_buffer_fill_sec,
+                );
                 let gsr_mem = self
                     .gsr
                     .as_ref()
@@ -2078,7 +2123,12 @@ pub fn clean_recording_prefix(label: &str) -> String {
     }
 
     let mut base = strip_exe_suffix(no_parens.trim()).to_string();
-    for noise in ["-Win64-Shipping", "-win64-shipping", "-Win32-Shipping", "-win32-shipping"] {
+    for noise in [
+        "-Win64-Shipping",
+        "-win64-shipping",
+        "-Win32-Shipping",
+        "-win32-shipping",
+    ] {
         if let Some(stripped) = base.strip_suffix(noise) {
             base = stripped.to_string();
         }
@@ -2159,7 +2209,10 @@ fn build_output_mp4_path(output_dir: &Path, label: &str, kind: &str) -> PathBuf 
             return candidate;
         }
     }
-    target_dir.join(format!("{prefix}_{stamp_hms}_{}.mp4", Uuid::new_v4().simple()))
+    target_dir.join(format!(
+        "{prefix}_{stamp_hms}_{}.mp4",
+        Uuid::new_v4().simple()
+    ))
 }
 
 #[cfg(test)]
@@ -2168,10 +2221,16 @@ mod tests {
 
     #[test]
     fn clean_recording_prefix_and_path_match_expected_format() {
-        assert_eq!(clean_recording_prefix("Monitor 1 (Primary, 1920x1080)"), "Screen");
+        assert_eq!(
+            clean_recording_prefix("Monitor 1 (Primary, 1920x1080)"),
+            "Screen"
+        );
         assert_eq!(clean_recording_prefix("Desktop"), "Screen");
         assert_eq!(clean_recording_prefix("Экран (Монитор 1)"), "Screen");
-        assert_eq!(clean_recording_prefix("Counter-Strike 2"), "Counter-Strike 2");
+        assert_eq!(
+            clean_recording_prefix("Counter-Strike 2"),
+            "Counter-Strike 2"
+        );
         assert_eq!(clean_recording_prefix("cs2.exe"), "cs2");
         assert_eq!(clean_recording_prefix("Valorant (Live)"), "Valorant");
 
@@ -2193,7 +2252,10 @@ mod tests {
         assert!(name.starts_with("Screen_"), "unexpected filename: {name}");
         assert!(name.ends_with(".mp4"), "unexpected filename: {name}");
         assert!(!name.contains("Primary"), "filename too verbose: {name}");
-        assert!(!name.contains("_clip_"), "filename should be compact: {name}");
+        assert!(
+            !name.contains("_clip_"),
+            "filename should be compact: {name}"
+        );
 
         let gp = build_output_mp4_path(&base_tmp, "Counter-Strike 2", "session");
         assert_eq!(
@@ -2201,7 +2263,10 @@ mod tests {
             Some(base_tmp.join("Sessions").join("Counter-Strike 2").as_path())
         );
         let gname = gp.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        assert!(gname.starts_with("Counter-Strike 2_"), "unexpected filename: {gname}");
+        assert!(
+            gname.starts_with("Counter-Strike 2_"),
+            "unexpected filename: {gname}"
+        );
         assert!(gname.ends_with(".mp4"), "unexpected filename: {gname}");
 
         let ep = build_output_mp4_path(&base_tmp, "Counter-Strike 2", "edited");
@@ -2258,9 +2323,7 @@ mod tests {
         use core_audio::{target_aac_bitrate_kbps, MfAacEncoder, AAC_FRAME_SAMPLES};
         use core_capture::{D3d11SharedContext, GpuVideoProcessor};
         use core_mux::write_faststart_mp4;
-        use core_types::{
-            GpuVendorPreference, RateControlMode, StreamHeaders, VideoCodec,
-        };
+        use core_types::{GpuVendorPreference, RateControlMode, StreamHeaders, VideoCodec};
         use std::process::Command;
         use windows::Win32::Graphics::Direct3D11::{
             ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
@@ -2369,9 +2432,10 @@ mod tests {
                         && y_block >= box4_y
                         && y_block < box4_y + 120;
 
-                    let grain =
-                        row_noise.wrapping_mul(x_block.wrapping_add(1)).rotate_left(y_block & 15)
-                            & 0x07;
+                    let grain = row_noise
+                        .wrapping_mul(x_block.wrapping_add(1))
+                        .rotate_left(y_block & 15)
+                        & 0x07;
 
                     let (r, g, b) = if in_hud && x_block >= 40 && x_block < 40 + hud_bar_w {
                         (30 + grain, 210 + grain, 140 + grain)
@@ -2402,9 +2466,17 @@ mod tests {
                         if border {
                             (45 + tint, 55, 70)
                         } else if tile != 0 {
-                            (35 + grad_x + tint + grain, 55 + grad_y + grain, 90 + (grad_x / 2))
+                            (
+                                35 + grad_x + tint + grain,
+                                55 + grad_y + grain,
+                                90 + (grad_x / 2),
+                            )
                         } else {
-                            (20 + (grad_y / 2) + tint + grain, 40 + grad_x + grain, 65 + grad_y)
+                            (
+                                20 + (grad_y / 2) + tint + grain,
+                                40 + grad_x + grain,
+                                65 + grad_y,
+                            )
                         }
                     };
                     let px = 0xFF00_0000 | ((r & 0xFF) << 16) | ((g & 0xFF) << 8) | (b & 0xFF);
@@ -2512,8 +2584,7 @@ mod tests {
         let duration_sec = f64::from(frame_count as u32) / f64::from(fps);
         let video_bitrate_mbps = (video_bytes as f64 * 8.0) / duration_sec / 1_000_000.0;
         let total_bitrate_mbps = (file_size_bytes as f64 * 8.0) / duration_sec / 1_000_000.0;
-        let projected_30s_mb =
-            (file_size_bytes as f64 / duration_sec) * 30.0 / (1024.0 * 1024.0);
+        let projected_30s_mb = (file_size_bytes as f64 / duration_sec) * 30.0 / (1024.0 * 1024.0);
 
         println!(
             "=== 2 Mbps VBR Dynamic Motion Verification ===\n\
@@ -2591,7 +2662,9 @@ mod tests {
             ID3D11Texture2D, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE,
             D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
         };
-        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+        use windows::Win32::Graphics::Dxgi::Common::{
+            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+        };
 
         let supported = core_encode::detect_available_hardware_codecs();
         println!("Detected hardware codecs: {supported:?}");
@@ -2628,7 +2701,10 @@ mod tests {
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
             CPUAccessFlags: 0,
@@ -2700,7 +2776,12 @@ mod tests {
         };
         let tmp_mp4 = std::env::temp_dir().join(format!("ikoch_av1_live_{}.mp4", Uuid::new_v4()));
         let file_size = write_faststart_mp4(&tmp_mp4, &headers, &packets)?;
-        println!("Muxed AV1 MP4: {} ({} bytes, {} packets)", tmp_mp4.display(), file_size, packets.len());
+        println!(
+            "Muxed AV1 MP4: {} ({} bytes, {} packets)",
+            tmp_mp4.display(),
+            file_size,
+            packets.len()
+        );
 
         let ffprobe_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../src-tauri/binaries/ffprobe-x86_64-pc-windows-msvc.exe");
@@ -2721,8 +2802,15 @@ mod tests {
         println!("--- AV1 ffprobe output ---\n{stdout}");
         let _ = fs::remove_file(&tmp_mp4);
 
-        assert!(probe_out.status.success(), "ffprobe failed: {}", String::from_utf8_lossy(&probe_out.stderr));
-        assert!(stdout.contains("codec_name=av1"), "Expected codec_name=av1, got:\n{stdout}");
+        assert!(
+            probe_out.status.success(),
+            "ffprobe failed: {}",
+            String::from_utf8_lossy(&probe_out.stderr)
+        );
+        assert!(
+            stdout.contains("codec_name=av1"),
+            "Expected codec_name=av1, got:\n{stdout}"
+        );
         Ok(())
     }
 }

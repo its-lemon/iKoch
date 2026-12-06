@@ -1171,20 +1171,14 @@ fn parse_pactl_sink_inputs(stdout: &str) -> Vec<ActiveAudioAppInfo> {
                         blk.pid = pid;
                     }
                 }
-                "application.process.binary" => {
-                    if !val.is_empty() {
-                        blk.binary = Some(val);
-                    }
+                "application.process.binary" if !val.is_empty() => {
+                    blk.binary = Some(val);
                 }
-                "application.name" => {
-                    if !val.is_empty() {
-                        blk.app_name = Some(val);
-                    }
+                "application.name" if !val.is_empty() => {
+                    blk.app_name = Some(val);
                 }
-                "application.id" => {
-                    if !val.is_empty() {
-                        blk.app_id = Some(val);
-                    }
+                "application.id" if !val.is_empty() => {
+                    blk.app_id = Some(val);
                 }
                 _ => {}
             }
