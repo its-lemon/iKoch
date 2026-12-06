@@ -333,6 +333,20 @@ fn build_gsr_audio_plan(
     let want_game = settings.audio.game_enabled && has_output;
     let want_mic = settings.audio.mic_enabled && has_input;
 
+    let active_app_names: Vec<&str> = settings
+        .audio
+        .app_audio_slots
+        .iter()
+        .filter(|slot| slot.enabled && !slot.muted && !slot.process_names.is_empty())
+        .flat_map(|slot| slot.process_names.iter().map(|p| p.trim()))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let game_source = if active_app_names.len() == 1 {
+        format!("app-inverse:{}", active_app_names[0])
+    } else {
+        "default_output".to_string()
+    };
+
     if want_game && want_mic {
         tracks.push((
             "default_output|default_input".to_string(),
@@ -342,7 +356,7 @@ fn build_gsr_audio_plan(
         ));
         if settings.audio.separate_tracks {
             tracks.push((
-                "default_output".to_string(),
+                game_source.clone(),
                 TrackKind::AudioGame,
                 "Game Audio".to_string(),
                 settings.audio.game_volume,
@@ -356,7 +370,7 @@ fn build_gsr_audio_plan(
         }
     } else if want_game {
         tracks.push((
-            "default_output".to_string(),
+            game_source,
             TrackKind::AudioGame,
             "Game Audio".to_string(),
             settings.audio.game_volume,
@@ -585,6 +599,13 @@ impl GsrBackend {
         }
     }
 
+    /// Resets the replay buffer fill timer after `-restart-replay-on-save yes` saves a clip.
+    pub fn reset_replay_timer(&mut self) {
+        if self.replay_child.is_some() {
+            self.replay_started_at = Some(Instant::now());
+        }
+    }
+
     /// Reads the private anonymous RSS (`RssAnon`, falling back to `VmRSS`) of the
     /// `gpu-screen-recorder` replay process in bytes, excluding shared GPU/driver mappings.
     #[must_use]
@@ -717,6 +738,12 @@ impl GsrBackend {
         self.last_replay_audio_tracks = planned_tracks;
         args.push("-r".to_string());
         args.push(dur_secs.to_string());
+        args.push("-restart-replay-on-save".to_string());
+        args.push(if settings.replay_buffer.reset_buffer_on_clip {
+            "yes".to_string()
+        } else {
+            "no".to_string()
+        });
         args.push("-o".to_string());
         args.push(self.replay_staging_dir.to_string_lossy().to_string());
 
@@ -994,6 +1021,11 @@ mod tests {
         }];
 
         let plan = build_gsr_audio_plan(&settings, true, true);
+        assert_eq!(plan[0].0, "default_output|default_input");
+        assert_eq!(plan[1].0, "app-inverse:mpv");
+        assert_eq!(plan[2].0, "default_input");
+        assert_eq!(plan[3].0, "app:mpv");
+
         let planned: Vec<(TrackKind, String, f32)> =
             plan.into_iter().map(|(_, k, l, v)| (k, l, v)).collect();
         let meta = build_gsr_audio_tracks_metadata(&planned, Some(4));

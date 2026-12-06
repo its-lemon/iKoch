@@ -843,18 +843,8 @@ impl DaemonRuntime {
                             .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
                         self.enforce_storage_quota();
                         if self.settings.replay_buffer.reset_buffer_on_clip {
-                            let target = self.desired_capture_target();
-                            let settings = self.settings.clone();
                             if let Some(gsr) = self.gsr.as_mut() {
-                                gsr.stop_replay();
-                                if let Some(target) = target {
-                                    if let Err(err) = gsr.ensure_replay_running(&target, &settings)
-                                    {
-                                        warn!(
-                                            "gpu-screen-recorder replay restart after reset_buffer_on_clip failed: {err}"
-                                        );
-                                    }
-                                }
+                                gsr.reset_replay_timer();
                             }
                             self.publish_state_snapshot();
                         }
