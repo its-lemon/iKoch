@@ -139,7 +139,9 @@ pub struct MfAudioVerifyReport {
 }
 
 /// Decodes the primary audio track of an `.mp4` via GStreamer on Linux to verify AAC playback.
-pub fn verify_mp4_audio_with_mf_source_reader(path: &Path) -> Result<MfAudioVerifyReport, AudioError> {
+pub fn verify_mp4_audio_with_mf_source_reader(
+    path: &Path,
+) -> Result<MfAudioVerifyReport, AudioError> {
     gst::init().map_err(|e| AudioError::AacEncodeFailed(format!("GStreamer init: {e}")))?;
     let pipeline_str = format!(
         "filesrc location=\"{}\" ! qtdemux ! aacparse ! avdec_aac ! audioconvert ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! appsink name=sink emit-signals=false sync=false",
@@ -304,10 +306,8 @@ fn enumerate_pulse_devices(want_monitors: bool) -> Vec<AudioDeviceInfo> {
                     .unwrap_or_else(|| id.clone());
                 if !id.is_empty() {
                     let is_def = if want_monitors {
-                        let monitor_sink = info
-                            .monitor_of_sink_name
-                            .as_ref()
-                            .map(|s| s.to_string());
+                        let monitor_sink =
+                            info.monitor_of_sink_name.as_ref().map(|s| s.to_string());
                         ds_match.as_ref().is_some_and(|ds| {
                             monitor_sink.as_deref() == Some(ds.as_str())
                                 || id == format!("{ds}.monitor")
@@ -451,7 +451,9 @@ impl MfAacEncoder {
         let mut buf = gst::Buffer::from_mut_slice(bytes);
         if let Some(buf_ref) = buf.get_mut() {
             buf_ref.set_pts(gst::ClockTime::from_useconds(pts_us.max(0) as u64));
-            buf_ref.set_duration(gst::ClockTime::from_useconds(u64::from(AAC_FRAME_DURATION_US)));
+            buf_ref.set_duration(gst::ClockTime::from_useconds(u64::from(
+                AAC_FRAME_DURATION_US,
+            )));
         }
         let _ = self.appsrc.push_buffer(buf);
 
@@ -459,9 +461,7 @@ impl MfAacEncoder {
         while let Some(sample) = self.appsink.try_pull_sample(gst::ClockTime::ZERO) {
             if let Some(b) = sample.buffer() {
                 if let Ok(map) = b.map_readable() {
-                    let pkt_pts = b
-                        .pts()
-                        .map_or(pts_us, |p| (p.nseconds() / 1000) as i64);
+                    let pkt_pts = b.pts().map_or(pts_us, |p| (p.nseconds() / 1000) as i64);
                     self.sequence = self.sequence.saturating_add(1);
                     out.push(MediaPacket::new(
                         self.track,
@@ -481,7 +481,10 @@ impl MfAacEncoder {
     pub fn flush(&mut self, tail_pts_us: i64) -> Result<Vec<MediaPacket>, AudioError> {
         let _ = self.appsrc.end_of_stream();
         let mut out = Vec::new();
-        while let Some(sample) = self.appsink.try_pull_sample(gst::ClockTime::from_mseconds(10)) {
+        while let Some(sample) = self
+            .appsink
+            .try_pull_sample(gst::ClockTime::from_mseconds(10))
+        {
             if let Some(b) = sample.buffer() {
                 if let Ok(map) = b.map_readable() {
                     let pkt_pts = b
@@ -568,11 +571,13 @@ impl AudioPipelineHandle {
         strength: f32,
         noise_gate_db: Option<f32>,
     ) {
-        let _ = self.cmd_tx.send(AudioControlCommand::SetMicNoiseSuppression {
-            enabled,
-            strength,
-            noise_gate_db,
-        });
+        let _ = self
+            .cmd_tx
+            .send(AudioControlCommand::SetMicNoiseSuppression {
+                enabled,
+                strength,
+                noise_gate_db,
+            });
     }
 
     pub fn set_mic_activation_mode(&self, mode: MicActivationMode) {
@@ -644,7 +649,10 @@ fn spawn_pulse_pcm_reader(
         return None;
     }
 
-    info!("Linux audio [{role}] capturing via pulsesrc ({})", device_name.as_deref().unwrap_or("default"));
+    info!(
+        "Linux audio [{role}] capturing via pulsesrc ({})",
+        device_name.as_deref().unwrap_or("default")
+    );
     let (tx, rx) = bounded::<[f32; STEREO_BLOCK_SAMPLES]>(32);
     let handle = thread::Builder::new()
         .name(format!("ikoch-linux-pulse-{role}"))
@@ -655,7 +663,11 @@ fn spawn_pulse_pcm_reader(
                     while let Some(msg) = bus.pop() {
                         match msg.view() {
                             gst::MessageView::Error(e) => {
-                                warn!("Linux audio [{role}] GStreamer error: {} ({:?})", e.error(), e.debug());
+                                warn!(
+                                    "Linux audio [{role}] GStreamer error: {} ({:?})",
+                                    e.error(),
+                                    e.debug()
+                                );
                             }
                             gst::MessageView::Warning(w) => {
                                 warn!("Linux audio [{role}] GStreamer warning: {}", w.error());
@@ -668,8 +680,13 @@ fn spawn_pulse_pcm_reader(
                     if let Some(buf) = sample.buffer() {
                         if let Ok(map) = buf.map_readable() {
                             for chunk in map.as_slice().chunks_exact(4) {
-                                let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                                accum.push(if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
+                                let v =
+                                    f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                                accum.push(if v.is_finite() {
+                                    v.clamp(-1.0, 1.0)
+                                } else {
+                                    0.0
+                                });
                             }
                             while accum.len() >= STEREO_BLOCK_SAMPLES {
                                 let mut block = [0.0f32; STEREO_BLOCK_SAMPLES];
@@ -895,8 +912,194 @@ pub fn start_audio_pipeline(
     ))
 }
 
-/// Lists active per-application audio sessions (Windows-only WASAPI process loopback feature;
-/// returns an empty list on Linux where PipeWire/PulseAudio captures full-mix or sink sources).
+/// Lists active per-application audio streams on Linux via `pactl list sink-inputs`.
 pub fn list_active_audio_apps() -> Result<Vec<ActiveAudioAppInfo>, AudioError> {
-    Ok(Vec::new())
+    let mut cmd = std::process::Command::new("pactl");
+    clean_appimage_env(&mut cmd);
+    let Ok(out) = cmd
+        .stdin(std::process::Stdio::null())
+        .args(["list", "sink-inputs"])
+        .output()
+    else {
+        return Ok(Vec::new());
+    };
+    if !out.status.success() {
+        return Ok(Vec::new());
+    }
+    Ok(parse_pactl_sink_inputs(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
+}
+
+fn clean_appimage_env(cmd: &mut std::process::Command) {
+    let appdir = std::env::var("APPDIR").ok().filter(|s| !s.is_empty());
+    if let Ok(orig_ld) = std::env::var("APPIMAGE_ORIGINAL_LD_LIBRARY_PATH") {
+        if orig_ld.trim().is_empty() {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        } else {
+            cmd.env("LD_LIBRARY_PATH", orig_ld);
+        }
+    } else if let (Some(ref dir), Ok(cur_ld)) = (&appdir, std::env::var("LD_LIBRARY_PATH")) {
+        let filtered: Vec<&str> = cur_ld
+            .split(':')
+            .filter(|seg| !seg.is_empty() && !seg.starts_with(dir.as_str()))
+            .collect();
+        if filtered.is_empty() {
+            cmd.env_remove("LD_LIBRARY_PATH");
+        } else {
+            cmd.env("LD_LIBRARY_PATH", filtered.join(":"));
+        }
+    }
+}
+
+fn unquote_pactl_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        trimmed[1..trimmed.len() - 1].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn is_self_audio_app(name_lower: &str) -> bool {
+    name_lower == "ikoch"
+        || name_lower == "ikoch-bin"
+        || name_lower.contains("gpu-screen-recorder")
+        || name_lower == "gsr"
+}
+
+fn parse_pactl_sink_inputs(stdout: &str) -> Vec<ActiveAudioAppInfo> {
+    #[derive(Default)]
+    struct SinkInputBlock {
+        pid: u32,
+        binary: Option<String>,
+        app_name: Option<String>,
+        corked: bool,
+    }
+
+    let mut result = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut current: Option<SinkInputBlock> = None;
+
+    let flush_block = |blk: SinkInputBlock,
+                       result: &mut Vec<ActiveAudioAppInfo>,
+                       seen: &mut std::collections::HashSet<String>| {
+        let exe_name = blk
+            .binary
+            .filter(|s| !s.is_empty())
+            .or(blk.app_name.filter(|s| !s.is_empty()));
+        let Some(exe_name) = exe_name else {
+            return;
+        };
+        let lower = exe_name.to_ascii_lowercase();
+        if is_self_audio_app(&lower) || !seen.insert(lower) {
+            return;
+        }
+        let is_active = !blk.corked;
+        result.push(ActiveAudioAppInfo {
+            pid: blk.pid,
+            exe_name,
+            is_active,
+            peak: if is_active { 0.5 } else { 0.0 },
+        });
+    };
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Sink Input #") {
+            if let Some(prev) = current.take() {
+                flush_block(prev, &mut result, &mut seen);
+            }
+            current = Some(SinkInputBlock::default());
+            continue;
+        }
+        let Some(blk) = current.as_mut() else {
+            continue;
+        };
+        if let Some(val) = trimmed.strip_prefix("Corked:") {
+            blk.corked = val.trim().eq_ignore_ascii_case("yes");
+        } else if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = unquote_pactl_value(v);
+            match key {
+                "application.process.id" => {
+                    if let Ok(pid) = val.parse::<u32>() {
+                        blk.pid = pid;
+                    }
+                }
+                "application.process.binary" => {
+                    if !val.is_empty() {
+                        blk.binary = Some(val);
+                    }
+                }
+                "application.name" => {
+                    if !val.is_empty() {
+                        blk.app_name = Some(val);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(last) = current.take() {
+        flush_block(last, &mut result, &mut seen);
+    }
+
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pactl_sink_inputs_and_filters_duplicates_and_self() {
+        let sample = r#"
+Sink Input #41
+	Driver: PipeWire
+	Corked: no
+	Properties:
+		application.name = "WEBRTC VoiceEngine"
+		application.process.id = "1234"
+		application.process.binary = "Discord"
+
+Sink Input #42
+	Corked: yes
+	Properties:
+		application.name = "Firefox"
+		application.process.id = "5678"
+		application.process.binary = "firefox"
+
+Sink Input #43
+	Corked: no
+	Properties:
+		application.name = "Discord Alt"
+		application.process.id = "9999"
+		application.process.binary = "discord"
+
+Sink Input #44
+	Corked: no
+	Properties:
+		application.name = "Spotify"
+		application.process.id = "4321"
+
+Sink Input #45
+	Corked: no
+	Properties:
+		application.name = "gpu-screen-recorder"
+		application.process.id = "7777"
+		application.process.binary = "gpu-screen-recorder"
+"#;
+
+        let apps = parse_pactl_sink_inputs(sample);
+        assert_eq!(apps.len(), 3);
+        assert_eq!(apps[0].exe_name, "Discord");
+        assert_eq!(apps[0].pid, 1234);
+        assert!(apps[0].is_active);
+        assert_eq!(apps[1].exe_name, "firefox");
+        assert!(!apps[1].is_active);
+        assert_eq!(apps[2].exe_name, "Spotify");
+        assert_eq!(apps[2].pid, 4321);
+    }
 }

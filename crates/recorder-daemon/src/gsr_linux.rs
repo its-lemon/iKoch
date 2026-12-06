@@ -364,6 +364,24 @@ fn build_gsr_common_args_full(
         args.extend(["-a".to_string(), "default_input".to_string()]);
     }
 
+    for slot in &settings.audio.app_audio_slots {
+        if !slot.enabled || slot.muted || slot.process_names.is_empty() {
+            continue;
+        }
+        let app_sources: Vec<String> = slot
+            .process_names
+            .iter()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("app:{p}"))
+            .collect();
+        if app_sources.is_empty() {
+            continue;
+        }
+        args.push("-a".to_string());
+        args.push(app_sources.join("|"));
+    }
+
     args
 }
 
@@ -804,5 +822,29 @@ mod tests {
         let vbr_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
         assert!(vbr_high.windows(2).any(|w| w == ["-bm", "vbr"]));
         assert!(vbr_high.windows(2).any(|w| w == ["-q", "high"]));
+
+        settings.audio.app_audio_slots = vec![
+            core_types::AppAudioSlotConfig {
+                id: "discord".to_string(),
+                label: "Discord".to_string(),
+                process_names: vec!["discord".to_string(), "vesktop".to_string()],
+                volume: 1.0,
+                muted: false,
+                enabled: true,
+            },
+            core_types::AppAudioSlotConfig {
+                id: "muted".to_string(),
+                label: "Muted".to_string(),
+                process_names: vec!["spotify".to_string()],
+                volume: 1.0,
+                muted: true,
+                enabled: true,
+            },
+        ];
+        let app_args = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        assert!(app_args
+            .windows(2)
+            .any(|w| w == ["-a", "app:discord|app:vesktop"]));
+        assert!(!app_args.iter().any(|a| a.contains("spotify")));
     }
 }
