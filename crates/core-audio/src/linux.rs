@@ -912,23 +912,131 @@ pub fn start_audio_pipeline(
     ))
 }
 
-/// Lists active per-application audio streams on Linux via `pactl list sink-inputs`.
+/// Lists active per-application audio streams on Linux via `pactl list sink-inputs`,
+/// falling back to `pw-dump` (PipeWire JSON) when `pactl` is unavailable or returns empty.
 pub fn list_active_audio_apps() -> Result<Vec<ActiveAudioAppInfo>, AudioError> {
     let mut cmd = std::process::Command::new("pactl");
     clean_appimage_env(&mut cmd);
-    let Ok(out) = cmd
+    match cmd
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
         .stdin(std::process::Stdio::null())
         .args(["list", "sink-inputs"])
         .output()
-    else {
-        return Ok(Vec::new());
-    };
-    if !out.status.success() {
-        return Ok(Vec::new());
+    {
+        Ok(out) if out.status.success() => {
+            let apps = parse_pactl_sink_inputs(&String::from_utf8_lossy(&out.stdout));
+            if !apps.is_empty() {
+                return Ok(apps);
+            }
+        }
+        Ok(out) => {
+            warn!(
+                "pactl list sink-inputs exited with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Err(err) => {
+            warn!("Failed to launch pactl list sink-inputs: {err}");
+        }
     }
-    Ok(parse_pactl_sink_inputs(&String::from_utf8_lossy(
-        &out.stdout,
-    )))
+
+    let mut pw_cmd = std::process::Command::new("pw-dump");
+    clean_appimage_env(&mut pw_cmd);
+    match pw_cmd
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(parse_pw_dump_nodes(&out.stdout)),
+        Ok(out) => {
+            warn!(
+                "pw-dump exited with {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            Ok(Vec::new())
+        }
+        Err(err) => {
+            warn!("Failed to launch pw-dump fallback: {err}");
+            Ok(Vec::new())
+        }
+    }
+}
+
+fn parse_pw_dump_nodes(raw: &[u8]) -> Vec<ActiveAudioAppInfo> {
+    let Ok(serde_json::Value::Array(nodes)) = serde_json::from_slice::<serde_json::Value>(raw)
+    else {
+        return Vec::new();
+    };
+
+    let mut result = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for node in nodes {
+        let is_pw_node = node
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|t| t == "PipeWire:Interface:Node");
+        if !is_pw_node {
+            continue;
+        }
+        let Some(info) = node.get("info") else {
+            continue;
+        };
+        let Some(props) = info.get("props") else {
+            continue;
+        };
+        let is_output_audio = props
+            .get("media.class")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|c| c == "Stream/Output/Audio");
+        if !is_output_audio {
+            continue;
+        }
+
+        let binary = props
+            .get("application.process.binary")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let app_name = props
+            .get("application.name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(exe_name) = binary.or(app_name).map(str::to_string) else {
+            continue;
+        };
+        let lower = exe_name.to_ascii_lowercase();
+        if is_self_audio_app(&lower) || !seen.insert(lower) {
+            continue;
+        }
+
+        let pid = props
+            .get("application.process.id")
+            .and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+            })
+            .and_then(|p| u32::try_from(p).ok())
+            .unwrap_or(0);
+        let is_active = info
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| s.eq_ignore_ascii_case("running"));
+
+        result.push(ActiveAudioAppInfo {
+            pid,
+            exe_name,
+            is_active,
+            peak: if is_active { 0.5 } else { 0.0 },
+        });
+    }
+
+    result
 }
 
 fn clean_appimage_env(cmd: &mut std::process::Command) {
@@ -1101,5 +1209,82 @@ Sink Input #45
         assert!(!apps[1].is_active);
         assert_eq!(apps[2].exe_name, "Spotify");
         assert_eq!(apps[2].pid, 4321);
+    }
+
+    #[test]
+    fn parses_pw_dump_audio_nodes_and_filters_duplicates_and_self() {
+        let sample = r#"[
+  {
+    "id": 55,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "media.class": "Stream/Output/Audio",
+        "application.name": "Chromium",
+        "application.process.binary": "firefox",
+        "application.process.id": 2468
+      }
+    }
+  },
+  {
+    "id": 56,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "suspended",
+      "props": {
+        "media.class": "Stream/Output/Audio",
+        "application.name": "Spotify",
+        "application.process.id": "1357"
+      }
+    }
+  },
+  {
+    "id": 57,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "media.class": "Stream/Output/Audio",
+        "application.name": "Firefox",
+        "application.process.binary": "Firefox",
+        "application.process.id": 9999
+      }
+    }
+  },
+  {
+    "id": 58,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "media.class": "Stream/Output/Audio",
+        "application.name": "gpu-screen-recorder",
+        "application.process.binary": "gpu-screen-recorder",
+        "application.process.id": 8888
+      }
+    }
+  },
+  {
+    "id": 59,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "media.class": "Audio/Sink",
+        "application.name": "Ignored Sink"
+      }
+    }
+  }
+]"#;
+
+        let apps = parse_pw_dump_nodes(sample.as_bytes());
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].exe_name, "firefox");
+        assert_eq!(apps[0].pid, 2468);
+        assert!(apps[0].is_active);
+        assert_eq!(apps[1].exe_name, "Spotify");
+        assert_eq!(apps[1].pid, 1357);
+        assert!(!apps[1].is_active);
     }
 }

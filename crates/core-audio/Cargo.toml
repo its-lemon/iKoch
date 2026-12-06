@@ -25,3 +25,4 @@ windows.workspace = true
 gstreamer.workspace = true
 gstreamer-app.workspace = true
 libpulse-binding.workspace = true
+serde_json.workspace = true
