@@ -136,6 +136,7 @@ pub fn run() {
             commands::clear_editor_cache_now,
             commands::pick_audio_file,
             commands::get_supported_codecs,
+            commands::poll_linux_mic_level,
             commands::check_for_updates,
             commands::download_and_install_update,
         ])
@@ -259,7 +260,9 @@ fn spawn_event_dispatcher(
                     RecorderEvent::StateChanged(snap) => {
                         let lang = app
                             .try_state::<AppState>()
-                            .map_or(core_types::AppLanguage::Ru, |s| s.current_settings().language);
+                            .map_or(core_types::AppLanguage::Ru, |s| {
+                                s.current_settings().language
+                            });
                         let sig = (
                             format!("{:?}/{:?}", snap.tray_state, snap.capture_target),
                             snap.privacy_mode,
@@ -306,9 +309,15 @@ fn spawn_event_dispatcher(
                                     "Запись начата".to_string()
                                 },
                                 if is_en {
-                                    format!("Press {} to stop recording", cfg.hotkeys.toggle_session)
+                                    format!(
+                                        "Press {} to stop recording",
+                                        cfg.hotkeys.toggle_session
+                                    )
                                 } else {
-                                    format!("Нажмите {} для остановки записи", cfg.hotkeys.toggle_session)
+                                    format!(
+                                        "Нажмите {} для остановки записи",
+                                        cfg.hotkeys.toggle_session
+                                    )
                                 },
                                 cfg.notifications.overlay_duration_ms,
                             );
@@ -332,11 +341,7 @@ fn spawn_event_dispatcher(
                             );
                         }
                     }
-                    RecorderEvent::ShowOverlayToast {
-                        title,
-                        message,
-                        ..
-                    } => {
+                    RecorderEvent::ShowOverlayToast { title, message, .. } => {
                         let st = app.state::<AppState>();
                         let notif = st.current_settings().notifications;
                         if notif.overlay_toast_enabled {
@@ -394,7 +399,12 @@ fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
     if total_len == 0 {
         return None;
     }
-    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let spec = header
+        .trim()
+        .strip_prefix("bytes=")?
+        .split(',')
+        .next()?
+        .trim();
     let (start_s, end_s) = spec.split_once('-')?;
     const MAX_OPEN_CHUNK: u64 = 4 * 1024 * 1024;
     if start_s.is_empty() {
@@ -440,11 +450,17 @@ fn mime_for_path(path: &Path) -> &'static str {
     }
 }
 
-fn media_error_response(status: tauri::http::StatusCode, msg: &str) -> tauri::http::Response<Vec<u8>> {
+fn media_error_response(
+    status: tauri::http::StatusCode,
+    msg: &str,
+) -> tauri::http::Response<Vec<u8>> {
     tauri::http::Response::builder()
         .status(status)
         .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header(
+            "Cache-Control",
+            "no-store, no-cache, must-revalidate, max-age=0",
+        )
         .header("Pragma", "no-cache")
         .body(msg.as_bytes().to_vec())
         .unwrap_or_default()
@@ -463,7 +479,10 @@ fn serve_ikoch_media(
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
             .header("Access-Control-Allow-Headers", "Range")
-            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .header(
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            )
             .body(Vec::new())
             .unwrap_or_default();
     }
@@ -490,7 +509,10 @@ fn serve_ikoch_media(
             .unwrap_or(false)
     });
     if !is_allowed {
-        warn!("ikochmedia blocked out-of-scope path: {}", canon_path.display());
+        warn!(
+            "ikochmedia blocked out-of-scope path: {}",
+            canon_path.display()
+        );
         return media_error_response(StatusCode::FORBIDDEN, "Path outside allowed media scope");
     }
 
@@ -503,17 +525,16 @@ fn serve_ikoch_media(
     let total_len = meta.len();
     let mime = mime_for_path(&canon_path);
 
-    if let Some(range_hdr) = request
-        .headers()
-        .get("range")
-        .and_then(|v| v.to_str().ok())
-    {
+    if let Some(range_hdr) = request.headers().get("range").and_then(|v| v.to_str().ok()) {
         let Some((start, end)) = parse_byte_range(range_hdr, total_len) else {
             return tauri::http::Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header("Content-Range", format!("bytes */{total_len}"))
                 .header("Access-Control-Allow-Origin", "*")
-                .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                .header(
+                    "Cache-Control",
+                    "no-store, no-cache, must-revalidate, max-age=0",
+                )
                 .header("Pragma", "no-cache")
                 .body(Vec::new())
                 .unwrap_or_default();
@@ -530,7 +551,10 @@ fn serve_ikoch_media(
             .header("Content-Range", format!("bytes {start}-{end}/{total_len}"))
             .header("Content-Length", chunk_len.to_string())
             .header("Access-Control-Allow-Origin", "*")
-            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .header(
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            )
             .header("Pragma", "no-cache")
             .header("Expires", "0")
             .body(buf)
@@ -547,7 +571,10 @@ fn serve_ikoch_media(
         .header("Accept-Ranges", "bytes")
         .header("Content-Length", buf.len().to_string())
         .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header(
+            "Cache-Control",
+            "no-store, no-cache, must-revalidate, max-age=0",
+        )
         .header("Pragma", "no-cache")
         .header("Expires", "0")
         .body(buf)

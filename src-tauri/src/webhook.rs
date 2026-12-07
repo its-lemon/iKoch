@@ -19,11 +19,16 @@ pub fn send_file_to_discord_webhook(
 ) -> Result<(), String> {
     let trimmed = webhook_url.trim();
     if !is_valid_discord_webhook_url(trimmed) {
-        return Err("Invalid Discord Webhook URL (expected https://discord.com/api/webhooks/...)"
-            .to_string());
+        return Err(
+            "Invalid Discord Webhook URL (expected https://discord.com/api/webhooks/...)"
+                .to_string(),
+        );
     }
     if !file_path.exists() {
-        return Err(format!("Upload file '{}' does not exist", file_path.display()));
+        return Err(format!(
+            "Upload file '{}' does not exist",
+            file_path.display()
+        ));
     }
 
     let payload_json = serde_json::json!({
@@ -96,7 +101,9 @@ mod tests {
         assert!(is_valid_discord_webhook_url(
             "https://discordapp.com/api/webhooks/123/xyz"
         ));
-        assert!(!is_valid_discord_webhook_url("http://discord.com/api/webhooks/123/xyz"));
+        assert!(!is_valid_discord_webhook_url(
+            "http://discord.com/api/webhooks/123/xyz"
+        ));
         assert!(!is_valid_discord_webhook_url("https://example.com/webhook"));
     }
 }

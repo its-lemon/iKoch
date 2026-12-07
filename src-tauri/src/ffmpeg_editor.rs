@@ -80,10 +80,7 @@ pub fn resolve_sidecar_binary(tool: &str) -> Result<PathBuf, String> {
         format!("{tool}.exe"),
     );
     #[cfg(not(windows))]
-    let (target_name, plain_name) = (
-        format!("{tool}-x86_64-unknown-linux-gnu"),
-        tool.to_string(),
-    );
+    let (target_name, plain_name) = (format!("{tool}-x86_64-unknown-linux-gnu"), tool.to_string());
 
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
@@ -139,11 +136,21 @@ fn hidden_cmd(bin: &Path) -> Command {
 /// Probes video and audio track metadata of `video_path` using `ffprobe`.
 pub fn probe_media_streams(video_path: &Path) -> Result<ProbedMediaInfo, String> {
     if !video_path.exists() {
-        return Err(format!("Media file '{}' does not exist", video_path.display()));
+        return Err(format!(
+            "Media file '{}' does not exist",
+            video_path.display()
+        ));
     }
     let ffprobe = resolve_sidecar_binary("ffprobe")?;
     let output = hidden_cmd(&ffprobe)
-        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
         .arg(video_path)
         .output()
         .map_err(|e| format!("Failed to spawn ffprobe: {e}"))?;
@@ -270,7 +277,15 @@ pub fn generate_thumbnail_jpg(
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
     let ts_arg = format!("{:.3}", timestamp_sec.max(0.0));
     let output = hidden_cmd(&ffmpeg)
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-ss", &ts_arg, "-i"])
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &ts_arg,
+            "-i",
+        ])
         .arg(video_path)
         .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5"])
         .arg(output_jpg)
@@ -326,7 +341,9 @@ pub fn extract_waveform_peaks(
     let mut peaks = Vec::with_capacity(target_buckets);
     for i in 0..target_buckets {
         let start = (i * sample_count) / target_buckets;
-        let end = (((i + 1) * sample_count) / target_buckets).max(start + 1).min(sample_count);
+        let end = (((i + 1) * sample_count) / target_buckets)
+            .max(start + 1)
+            .min(sample_count);
         let peak = samples[start..end].iter().copied().fold(0.0f32, f32::max);
         peaks.push(peak.clamp(0.0, 1.0));
     }
@@ -352,7 +369,11 @@ pub fn prepare_editor_media(
     let sidecar = ClipMetadata::sidecar_path_for(video_path);
     if let Ok(meta) = load_clip_metadata(&sidecar) {
         if meta.audio_tracks.len() == probed.audio_streams.len() {
-            for (st, tr) in probed.audio_streams.iter_mut().zip(meta.audio_tracks.iter()) {
+            for (st, tr) in probed
+                .audio_streams
+                .iter_mut()
+                .zip(meta.audio_tracks.iter())
+            {
                 st.track_kind = tr.kind;
                 st.label = tr.label.clone();
             }
@@ -382,13 +403,20 @@ pub fn prepare_editor_media(
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
     let mut waveforms = Vec::with_capacity(probed.audio_streams.len());
     for st in &probed.audio_streams {
-        debug!("prepare_editor_media extracting waveform for stream {}", st.ordinal);
+        debug!(
+            "prepare_editor_media extracting waveform for stream {}",
+            st.ordinal
+        );
         let peaks = extract_waveform_peaks(video_path, st.ordinal, buckets)?;
         let stem_audio_path = cache_dir.join(format!("{stem}_track{}.m4a", st.ordinal));
         let map_arg = format!("0:a:{}", st.ordinal);
-        debug!("prepare_editor_media extracting stem '{}' -> {}", map_arg, stem_audio_path.display());
-        let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
-            || st.codec_name.eq_ignore_ascii_case("alac");
+        debug!(
+            "prepare_editor_media extracting stem '{}' -> {}",
+            map_arg,
+            stem_audio_path.display()
+        );
+        let can_copy_to_m4a =
+            st.codec_name.eq_ignore_ascii_case("aac") || st.codec_name.eq_ignore_ascii_case("alac");
         let codec_args: &[&str] = if can_copy_to_m4a {
             &["-c:a", "copy"]
         } else {
@@ -474,7 +502,11 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     let sidecar = ClipMetadata::sidecar_path_for(&req.source_path);
     if let Ok(meta) = load_clip_metadata(&sidecar) {
         if meta.audio_tracks.len() == probed.audio_streams.len() {
-            for (st, tr) in probed.audio_streams.iter_mut().zip(meta.audio_tracks.iter()) {
+            for (st, tr) in probed
+                .audio_streams
+                .iter_mut()
+                .zip(meta.audio_tracks.iter())
+            {
                 st.track_kind = tr.kind;
                 st.label = tr.label.clone();
             }
@@ -491,24 +523,33 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     };
     let dur_s = format!("{dur_val:.3}");
 
-    let vcodec_candidates: Vec<(&str, &[&str])> = match probed.video_codec.to_ascii_lowercase().as_str() {
-        "hevc" | "h265" => vec![
-            ("hevc_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-        "av1" => vec![
-            ("av1_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "22"]),
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-        _ => vec![
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("h264_amf", &["-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18"]),
-            ("h264_qsv", &["-preset", "veryfast", "-global_quality", "18"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-    };
+    let vcodec_candidates: Vec<(&str, &[&str])> =
+        match probed.video_codec.to_ascii_lowercase().as_str() {
+            "hevc" | "h265" => vec![
+                ("hevc_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+            "av1" => vec![
+                ("av1_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "22"]),
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+            _ => vec![
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                (
+                    "h264_amf",
+                    &[
+                        "-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18",
+                    ],
+                ),
+                (
+                    "h264_qsv",
+                    &["-preset", "veryfast", "-global_quality", "18"],
+                ),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+        };
 
     let mut last_err = String::new();
     let mut succeeded = false;
@@ -526,63 +567,63 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
         match req.audio_mode {
             TrimAudioExportMode::KeepSeparateTracks => {
                 cmd.args(["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
+                cmd.args(["-c:v", vcodec]).args(vargs).args([
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                ]);
                 for (i, st) in probed.audio_streams.iter().enumerate() {
                     cmd.arg(format!("-metadata:s:a:{i}"))
                         .arg(format!("handler_name={}", st.label));
                 }
             }
             TrimAudioExportMode::GameTrackOnly => {
-                let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame).unwrap_or(0);
+                let ord =
+                    find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame).unwrap_or(0);
                 let map_a = format!("0:a:{ord}?");
                 cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-metadata:s:a:0",
-                        "handler_name=Game Audio",
-                    ]);
+                cmd.args(["-c:v", vcodec]).args(vargs).args([
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-ar",
+                    "48000",
+                    "-metadata:s:a:0",
+                    "handler_name=Game Audio",
+                ]);
             }
             TrimAudioExportMode::MicTrackOnly => {
-                let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic).unwrap_or(0);
+                let ord =
+                    find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic).unwrap_or(0);
                 let map_a = format!("0:a:{ord}?");
                 cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-metadata:s:a:0",
-                        "handler_name=Microphone",
-                    ]);
+                cmd.args(["-c:v", vcodec]).args(vargs).args([
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-ar",
+                    "48000",
+                    "-metadata:s:a:0",
+                    "handler_name=Microphone",
+                ]);
             }
             TrimAudioExportMode::MixToSingleTrack => {
                 let active_mix = if !req.track_mix.is_empty() {
                     resolve_active_audio_mix(&req.track_mix, &probed.audio_streams)
                 } else {
                     let mut v = Vec::new();
-                    if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame) {
+                    if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame)
+                    {
                         if req.game_volume > 0.001 {
                             v.push((g, req.game_volume.clamp(0.0, 5.0)));
                         }
                     }
-                    if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic) {
+                    if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic)
+                    {
                         if req.mic_volume > 0.001 {
                             v.push((m, req.mic_volume.clamp(0.0, 5.0)));
                         }
@@ -688,7 +729,10 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
             .output()
             .map_err(|e| format!("Failed to launch ffmpeg trim ({vcodec}): {e}"))?;
         if out.status.success() {
-            info!("Frame-accurate trim '{}' via {vcodec}", req.output_path.display());
+            info!(
+                "Frame-accurate trim '{}' via {vcodec}",
+                req.output_path.display()
+            );
             succeeded = true;
             break;
         }
@@ -785,7 +829,8 @@ pub fn build_advanced_filter_graph(
     let total_src_sec: f64 = segments.iter().map(|s| s.end_sec - s.start_sec).sum();
     let out_duration_sec = (total_src_sec / speed).max(0.05);
 
-    let active_audio: Vec<(usize, f32)> = resolve_active_audio_mix(&req.track_mix, &probed.audio_streams);
+    let active_audio: Vec<(usize, f32)> =
+        resolve_active_audio_mix(&req.track_mix, &probed.audio_streams);
     let has_audio = !req.export_gif && !active_audio.is_empty();
 
     let mut parts: Vec<String> = Vec::new();
@@ -863,7 +908,9 @@ pub fn build_advanced_filter_graph(
             }
         }
         if has_audio {
-            parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"));
+            parts.push(format!(
+                "{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"
+            ));
         } else {
             parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=0[vcat]"));
         }
@@ -936,7 +983,10 @@ pub fn build_advanced_filter_graph(
     if has_audio {
         let mut a_post_ops = atempo_filters(speed);
         if req.fade_in_sec > 0.01 {
-            a_post_ops.push(format!("afade=t=in:st=0:d={:.3}", req.fade_in_sec.min(10.0)));
+            a_post_ops.push(format!(
+                "afade=t=in:st=0:d={:.3}",
+                req.fade_in_sec.min(10.0)
+            ));
         }
         if req.fade_out_sec > 0.01 && out_duration_sec > f64::from(req.fade_out_sec) {
             let fade_start = (out_duration_sec - f64::from(req.fade_out_sec)).max(0.0);
@@ -1031,9 +1081,15 @@ fn atempo_filters(speed: f64) -> Vec<String> {
 
 fn resolve_windows_font_escaped() -> &'static str {
     const CANDIDATES: [(&str, &str); 3] = [
-        ("C:/Windows/Fonts/segoeui.ttf", "C\\:/Windows/Fonts/segoeui.ttf"),
+        (
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C\\:/Windows/Fonts/segoeui.ttf",
+        ),
         ("C:/Windows/Fonts/arial.ttf", "C\\:/Windows/Fonts/arial.ttf"),
-        ("C:/Windows/Fonts/tahoma.ttf", "C\\:/Windows/Fonts/tahoma.ttf"),
+        (
+            "C:/Windows/Fonts/tahoma.ttf",
+            "C\\:/Windows/Fonts/tahoma.ttf",
+        ),
     ];
     for (fs_path, escaped) in CANDIDATES {
         if Path::new(fs_path).is_file() {
@@ -1070,7 +1126,11 @@ fn format_drawtext_filter(spec: &TextOverlaySpec) -> String {
     );
     if let (Some(s), Some(e)) = (spec.start_sec, spec.end_sec) {
         if e > s {
-            filter.push_str(&format!(":enable='between(t\\,{:.3}\\,{:.3})'", s.max(0.0), e));
+            filter.push_str(&format!(
+                ":enable='between(t\\,{:.3}\\,{:.3})'",
+                s.max(0.0),
+                e
+            ));
         }
     }
     filter
@@ -1332,9 +1392,13 @@ fn finalize_replaced_clip(
     let probed_opt = probe_media_streams(new_mp4).ok();
     let new_thumb_path = ClipMetadata::thumbnail_path_for(new_mp4);
     let _ = fs::remove_file(&new_thumb_path);
-    let thumb_ts = probed_opt
-        .as_ref()
-        .map_or(0.0, |p| if p.duration_sec > 1.0 { (p.duration_sec * 0.25).min(1.0) } else { 0.0 });
+    let thumb_ts = probed_opt.as_ref().map_or(0.0, |p| {
+        if p.duration_sec > 1.0 {
+            (p.duration_sec * 0.25).min(1.0)
+        } else {
+            0.0
+        }
+    });
     let new_thumb = generate_thumbnail_jpg(new_mp4, &new_thumb_path, thumb_ts).ok();
 
     let old_sidecar = ClipMetadata::sidecar_path_for(old_source_mp4);
@@ -1456,8 +1520,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_full_medal_filtergraph_with_multicut_speed_9x16_text_fade_and_mix()
-    -> Result<(), String> {
+    fn builds_full_medal_filtergraph_with_multicut_speed_9x16_text_fade_and_mix(
+    ) -> Result<(), String> {
         let probed = ProbedMediaInfo {
             duration_sec: 12.0,
             width: 1920,
@@ -1755,7 +1819,11 @@ mod tests {
             .arg(&src)
             .output()
             .map_err(|e| e.to_string())?;
-        assert!(gen.status.success(), "gen failed: {}", String::from_utf8_lossy(&gen.stderr));
+        assert!(
+            gen.status.success(),
+            "gen failed: {}",
+            String::from_utf8_lossy(&gen.stderr)
+        );
 
         for (name, mode) in [
             ("sep.mp4", TrimAudioExportMode::KeepSeparateTracks),
@@ -1814,7 +1882,12 @@ mod tests {
             let first_v_line = v_txt.lines().next().unwrap_or("");
             let mut v_parts = first_v_line.split(',');
             let kf = v_parts.next().unwrap_or("0").trim();
-            let v_pts: f64 = v_parts.next().unwrap_or("999").trim().parse().unwrap_or(999.0);
+            let v_pts: f64 = v_parts
+                .next()
+                .unwrap_or("999")
+                .trim()
+                .parse()
+                .unwrap_or(999.0);
             let a_pts: f64 = a_txt
                 .lines()
                 .next()
@@ -1847,7 +1920,8 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_double_replace_{}", Uuid::new_v4()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("ikoch_double_replace_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("clip.mp4");
@@ -1899,7 +1973,10 @@ mod tests {
             },
             &cache_dir,
         )?;
-        assert!(!src.exists(), "Original clip.mp4 should be removed after replace #1");
+        assert!(
+            !src.exists(),
+            "Original clip.mp4 should be removed after replace #1"
+        );
         assert!(meta1.file_path.is_file(), "Replaced file #1 must exist");
         assert!(ClipMetadata::sidecar_path_for(&meta1.file_path).is_file());
         assert!(meta1.duration_sec > 5.0);
@@ -1943,7 +2020,8 @@ mod tests {
     }
 
     #[test]
-    fn fast_trim_replace_preserves_track_kinds_and_stems_count_without_extra_mixed() -> Result<(), String> {
+    fn fast_trim_replace_preserves_track_kinds_and_stems_count_without_extra_mixed(
+    ) -> Result<(), String> {
         if std::env::var_os("CI").is_some() {
             return Ok(());
         }
@@ -1954,7 +2032,8 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_stems_preserve_{}", Uuid::new_v4()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("ikoch_stems_preserve_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("multi_track.mp4");
@@ -2040,7 +2119,11 @@ mod tests {
             playable_stems.len(),
             2,
             "Expected only Game + Mic playable stems (no duplicate Mixed): {:?}",
-            prepared.waveforms.iter().map(|w| (&w.kind, &w.label)).collect::<Vec<_>>()
+            prepared
+                .waveforms
+                .iter()
+                .map(|w| (&w.kind, &w.label))
+                .collect::<Vec<_>>()
         );
         assert_eq!(playable_stems[0].kind, TrackKind::AudioGame);
         assert_eq!(playable_stems[1].kind, TrackKind::AudioMic);
@@ -2208,7 +2291,8 @@ mod tests {
     }
 
     #[test]
-    fn build_advanced_filter_graph_strips_audio_when_muted_or_zero_and_boosts_with_limiter() -> Result<(), String> {
+    fn build_advanced_filter_graph_strips_audio_when_muted_or_zero_and_boosts_with_limiter(
+    ) -> Result<(), String> {
         let probed = ProbedMediaInfo {
             duration_sec: 5.0,
             width: 1920,
@@ -2256,7 +2340,9 @@ mod tests {
         let boost_graph = build_advanced_filter_graph(&req, &probed)?;
         assert!(boost_graph.has_audio);
         assert!(boost_graph.filter_complex.contains("volume=4.500"));
-        assert!(boost_graph.filter_complex.contains("alimiter=limit=0.98:attack=1:release=25:level=disabled"));
+        assert!(boost_graph
+            .filter_complex
+            .contains("alimiter=limit=0.98:attack=1:release=25:level=disabled"));
         Ok(())
     }
 
@@ -2351,7 +2437,10 @@ mod tests {
         })?;
         let boost_probed = probe_media_streams(&boost_out)?;
         assert_eq!(boost_probed.audio_streams.len(), 1);
-        assert_eq!(boost_probed.audio_streams[0].track_kind, TrackKind::AudioMixed);
+        assert_eq!(
+            boost_probed.audio_streams[0].track_kind,
+            TrackKind::AudioMixed
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
         Ok(())
@@ -2373,7 +2462,9 @@ mod tests {
                 }
             }
         }
-        Err(format!("mean_volume not found in volumedetect output: {stderr}"))
+        Err(format!(
+            "mean_volume not found in volumedetect output: {stderr}"
+        ))
     }
 
     #[test]

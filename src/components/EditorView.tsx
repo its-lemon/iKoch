@@ -141,8 +141,8 @@ export function EditorView({
       string,
       {
         audio: HTMLAudioElement;
-        gain: GainNode;
-        source: MediaElementAudioSourceNode;
+        gain: GainNode | null;
+        source: MediaElementAudioSourceNode | null;
       }
     >
   >(new Map());
@@ -270,8 +270,8 @@ export function EditorView({
       node.audio.pause();
       node.audio.removeAttribute("src");
       try {
-        node.source.disconnect();
-        node.gain.disconnect();
+        node.source?.disconnect();
+        node.gain?.disconnect();
       } catch {
         // Ignore disconnected nodes
       }
@@ -340,37 +340,28 @@ export function EditorView({
         const playable = stems.length > 0 ? stems : res.waveforms;
         if (playable.length === 0) return;
 
-        // On Linux (WebKitGTK), MediaElementAudioSourceNode + crossOrigin="anonymous" on custom
-        // `asset://` stems can deadlock GStreamer. Keep native <video> audio active for playback
-        // while preserving `trackMix` for FFmpeg export/replace.
-        if (IS_LINUX) {
-          cleanupStemAudio();
-          stemsReadyRef.current = false;
-          setStemsReady(false);
-          if (videoRef.current) {
-            videoRef.current.muted = false;
-            videoRef.current.volume = Math.min(1, Math.max(0, masterVolume));
-          }
-          return;
-        }
-
         try {
           cleanupStemAudio();
           if (cancelled) return;
-          const Ctx =
-            window.AudioContext ||
-            (
-              window as unknown as {
-                webkitAudioContext: typeof AudioContext;
-              }
-            ).webkitAudioContext;
-          const ctx = new Ctx();
-          audioCtxRef.current = ctx;
+          let ctx: AudioContext | null = null;
+          if (!IS_LINUX) {
+            const Ctx =
+              window.AudioContext ||
+              (
+                window as unknown as {
+                  webkitAudioContext: typeof AudioContext;
+                }
+              ).webkitAudioContext;
+            ctx = new Ctx();
+            audioCtxRef.current = ctx;
+          }
 
           const readyPromises: Promise<void>[] = [];
           for (const wf of playable) {
             const audio = new Audio();
-            audio.crossOrigin = "anonymous";
+            if (!IS_LINUX) {
+              audio.crossOrigin = "anonymous";
+            }
             audio.preload = "auto";
 
             const readyP = new Promise<void>((resolve) => {
@@ -388,17 +379,24 @@ export function EditorView({
             readyPromises.push(readyP);
 
             audio.src = toMediaUrl(wf.stem_audio_path);
-            const source = ctx.createMediaElementSource(audio);
-            const gain = ctx.createGain();
-            gain.gain.value = 1.0;
-            source.connect(gain);
-            gain.connect(ctx.destination);
-
-            stemNodesRef.current.set(trackKindKey(wf.kind), {
-              audio,
-              gain,
-              source,
-            });
+            if (ctx) {
+              const source = ctx.createMediaElementSource(audio);
+              const gain = ctx.createGain();
+              gain.gain.value = 1.0;
+              source.connect(gain);
+              gain.connect(ctx.destination);
+              stemNodesRef.current.set(trackKindKey(wf.kind), {
+                audio,
+                gain,
+                source,
+              });
+            } else {
+              stemNodesRef.current.set(trackKindKey(wf.kind), {
+                audio,
+                gain: null,
+                source: null,
+              });
+            }
           }
 
           await Promise.all(readyPromises);
@@ -413,7 +411,7 @@ export function EditorView({
           if (vid) {
             vid.muted = true;
             if (!vid.paused) {
-              if (ctx.state === "suspended") {
+              if (ctx && ctx.state === "suspended") {
                 await ctx.resume().catch(() => {});
               }
               for (const node of stemNodesRef.current.values()) {
@@ -450,14 +448,22 @@ export function EditorView({
     };
   }, [cleanupStemAudio, releaseVideoDecoder, clip?.file_path, mediaReloadNonce, isReplacing]);
 
-  // Apply live track volume (0..500%) & mute + masterVolume directly to Web Audio GainNodes.
+  // Apply live track volume (0..500%) & mute + masterVolume to Web Audio GainNodes (Windows)
+  // or directly to stem <audio> elements (Linux, where WebKitGTK skips AudioContext).
   useEffect(() => {
     for (const mix of trackMix) {
       const node = stemNodesRef.current.get(trackKindKey(mix.kind));
       if (node) {
-        node.gain.gain.value = mix.muted
-          ? 0
-          : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
+        if (node.gain) {
+          node.gain.gain.value = mix.muted
+            ? 0
+            : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
+        } else {
+          node.audio.muted = mix.muted;
+          node.audio.volume = mix.muted
+            ? 0
+            : Math.min(1, Math.max(0, mix.volume * masterVolume));
+        }
       }
     }
     if (videoRef.current) {
@@ -845,8 +851,8 @@ export function EditorView({
       node.audio.pause();
       node.audio.removeAttribute("src");
       try {
-        node.source.disconnect();
-        node.gain.disconnect();
+        node.source?.disconnect();
+        node.gain?.disconnect();
       } catch {
         // Ignore disconnected nodes
       }

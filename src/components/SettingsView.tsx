@@ -380,6 +380,7 @@ export function SettingsView({
   const micStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
   const micRafRef = useRef<number | null>(null);
+  const micPollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const prev = prevSettingsRef.current;
@@ -445,6 +446,10 @@ export function SettingsView({
       cancelAnimationFrame(micRafRef.current);
       micRafRef.current = null;
     }
+    if (micPollTimerRef.current !== null) {
+      window.clearInterval(micPollTimerRef.current);
+      micPollTimerRef.current = null;
+    }
     if (micStreamRef.current) {
       for (const track of micStreamRef.current.getTracks()) {
         track.stop();
@@ -463,9 +468,34 @@ export function SettingsView({
     return () => stopMicTester();
   }, []);
 
+  const startLinuxMicPoll = () => {
+    setMicTesting(true);
+    let busy = false;
+    const pollOnce = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const lvl = await api.pollLinuxMicLevel();
+        setMicLevelPct(Math.min(100, Math.max(0, Math.round(lvl))));
+      } catch {
+        // ignore transient poll errors
+      } finally {
+        busy = false;
+      }
+    };
+    void pollOnce();
+    micPollTimerRef.current = window.setInterval(() => {
+      void pollOnce();
+    }, 150);
+  };
+
   const toggleMicTester = async () => {
     if (micTesting) {
       stopMicTester();
+      return;
+    }
+    if (isLinux) {
+      startLinuxMicPoll();
       return;
     }
     try {
@@ -493,6 +523,10 @@ export function SettingsView({
       };
       update();
     } catch (err) {
+      if (String(err).includes("NotAllowedError")) {
+        startLinuxMicPoll();
+        return;
+      }
       onNotify(t.settings.micTesterUnavailable, String(err), "info");
     }
   };

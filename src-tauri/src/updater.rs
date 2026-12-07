@@ -152,7 +152,9 @@ pub fn download_and_install_update(
     installer_name: Option<&str>,
 ) -> Result<(), String> {
     if !is_allowed_github_download_url(download_url) {
-        return Err("Update download URL must be a valid GitHub HTTPS release asset URL".to_string());
+        return Err(
+            "Update download URL must be a valid GitHub HTTPS release asset URL".to_string(),
+        );
     }
 
     let filename = sanitize_installer_name(installer_name.unwrap_or("iKoch-setup.exe"));
@@ -182,8 +184,8 @@ pub fn download_and_install_update(
         return Err(format!("Failed to download update installer: {stderr}"));
     }
 
-    let meta = fs::metadata(&part_path)
-        .map_err(|e| format!("Downloaded installer missing: {e}"))?;
+    let meta =
+        fs::metadata(&part_path).map_err(|e| format!("Downloaded installer missing: {e}"))?;
     if meta.len() < 100 * 1024 {
         let _ = fs::remove_file(&part_path);
         return Err("Downloaded installer file is unexpectedly small or corrupted".to_string());
@@ -195,9 +197,12 @@ pub fn download_and_install_update(
     fs::rename(&part_path, &target_path)
         .map_err(|e| format!("Failed to finalize installer file: {e}"))?;
 
-    Command::new(&target_path)
-        .spawn()
-        .map_err(|e| format!("Failed to launch installer '{}': {e}", target_path.display()))?;
+    Command::new(&target_path).spawn().map_err(|e| {
+        format!(
+            "Failed to launch installer '{}': {e}",
+            target_path.display()
+        )
+    })?;
 
     let state = app.state::<AppState>();
     state.mark_quitting();
@@ -327,7 +332,11 @@ mod tests {
         assert!(is_allowed_github_download_url(
             "https://github.com/its-lemon/iKoch/releases/download/v0.1.4/iKoch_0.1.4_x64-setup.exe"
         ));
-        assert!(!is_allowed_github_download_url("http://github.com/evil.exe"));
-        assert!(!is_allowed_github_download_url("https://evil.example.com/setup.exe"));
+        assert!(!is_allowed_github_download_url(
+            "http://github.com/evil.exe"
+        ));
+        assert!(!is_allowed_github_download_url(
+            "https://evil.example.com/setup.exe"
+        ));
     }
 }

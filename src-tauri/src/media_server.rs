@@ -139,6 +139,11 @@ fn handle_connection(
     let target = parts.next().unwrap_or("");
 
     let is_head = method.eq_ignore_ascii_case("HEAD");
+    if method.eq_ignore_ascii_case("OPTIONS") {
+        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Headers: Range\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(resp.as_bytes());
+        return;
+    }
     if !is_head && !method.eq_ignore_ascii_case("GET") {
         write_simple_response(&mut stream, "405 Method Not Allowed", "Method Not Allowed");
         return;
@@ -205,7 +210,7 @@ fn handle_connection(
             Some((s, e)) => ("206 Partial Content", s, e),
             None => {
                 let hdr = format!(
-                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{file_len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nAccess-Control-Allow-Origin: *\r\nContent-Range: bytes */{file_len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 );
                 let _ = stream.write_all(hdr.as_bytes());
                 return;
@@ -213,7 +218,7 @@ fn handle_connection(
         }
     } else if file_len == 0 {
         let hdr = format!(
-            "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Type: {mime}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nAccept-Ranges: bytes\r\nContent-Type: {mime}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
         let _ = stream.write_all(hdr.as_bytes());
         return;
@@ -223,7 +228,7 @@ fn handle_connection(
 
     let content_len = end.saturating_sub(start).saturating_add(1);
     let mut headers = format!(
-        "HTTP/1.1 {status_line}\r\nAccept-Ranges: bytes\r\nContent-Type: {mime}\r\nContent-Length: {content_len}\r\nCache-Control: no-cache\r\nConnection: close\r\n"
+        "HTTP/1.1 {status_line}\r\nAccess-Control-Allow-Origin: *\r\nAccept-Ranges: bytes\r\nContent-Type: {mime}\r\nContent-Length: {content_len}\r\nCache-Control: no-cache\r\nConnection: close\r\n"
     );
     if status_line.starts_with("206") {
         headers.push_str(&format!(
@@ -274,7 +279,7 @@ fn handle_connection(
 
 fn write_simple_response(stream: &mut TcpStream, status: &str, body: &str) {
     let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes());

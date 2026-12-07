@@ -187,6 +187,8 @@ export const api = {
 
   getSupportedCodecs: () => invoke<VideoCodec[]>("get_supported_codecs"),
 
+  pollLinuxMicLevel: () => invoke<number>("poll_linux_mic_level"),
+
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
 
   downloadAndInstallUpdate: (

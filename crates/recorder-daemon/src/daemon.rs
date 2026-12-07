@@ -1454,6 +1454,20 @@ impl DaemonRuntime {
             || new_settings.audio.app_audio_slots != self.settings.audio.app_audio_slots;
         let replay_enabled_changed =
             new_settings.replay_buffer.enabled != self.settings.replay_buffer.enabled;
+        #[cfg(target_os = "linux")]
+        let gsr_restart_needed = self.gsr.as_mut().is_some_and(|g| g.is_replay_running())
+            && (new_settings.video.fps != self.settings.video.fps
+                || new_settings.video.codec != self.settings.video.codec
+                || new_settings.video.bitrate_kbps != self.settings.video.bitrate_kbps
+                || new_settings.video.rate_control != self.settings.video.rate_control
+                || new_settings.replay_buffer.duration_secs
+                    != self.settings.replay_buffer.duration_secs
+                || new_settings.replay_buffer.reset_buffer_on_clip
+                    != self.settings.replay_buffer.reset_buffer_on_clip
+                || new_settings.audio.game_enabled != self.settings.audio.game_enabled
+                || new_settings.audio.mic_enabled != self.settings.audio.mic_enabled
+                || new_settings.audio.separate_tracks != self.settings.audio.separate_tracks
+                || new_settings.audio.app_audio_slots != self.settings.audio.app_audio_slots);
 
         self.router.update_replay_limits(
             new_settings.replay_buffer.duration_secs,
@@ -1547,6 +1561,20 @@ impl DaemonRuntime {
                 self.settings.audio.separate_tracks,
             );
             self.restart_audio_bridge();
+        }
+        #[cfg(target_os = "linux")]
+        if gsr_restart_needed && !target_changed && self.active_session.is_none() {
+            let desired = self.desired_capture_target();
+            let settings = self.settings.clone();
+            if let Some(gsr) = self.gsr.as_mut() {
+                info!("Restarting gpu-screen-recorder replay buffer to apply updated settings");
+                gsr.stop_replay();
+                if let Some(target) = desired {
+                    if let Err(err) = gsr.ensure_replay_running(&target, &settings) {
+                        warn!("Failed to restart gpu-screen-recorder after settings update: {err}");
+                    }
+                }
+            }
         }
         self.publish_state_snapshot();
     }

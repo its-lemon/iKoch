@@ -58,6 +58,12 @@ export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(() => tabFromHash());
   const [daemon, setDaemon] = useState<DaemonStateSnapshot>(INITIAL_DAEMON);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent)) {
+      document.documentElement.classList.add("is-linux");
+    }
+  }, []);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [windows, setWindows] = useState<WindowInfo[]>([]);
   const [refreshingSources, setRefreshingSources] = useState(false);

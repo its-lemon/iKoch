@@ -3,10 +3,12 @@
 
 use crate::state::{open_or_focus_main_window, AppState};
 use core_capture::{enumerate_monitors, enumerate_windows};
-use core_types::{AppLanguage, CaptureTarget, DaemonStateSnapshot, RecorderCommand, TrayIndicatorState};
+use core_types::{
+    AppLanguage, CaptureTarget, DaemonStateSnapshot, RecorderCommand, TrayIndicatorState,
+};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::Mutex;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -229,7 +231,11 @@ fn build_tray_menu(
     let open_gallery = MenuItem::with_id(
         app,
         "open_gallery",
-        if en { "Open Library" } else { "Открыть галерею" },
+        if en {
+            "Open Library"
+        } else {
+            "Открыть галерею"
+        },
         true,
         None::<&str>,
     )
@@ -246,7 +252,11 @@ fn build_tray_menu(
     // Target selection submenu (`Авто (Игра)`, active Monitors, active top-level Windows).
     let target_sub = Submenu::new(
         app,
-        if en { "Capture Source" } else { "Источник захвата" },
+        if en {
+            "Capture Source"
+        } else {
+            "Источник захвата"
+        },
         true,
     )
     .map_err(|e| e.to_string())?;
@@ -254,7 +264,11 @@ fn build_tray_menu(
     let auto_item = CheckMenuItem::with_id(
         app,
         "target_autogame",
-        if en { "Auto (Active Game)" } else { "Авто (Игра)" },
+        if en {
+            "Auto (Active Game)"
+        } else {
+            "Авто (Игра)"
+        },
         true,
         is_auto,
         None::<&str>,
@@ -291,7 +305,11 @@ fn build_tray_menu(
                 let label = if w.title.is_empty() {
                     w.process_name.clone()
                 } else {
-                    format!("[{}] {}", w.process_name, w.title.chars().take(36).collect::<String>())
+                    format!(
+                        "[{}] {}",
+                        w.process_name,
+                        w.title.chars().take(36).collect::<String>()
+                    )
                 };
                 let checked = matches!(
                     &snap.capture_target,
@@ -314,25 +332,36 @@ fn build_tray_menu(
     let save_clip = MenuItem::with_id(
         app,
         "save_clip",
-        if en { "Save Clip (F9)" } else { "Сохранить клип (F9)" },
+        if en {
+            "Save Clip (F9)"
+        } else {
+            "Сохранить клип (F9)"
+        },
         true,
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
     let rec_label = if snap.active_session.is_some() {
-        if en { "Stop Recording (F10)" } else { "Остановить запись (F10)" }
+        if en {
+            "Stop Recording (F10)"
+        } else {
+            "Остановить запись (F10)"
+        }
     } else if en {
         "Start Recording (F10)"
     } else {
         "Начать запись (F10)"
     };
-    let toggle_session =
-        MenuItem::with_id(app, "toggle_session", rec_label, true, None::<&str>)
-            .map_err(|e| e.to_string())?;
+    let toggle_session = MenuItem::with_id(app, "toggle_session", rec_label, true, None::<&str>)
+        .map_err(|e| e.to_string())?;
     let mute_mic = CheckMenuItem::with_id(
         app,
         "toggle_mic_mute",
-        if en { "Mute Microphone" } else { "Выключить микрофон" },
+        if en {
+            "Mute Microphone"
+        } else {
+            "Выключить микрофон"
+        },
         true,
         snap.mic_muted,
         None::<&str>,

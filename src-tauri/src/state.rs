@@ -210,8 +210,8 @@ pub fn load_or_init_settings(settings_path: &Path) -> AppSettings {
         .replace('/', "\\")
         .trim_end_matches('\\')
         .to_ascii_lowercase();
-    let tmp_inside_output =
-        tmp_norm == format!("{out_norm}\\.tmp") || tmp_norm.starts_with(&format!("{out_norm}\\.tmp\\"));
+    let tmp_inside_output = tmp_norm == format!("{out_norm}\\.tmp")
+        || tmp_norm.starts_with(&format!("{out_norm}\\.tmp\\"));
 
     let mut migrated_temp = false;
     if settings.storage.temp_dir.is_relative() || tmp_inside_output {
@@ -241,7 +241,10 @@ pub fn load_or_init_settings(settings_path: &Path) -> AppSettings {
 /// arbitrary file sizes smoothly with HTTP Range without copying files into memory.
 pub fn allow_directory_in_asset_scope(app: &AppHandle, dir: &Path) {
     if let Err(err) = fs::create_dir_all(dir) {
-        warn!("Failed to ensure media directory '{}': {err}", dir.display());
+        warn!(
+            "Failed to ensure media directory '{}': {err}",
+            dir.display()
+        );
         return;
     }
     if let Err(err) = app.asset_protocol_scope().allow_directory(dir, true) {
@@ -302,12 +305,7 @@ pub fn open_or_focus_main_window(app: &AppHandle, route_hash: Option<&str>) {
 /// Displays a toast notification: native desktop notification via `notify-send` on Linux
 /// (so tiling Wayland compositors like `niri` don't fullscreen/focus a popup window), or a
 /// transparent, always-on-top, click-through WebView toast on Windows.
-pub fn show_toast_overlay(
-    app: &AppHandle,
-    title: String,
-    message: String,
-    duration_ms: u32,
-) {
+pub fn show_toast_overlay(app: &AppHandle, title: String, message: String, duration_ms: u32) {
     let wait_ms = duration_ms.clamp(500, 10_000);
 
     #[cfg(target_os = "linux")]
@@ -317,14 +315,7 @@ pub fn show_toast_overlay(
             let mut cmd = std::process::Command::new("notify-send");
             recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
             if let Err(err) = cmd
-                .args([
-                    "-a",
-                    "iKoch",
-                    "-t",
-                    &wait_ms.to_string(),
-                    &title,
-                    &message,
-                ])
+                .args(["-a", "iKoch", "-t", &wait_ms.to_string(), &title, &message])
                 .status()
             {
                 warn!("notify-send failed ({err}); toast: {title}: {message}");
@@ -379,16 +370,17 @@ pub fn show_toast_overlay(
                     percent_encode_query(&custom_theme.text_primary),
                 ));
             }
-            let builder = WebviewWindowBuilder::new(&handle, "toast", WebviewUrl::App(url_str.into()))
-                .title("iKoch Notification")
-                .inner_size(f64::from(toast_w), f64::from(toast_h))
-                .transparent(true)
-                .decorations(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .resizable(false);
+            let builder =
+                WebviewWindowBuilder::new(&handle, "toast", WebviewUrl::App(url_str.into()))
+                    .title("iKoch Notification")
+                    .inner_size(f64::from(toast_w), f64::from(toast_h))
+                    .transparent(true)
+                    .decorations(false)
+                    .shadow(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .focused(false)
+                    .resizable(false);
 
             if let Ok(win) = builder.build() {
                 let _ = win.set_position(PhysicalPosition::new(x, y));

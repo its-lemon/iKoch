@@ -391,7 +391,7 @@ export function LibraryView({
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg-app)]">
       {/* Header & Filter Bar */}
-      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)]/95 px-6 py-4 backdrop-blur-md">
+      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
@@ -879,8 +879,12 @@ export function LibraryView({
             e.preventDefault();
             e.stopPropagation();
           }}
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--bg-card)]/95 p-1.5 shadow-2xl backdrop-blur-xl"
+          style={{
+            left: contextMenu.x,
+            top: contextMenu.y,
+            backgroundColor: "var(--bg-card, #131826)",
+          }}
+          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
         >
           <button
             type="button"

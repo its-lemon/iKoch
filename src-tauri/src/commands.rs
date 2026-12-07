@@ -8,7 +8,10 @@ use crate::ffmpeg_editor::{
 };
 use crate::state::{allow_directory_in_asset_scope, AppState};
 use crate::webhook::send_file_to_discord_webhook;
-use core_audio::{enumerate_capture_devices, enumerate_render_devices, list_active_audio_apps as list_active_audio_apps_impl};
+use core_audio::{
+    enumerate_capture_devices, enumerate_render_devices,
+    list_active_audio_apps as list_active_audio_apps_impl,
+};
 use core_capture::{enumerate_monitors, enumerate_windows};
 use core_types::{
     ActiveAudioAppInfo, AdvancedExportRequest, AppSettings, AudioDeviceInfo, CaptureTarget,
@@ -165,10 +168,7 @@ pub fn send_recorder_command(
 }
 
 #[tauri::command]
-pub fn set_capture_target(
-    state: State<'_, AppState>,
-    target: CaptureTarget,
-) -> Result<(), String> {
+pub fn set_capture_target(state: State<'_, AppState>, target: CaptureTarget) -> Result<(), String> {
     let mut cfg = state.current_settings();
     cfg.capture.target = target.clone();
     let _ = state.persist_settings(&cfg);
@@ -260,7 +260,11 @@ pub async fn list_clips(
                     return false;
                 }
                 if let Some(g) = &f.game_name {
-                    if !m.game_name.to_ascii_lowercase().contains(&g.to_ascii_lowercase()) {
+                    if !m
+                        .game_name
+                        .to_ascii_lowercase()
+                        .contains(&g.to_ascii_lowercase())
+                    {
                         return false;
                     }
                 }
@@ -346,7 +350,11 @@ pub async fn prepare_editor_media(
     video_path: String,
     buckets: Option<usize>,
 ) -> Result<PreparedEditorMedia, String> {
-    let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
+    let cache_dir = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("editor_cache");
     allow_directory_in_asset_scope(&app, &cache_dir);
     let path = PathBuf::from(video_path);
     let b = buckets.unwrap_or(140);
@@ -391,7 +399,11 @@ pub async fn replace_clip_fast_trim(
     state: State<'_, AppState>,
     req: TrimRequest,
 ) -> Result<ClipMetadata, String> {
-    let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
+    let cache_dir = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("editor_cache");
     tauri::async_runtime::spawn_blocking(move || replace_clip_with_fast_trim(&req, &cache_dir))
         .await
         .map_err(|e| format!("Join error: {e}"))?
@@ -402,7 +414,11 @@ pub async fn replace_clip_advanced(
     state: State<'_, AppState>,
     req: AdvancedExportRequest,
 ) -> Result<ClipMetadata, String> {
-    let cache_dir = state.current_settings().storage.temp_dir.join("editor_cache");
+    let cache_dir = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("editor_cache");
     tauri::async_runtime::spawn_blocking(move || replace_clip_with_advanced(&req, &cache_dir))
         .await
         .map_err(|e| format!("Join error: {e}"))?
@@ -576,6 +592,66 @@ pub async fn get_supported_codecs() -> Result<Vec<core_types::VideoCodec>, Strin
 }
 
 #[tauri::command]
+pub async fn poll_linux_mic_level() -> Result<u8, String> {
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(|| {
+            use std::io::Read;
+            use std::process::Stdio;
+
+            let mut cmd = Command::new("parec");
+            recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
+            let Ok(mut child) = cmd
+                .args([
+                    "--raw",
+                    "--format=s16le",
+                    "--channels=1",
+                    "--rate=16000",
+                    "--latency-msec=40",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            else {
+                return 0;
+            };
+
+            // 120 ms @ 16 kHz mono s16le = 3840 bytes
+            let mut buf = [0u8; 3840];
+            let mut read_total = 0usize;
+            if let Some(mut stdout) = child.stdout.take() {
+                while read_total < buf.len() {
+                    match stdout.read(&mut buf[read_total..]) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => read_total += n,
+                    }
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+
+            let mut peak = 0.0_f32;
+            for chunk in buf[..read_total].chunks_exact(2) {
+                let sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+                let norm = (f32::from(sample) / 32768.0).abs();
+                if norm > peak {
+                    peak = norm;
+                }
+            }
+            let pct = (peak * 180.0).clamp(0.0, 100.0).round();
+            pct as u8
+        })
+        .await
+        .map_err(|e| format!("Join error: {e}"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(0)
+    }
+}
+
+#[tauri::command]
 pub async fn check_for_updates() -> Result<crate::updater::UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(|| {
         crate::updater::check_for_updates(env!("CARGO_PKG_VERSION"))
@@ -591,11 +667,7 @@ pub async fn download_and_install_update(
     installer_name: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::updater::download_and_install_update(
-            &app,
-            &download_url,
-            installer_name.as_deref(),
-        )
+        crate::updater::download_and_install_update(&app, &download_url, installer_name.as_deref())
     })
     .await
     .map_err(|e| format!("Join error: {e}"))?
