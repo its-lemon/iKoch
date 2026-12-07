@@ -457,20 +457,19 @@ fn build_gsr_common_args_full(
     has_input: bool,
     restore_portal_session: bool,
 ) -> Vec<String> {
+    let quality = match settings.video.bitrate_kbps {
+        0..=8_000 => "medium",
+        8_001..=18_000 => "high",
+        18_001..=35_000 => "very_high",
+        _ => "ultra",
+    };
     let (bm, q) = match settings.video.rate_control {
         RateControlMode::Cbr => (
             "cbr",
             settings.video.bitrate_kbps.clamp(1000, 150_000).to_string(),
         ),
-        _ => {
-            let quality = match settings.video.bitrate_kbps {
-                0..=8_000 => "medium",
-                8_001..=18_000 => "high",
-                18_001..=35_000 => "very_high",
-                _ => "ultra",
-            };
-            ("vbr", quality.to_string())
-        }
+        RateControlMode::Cqp => ("qp", quality.to_string()),
+        RateControlMode::Vbr => ("vbr", quality.to_string()),
     };
 
     let mut args = vec![
@@ -979,6 +978,11 @@ mod tests {
         let vbr_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
         assert!(vbr_high.windows(2).any(|w| w == ["-bm", "vbr"]));
         assert!(vbr_high.windows(2).any(|w| w == ["-q", "high"]));
+
+        settings.video.rate_control = RateControlMode::Cqp;
+        let cqp_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        assert!(cqp_high.windows(2).any(|w| w == ["-bm", "qp"]));
+        assert!(cqp_high.windows(2).any(|w| w == ["-q", "high"]));
 
         settings.audio.app_audio_slots = vec![
             core_types::AppAudioSlotConfig {

@@ -295,6 +295,7 @@ export const ru = {
     savedPill: "Сохранено",
     advancedSettings: "Расширенные настройки",
     advancedCaptureHint: "HDR, выбор GPU-энкодера, курсор, рамка, лимит ОЗУ и списки игр",
+    advancedCaptureHintLinux: "Режим битрейта (Rate Control) и захват курсора",
     advancedAudioHint: "Разделение дорожек MP4, Noise Gate, лимитер и синхронизация с Редактором",
     advancedStorageHint: "Режим автоочистки кэша, временная папка, ремукс fMP4 и квоты диска",
     qualityPresetLabel: "Качество и вес клипа",

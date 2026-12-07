@@ -286,6 +286,7 @@ export const en: Translations = {
     savedPill: "Saved",
     advancedSettings: "Advanced settings",
     advancedCaptureHint: "HDR tone mapping, GPU preference, cursor, border, RAM cap & game lists",
+    advancedCaptureHintLinux: "Rate control & cursor capture",
     advancedAudioHint: "MP4 track separation, Noise Gate, soft limiter & editor volume sync",
     advancedStorageHint: "Cache cleanup mode, temp folder, fMP4 remux & disk quotas",
     qualityPresetLabel: "Clip Quality & Size",

@@ -1368,9 +1368,17 @@ export function SettingsView({
 
                 <AdvancedAccordion
                   title={t.settings.advancedSettings}
-                  hint={t.settings.advancedCaptureHint}
+                  hint={
+                    isLinux
+                      ? t.settings.advancedCaptureHintLinux
+                      : t.settings.advancedCaptureHint
+                  }
                 >
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div
+                    className={`grid grid-cols-1 gap-4 ${
+                      isLinux ? "md:grid-cols-2" : "md:grid-cols-3"
+                    }`}
+                  >
                     {!isLinux && (
                       <div>
                         <div className={`${labelTitleCls} flex items-center gap-1.5`}>
