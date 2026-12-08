@@ -72,6 +72,7 @@ export function App() {
     sortOrder: "newest",
   });
   const libraryScrollTopRef = useRef(0);
+  const libraryVisibleCountRef = useRef(36);
 
   const [toasts, setToasts] = useState<UiToast[]>([]);
 
@@ -474,6 +475,7 @@ export function App() {
                 persistedState={libraryState}
                 onPersistedStateChange={setLibraryState}
                 scrollTopRef={libraryScrollTopRef}
+                visibleCountRef={libraryVisibleCountRef}
                 onRefresh={refreshClips}
                 onOpenEditor={(clip) => {
                   setSelectedClip(clip);

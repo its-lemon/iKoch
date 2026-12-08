@@ -66,6 +66,7 @@ interface LibraryViewProps {
   persistedState: LibraryPersistedState;
   onPersistedStateChange: (next: LibraryPersistedState) => void;
   scrollTopRef: MutableRefObject<number>;
+  visibleCountRef: MutableRefObject<number>;
   onRefresh: () => Promise<void>;
   onOpenEditor: (clip: ClipMetadata) => void;
   onClipUpdated: (clip: ClipMetadata) => void;
@@ -87,6 +88,7 @@ export function LibraryView({
   persistedState,
   onPersistedStateChange,
   scrollTopRef,
+  visibleCountRef,
   onRefresh,
   onOpenEditor,
   onClipUpdated,
@@ -138,7 +140,9 @@ export function LibraryView({
   const [hoveredCardPath, setHoveredCardPath] = useState<string | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const hoverVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [visibleCount, setVisibleCount] = useState(36);
+  const [visibleCount, setVisibleCount] = useState(() =>
+    Math.max(36, visibleCountRef.current)
+  );
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -278,9 +282,17 @@ export function LibraryView({
     return filtered;
   }, [clips, kindTab, gameFilter, searchQuery, sortOrder]);
 
+  const prevFilterKeyRef = useRef(
+    `${searchQuery}\u0000${gameFilter}\u0000${kindTab}\u0000${sortOrder}`
+  );
+
   useEffect(() => {
+    const filterKey = `${searchQuery}\u0000${gameFilter}\u0000${kindTab}\u0000${sortOrder}`;
+    if (prevFilterKeyRef.current === filterKey) return;
+    prevFilterKeyRef.current = filterKey;
+    visibleCountRef.current = 36;
     setVisibleCount(36);
-  }, [searchQuery, gameFilter, kindTab, sortOrder]);
+  }, [searchQuery, gameFilter, kindTab, sortOrder, visibleCountRef]);
 
   const visibleClips = useMemo(
     () => filteredClips.slice(0, visibleCount),
@@ -295,7 +307,12 @@ export function LibraryView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((n) => Math.min(filteredClips.length, n + 36));
+          const next = Math.min(
+            filteredClips.length,
+            visibleCountRef.current + 36
+          );
+          visibleCountRef.current = next;
+          setVisibleCount(next);
         }
       },
       { root, rootMargin: "320px 0px" }
