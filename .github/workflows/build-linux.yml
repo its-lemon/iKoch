@@ -90,14 +90,14 @@ jobs:
           APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
           echo "Bundled GLib libraries before removal:"
-          ls -l squashfs-root/usr/lib/libglib-2.0.so.0* \
-                squashfs-root/usr/lib/libgio-2.0.so.0* \
-                squashfs-root/usr/lib/libgobject-2.0.so.0* \
-                squashfs-root/usr/lib/libgmodule-2.0.so.0* 2>/dev/null || true
-          rm -f squashfs-root/usr/lib/libglib-2.0.so.0* \
-                squashfs-root/usr/lib/libgio-2.0.so.0* \
-                squashfs-root/usr/lib/libgobject-2.0.so.0* \
-                squashfs-root/usr/lib/libgmodule-2.0.so.0*
+          ls -l squashfs-root/usr/lib/libglib-2.0.so* \
+                squashfs-root/usr/lib/libgio-2.0.so* \
+                squashfs-root/usr/lib/libgobject-2.0.so* \
+                squashfs-root/usr/lib/libgmodule-2.0.so* 2>/dev/null || true
+          rm -f squashfs-root/usr/lib/libglib-2.0.so* \
+                squashfs-root/usr/lib/libgio-2.0.so* \
+                squashfs-root/usr/lib/libgobject-2.0.so* \
+                squashfs-root/usr/lib/libgmodule-2.0.so*
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
