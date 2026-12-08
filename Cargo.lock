@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "core-audio"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "core-types",
  "crossbeam-channel",
@@ -645,6 +645,7 @@ dependencies = [
  "nnnoiseless",
  "parking_lot",
  "rubato",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "wasapi",
@@ -653,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "core-capture"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "ashpd",
  "core-types",
@@ -670,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "core-encode"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "core-capture",
  "core-types",
@@ -725,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "core-mux"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "core-audio",
  "core-types",
@@ -738,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "core-types"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -2264,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "ikoch"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3627,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-daemon"
-version = "0.2.9"
+version = "0.3.0"
 dependencies = [
  "ashpd",
  "chrono",
