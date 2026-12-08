@@ -136,7 +136,107 @@ pub fn get_media_server_base_url(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
-    enumerate_monitors().map_err(|e| e.to_string())
+    let mut monitors = enumerate_monitors().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    reconcile_gsr_monitor_ids(&mut monitors);
+    Ok(monitors)
+}
+
+/// Queries `gpu-screen-recorder --list-capture-options` with a short timeout.
+///
+/// Returns `None` on any command error so callers keep the previously enumerated list.
+#[cfg(target_os = "linux")]
+fn gsr_capture_options() -> Option<Vec<(String, u32, u32)>> {
+    use std::process::Stdio;
+
+    let mut cmd = Command::new("gpu-screen-recorder");
+    recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
+    cmd.arg("--list-capture-options")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if text.trim().is_empty() {
+        text = String::from_utf8_lossy(&out.stderr).into_owned();
+    }
+
+    let mut options = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some((name, size)) = line.rsplit_once('|') else {
+            continue;
+        };
+        let name = name.trim();
+        let lower = name.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "window" | "screen" | "screen-direct" | "portal"
+        ) {
+            continue;
+        }
+        let Some((width, height)) = size.trim().split_once('x') else {
+            continue;
+        };
+        let (Ok(width), Ok(height)) = (width.trim().parse::<u32>(), height.trim().parse::<u32>())
+        else {
+            continue;
+        };
+        if width > 0 && height > 0 {
+            options.push((name.to_string(), width, height));
+        }
+    }
+    Some(options)
+}
+
+/// Aligns sysfs connector ids with the names reported by gpu-screen-recorder.
+#[cfg(target_os = "linux")]
+fn reconcile_gsr_monitor_ids(monitors: &mut [MonitorInfo]) {
+    if monitors.is_empty() {
+        return;
+    }
+    let Some(options) = gsr_capture_options() else {
+        return;
+    };
+    for monitor in monitors.iter_mut() {
+        if options
+            .iter()
+            .any(|(name, _, _)| name == &monitor.monitor_id)
+        {
+            continue;
+        }
+        let mut by_size = options
+            .iter()
+            .filter(|(_, width, height)| *width == monitor.width && *height == monitor.height);
+        let Some((name, _, _)) = by_size.next() else {
+            continue;
+        };
+        if by_size.next().is_some() {
+            continue;
+        }
+        monitor.monitor_id = name.clone();
+        monitor.name = format!("{name} ({}x{})", monitor.width, monitor.height);
+    }
 }
 
 #[tauri::command]

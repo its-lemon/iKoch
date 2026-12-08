@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
@@ -234,19 +234,88 @@ pub fn probe_mp4_audio_stream_count(path: &Path) -> Option<usize> {
         .map(Vec::len)
 }
 
-fn resolve_gsr_window_arg(target: &CaptureTarget) -> String {
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
-        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"));
-    if is_wayland {
-        return "portal".to_string();
-    }
-    match target {
-        CaptureTarget::Monitor { monitor_id, .. }
-            if !monitor_id.is_empty() && monitor_id != "DISPLAY-0" && monitor_id != "wayland-0" =>
-        {
-            monitor_id.clone()
+fn is_wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+}
+
+fn find_gsr_kms_server() -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("gsr-kms-server");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
-        _ => "screen".to_string(),
+    }
+    let fallback = PathBuf::from("/usr/bin/gsr-kms-server");
+    fallback.is_file().then_some(fallback)
+}
+
+/// Returns whether direct KMS monitor capture may be attempted.
+///
+/// `gsr-kms-server` needs `cap_sys_admin`; without it `gpu-screen-recorder` can block on a polkit
+/// prompt, so the portal is preferred. If the helper or `getcap` is missing, the attempt is
+/// allowed and the existing replay-exit fallback takes over.
+fn kms_direct_capture_allowed() -> bool {
+    static ALLOWED: OnceLock<bool> = OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        let Some(server) = find_gsr_kms_server() else {
+            return true;
+        };
+        let mut cmd = Command::new("getcap");
+        clean_appimage_env(&mut cmd);
+        match cmd.arg(&server).output() {
+            Ok(out) => {
+                let caps = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                caps.to_ascii_lowercase().contains("cap_sys_admin")
+            }
+            // getcap is not installed: keep the previous behaviour and rely on the fallback.
+            Err(_) => true,
+        }
+    })
+}
+
+/// Resolves the `gpu-screen-recorder -w` argument for `target`.
+///
+/// On Wayland a concrete monitor connector (for example `DP-1`) is captured directly via KMS,
+/// while windows and placeholder ids have to go through the xdg-desktop-portal picker (`portal`).
+/// On X11 the existing `screen` fallback is preserved.
+fn resolve_gsr_window_arg_for(is_wayland: bool, target: &CaptureTarget) -> String {
+    match target {
+        CaptureTarget::Monitor { monitor_id, .. } => {
+            let monitor_id = monitor_id.trim();
+            if !is_wayland {
+                // Preserve the legacy X11 mapping: only the generic ids fall back to `screen`.
+                if monitor_id.is_empty() || monitor_id == "DISPLAY-0" || monitor_id == "wayland-0" {
+                    "screen".to_string()
+                } else {
+                    monitor_id.to_string()
+                }
+            } else {
+                let placeholder = monitor_id.is_empty()
+                    || monitor_id == "wayland-0"
+                    || monitor_id == "DISPLAY-0"
+                    || monitor_id == "screen"
+                    || monitor_id == "portal";
+                if placeholder {
+                    "portal".to_string()
+                } else {
+                    monitor_id.to_string()
+                }
+            }
+        }
+        CaptureTarget::SpecificWindow { .. } | CaptureTarget::AutoGame => {
+            if is_wayland {
+                "portal".to_string()
+            } else {
+                "screen".to_string()
+            }
+        }
     }
 }
 
@@ -441,22 +510,29 @@ pub fn build_gsr_audio_tracks_metadata(
         .collect()
 }
 
+#[cfg(test)]
 fn build_gsr_common_args_with_audio(
+    is_wayland: bool,
     target: &CaptureTarget,
     settings: &AppSettings,
     has_output: bool,
     has_input: bool,
 ) -> Vec<String> {
-    build_gsr_common_args_full(target, settings, has_output, has_input, true)
+    build_gsr_common_args_full(
+        is_wayland, target, settings, has_output, has_input, true, false,
+    )
+    .0
 }
 
 fn build_gsr_common_args_full(
+    is_wayland: bool,
     target: &CaptureTarget,
     settings: &AppSettings,
     has_output: bool,
     has_input: bool,
     restore_portal_session: bool,
-) -> Vec<String> {
+    force_portal: bool,
+) -> (Vec<String>, String) {
     let quality = match settings.video.bitrate_kbps {
         0..=8_000 => "medium",
         8_001..=18_000 => "high",
@@ -472,9 +548,15 @@ fn build_gsr_common_args_full(
         RateControlMode::Vbr => ("vbr", quality.to_string()),
     };
 
+    let window_arg = if force_portal {
+        "portal".to_string()
+    } else {
+        resolve_gsr_window_arg_for(is_wayland, target)
+    };
+
     let mut args = vec![
         "-w".to_string(),
-        resolve_gsr_window_arg(target),
+        window_arg.clone(),
         "-f".to_string(),
         settings.video.fps.clamp(15, 240).to_string(),
         "-c".to_string(),
@@ -492,7 +574,7 @@ fn build_gsr_common_args_full(
         "-ac".to_string(),
         "aac".to_string(),
     ];
-    if restore_portal_session {
+    if restore_portal_session && window_arg == "portal" {
         args.extend(["-restore-portal-session".to_string(), "yes".to_string()]);
     }
     args.extend(["-fallback-cpu-encoding".to_string(), "yes".to_string()]);
@@ -502,14 +584,16 @@ fn build_gsr_common_args_full(
         args.push(gsr_arg);
     }
 
-    args
+    (args, window_arg)
 }
 
 fn build_gsr_common_args(
+    is_wayland: bool,
     target: &CaptureTarget,
     settings: &AppSettings,
     restore_portal_session: bool,
-) -> (Vec<String>, Vec<(TrackKind, String, f32)>) {
+    force_portal: bool,
+) -> (Vec<String>, String, Vec<(TrackKind, String, f32)>) {
     let has_output = if settings.audio.game_enabled {
         has_audio_endpoint(false)
     } else {
@@ -520,18 +604,20 @@ fn build_gsr_common_args(
     } else {
         false
     };
-    let args = build_gsr_common_args_full(
+    let (args, window_arg) = build_gsr_common_args_full(
+        is_wayland,
         target,
         settings,
         has_output,
         has_input,
         restore_portal_session,
+        force_portal,
     );
     let planned_tracks = build_gsr_audio_plan(settings, has_output, has_input)
         .into_iter()
         .map(|(_, kind, label, vol)| (kind, label, vol))
         .collect();
-    (args, planned_tracks)
+    (args, window_arg, planned_tracks)
 }
 
 /// Manages `gpu-screen-recorder` replay buffer and session recording processes on Linux.
@@ -539,12 +625,16 @@ pub struct GsrBackend {
     replay_staging_dir: PathBuf,
     replay_child: Option<Child>,
     replay_started_at: Option<Instant>,
+    replay_spawned_at: Option<Instant>,
     replay_duration_secs: f64,
     replay_stderr_tail: Arc<Mutex<Vec<String>>>,
+    replay_window_arg: Option<String>,
     last_replay_request: Option<(CaptureTarget, AppSettings)>,
     last_replay_audio_tracks: Vec<(TrackKind, String, f32)>,
     restore_portal_session: bool,
     portal_retry_attempted: bool,
+    portal_fallback_for: Option<CaptureTarget>,
+    portal_fallback_notice: Option<CaptureTarget>,
     session_child: Option<(Child, PathBuf, Instant)>,
     last_session_audio_tracks: Vec<(TrackKind, String, f32)>,
     session_stderr_tail: Arc<Mutex<Vec<String>>>,
@@ -560,12 +650,16 @@ impl GsrBackend {
             replay_staging_dir,
             replay_child: None,
             replay_started_at: None,
+            replay_spawned_at: None,
             replay_duration_secs: 30.0,
             replay_stderr_tail: Arc::new(Mutex::new(Vec::new())),
+            replay_window_arg: None,
             last_replay_request: None,
             last_replay_audio_tracks: Vec::new(),
             restore_portal_session: true,
             portal_retry_attempted: false,
+            portal_fallback_for: None,
+            portal_fallback_notice: None,
             session_child: None,
             last_session_audio_tracks: Vec::new(),
             session_stderr_tail: Arc::new(Mutex::new(Vec::new())),
@@ -646,23 +740,87 @@ impl GsrBackend {
         }
     }
 
+    /// Returns (once) the capture target for which direct KMS capture fell back to the portal.
+    pub fn take_portal_fallback_notice(&mut self) -> Option<CaptureTarget> {
+        self.portal_fallback_notice.take()
+    }
+
+    /// Returns whether the portal must be used for `target`, remembering targets that cannot be
+    /// captured directly (no KMS capability) so a later target change also clears the portal token.
+    fn force_portal_for_target(&mut self, is_wayland: bool, target: &CaptureTarget) -> bool {
+        if is_wayland
+            && matches!(target, CaptureTarget::Monitor { .. })
+            && !kms_direct_capture_allowed()
+        {
+            self.portal_fallback_for = Some(target.clone());
+        }
+        self.portal_fallback_for.as_ref() == Some(target)
+    }
+
+    /// Drops the portal fallback state when the user selects a different capture target,
+    /// clearing the cached portal token so the picker is shown instead of the old source.
+    fn sync_portal_fallback_target(&mut self, target: &CaptureTarget) {
+        if let Some(fallback_target) = self.portal_fallback_for.clone() {
+            if &fallback_target != target {
+                warn!(
+                    "Capture target changed while using the portal fallback; clearing the cached portal token"
+                );
+                clear_portal_restore_token_cache();
+                self.portal_fallback_for = None;
+            }
+        }
+    }
+
     /// Checks whether active `gpu-screen-recorder` child processes exited unexpectedly.
     ///
-    /// If the replay process exited due to a stale portal `restore_token` (`Start failed` /
-    /// `exit status: 50`) while `-restore-portal-session yes` was enabled, clears the cached
-    /// portal token and retries once without `-restore-portal-session yes`.
+    /// If a direct Wayland monitor capture exits within a few seconds, retries once through the
+    /// xdg-desktop-portal (clearing the cached token so the picker is shown). If the replay process
+    /// exited due to a stale portal `restore_token` (`Start failed` / `exit status: 50`) while
+    /// `-restore-portal-session yes` was enabled, clears the cached portal token and retries once
+    /// without `-restore-portal-session yes`.
     pub fn poll_health(&mut self) -> Option<String> {
         if let Some(child) = self.replay_child.as_mut() {
             match child.try_wait() {
                 Ok(None) => {}
                 Ok(Some(status)) => {
+                    let lived = self.replay_spawned_at.map(|started| started.elapsed());
                     self.replay_child = None;
                     self.replay_started_at = None;
+                    self.replay_spawned_at = None;
+                    let window_arg = self.replay_window_arg.take();
                     let detail = Self::format_stderr_tail(&self.replay_stderr_tail);
                     let msg = format!("gpu-screen-recorder replay exited ({status}){detail}");
                     warn!("{msg}");
+
+                    if let Some((target, settings)) = self.last_replay_request.clone() {
+                        let quick_direct_monitor_failure = is_wayland_session()
+                            && matches!(target, CaptureTarget::Monitor { .. })
+                            && window_arg.as_deref() != Some("portal")
+                            && lived.is_some_and(|d| d < Duration::from_secs(5))
+                            && self.portal_fallback_for.as_ref() != Some(&target);
+                        if quick_direct_monitor_failure {
+                            warn!(
+                                "Direct monitor capture exited within 5s; clearing the portal token and retrying through the xdg-desktop-portal"
+                            );
+                            clear_portal_restore_token_cache();
+                            self.portal_fallback_for = Some(target.clone());
+                            match self.ensure_replay_running(&target, &settings) {
+                                Ok(()) => {
+                                    self.portal_fallback_notice = Some(target);
+                                    return None;
+                                }
+                                Err(fallback_err) => {
+                                    return Some(format!(
+                                        "{msg}; portal fallback failed: {fallback_err}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+
                     if self.restore_portal_session
                         && !self.portal_retry_attempted
+                        && self.portal_fallback_for.is_none()
                         && is_portal_restore_error(&msg)
                     {
                         warn!("Detected stale portal restore token; clearing cache and retrying without -restore-portal-session yes");
@@ -685,6 +843,8 @@ impl GsrBackend {
                 Err(err) => {
                     self.replay_child = None;
                     self.replay_started_at = None;
+                    self.replay_spawned_at = None;
+                    self.replay_window_arg = None;
                     let msg = format!("gpu-screen-recorder replay wait failed: {err}");
                     warn!("{msg}");
                     return Some(msg);
@@ -724,16 +884,24 @@ impl GsrBackend {
         target: &CaptureTarget,
         settings: &AppSettings,
     ) -> Result<(), String> {
+        self.sync_portal_fallback_target(target);
         if self.is_replay_running() {
             return Ok(());
         }
         fs::create_dir_all(&self.replay_staging_dir)
             .map_err(|e| format!("create gsr staging dir failed: {e}"))?;
 
+        let is_wayland = is_wayland_session();
+        let force_portal = self.force_portal_for_target(is_wayland, target);
         self.last_replay_request = Some((target.clone(), settings.clone()));
         let dur_secs = settings.replay_buffer.duration_secs.clamp(15, 300);
-        let (mut args, planned_tracks) =
-            build_gsr_common_args(target, settings, self.restore_portal_session);
+        let (mut args, window_arg, planned_tracks) = build_gsr_common_args(
+            is_wayland,
+            target,
+            settings,
+            self.restore_portal_session,
+            force_portal,
+        );
         self.last_replay_audio_tracks = planned_tracks;
         args.push("-r".to_string());
         args.push(dur_secs.to_string());
@@ -764,11 +932,13 @@ impl GsrBackend {
         info!(
             "Started gpu-screen-recorder replay buffer (pid={}, window={}, {}s)",
             child.id(),
-            resolve_gsr_window_arg(target),
+            window_arg,
             dur_secs
         );
         self.replay_child = Some(child);
         self.replay_started_at = Some(Instant::now());
+        self.replay_spawned_at = Some(Instant::now());
+        self.replay_window_arg = Some(window_arg);
         self.replay_duration_secs = f64::from(dur_secs);
         Ok(())
     }
@@ -776,6 +946,8 @@ impl GsrBackend {
     /// Stops the active replay buffer process cleanly.
     pub fn stop_replay(&mut self) {
         self.replay_started_at = None;
+        self.replay_spawned_at = None;
+        self.replay_window_arg = None;
         if let Some(mut child) = self.replay_child.take() {
             let pid = child.id();
             let _ = send_signal(pid, "-INT");
@@ -873,8 +1045,16 @@ impl GsrBackend {
         if let Some(parent) = dest_mp4.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("create session dir failed: {e}"))?;
         }
-        let (mut args, planned_tracks) =
-            build_gsr_common_args(target, settings, self.restore_portal_session);
+        self.sync_portal_fallback_target(target);
+        let is_wayland = is_wayland_session();
+        let force_portal = self.force_portal_for_target(is_wayland, target);
+        let (mut args, window_arg, planned_tracks) = build_gsr_common_args(
+            is_wayland,
+            target,
+            settings,
+            self.restore_portal_session,
+            force_portal,
+        );
         self.last_session_audio_tracks = planned_tracks;
         args.push("-o".to_string());
         args.push(dest_mp4.to_string_lossy().to_string());
@@ -895,8 +1075,9 @@ impl GsrBackend {
         }
 
         info!(
-            "Started gpu-screen-recorder session (pid={}) -> {}",
+            "Started gpu-screen-recorder session (pid={}, window={}) -> {}",
             child.id(),
+            window_arg,
             dest_mp4.display()
         );
         self.session_child = Some((child, dest_mp4.to_path_buf(), Instant::now()));
@@ -959,7 +1140,7 @@ mod tests {
             name: "DP-1".to_string(),
         };
 
-        let cbr_args = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        let cbr_args = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(cbr_args
             .windows(2)
             .any(|w| w == ["-fallback-cpu-encoding", "yes"]));
@@ -970,17 +1151,17 @@ mod tests {
         assert!(!cbr_args.iter().any(|a| a.contains("default_input")));
 
         settings.video.rate_control = RateControlMode::Vbr;
-        let vbr_med = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        let vbr_med = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(vbr_med.windows(2).any(|w| w == ["-bm", "vbr"]));
         assert!(vbr_med.windows(2).any(|w| w == ["-q", "medium"]));
 
         settings.video.bitrate_kbps = 15_000;
-        let vbr_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        let vbr_high = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(vbr_high.windows(2).any(|w| w == ["-bm", "vbr"]));
         assert!(vbr_high.windows(2).any(|w| w == ["-q", "high"]));
 
         settings.video.rate_control = RateControlMode::Cqp;
-        let cqp_high = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        let cqp_high = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(cqp_high.windows(2).any(|w| w == ["-bm", "qp"]));
         assert!(cqp_high.windows(2).any(|w| w == ["-q", "high"]));
 
@@ -1002,11 +1183,111 @@ mod tests {
                 enabled: true,
             },
         ];
-        let app_args = build_gsr_common_args_with_audio(&target, &settings, true, false);
+        let app_args = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(app_args
             .windows(2)
             .any(|w| w == ["-a", "app:discord|app:vesktop"]));
         assert!(!app_args.iter().any(|a| a.contains("spotify")));
+    }
+
+    fn monitor_target(id: &str) -> CaptureTarget {
+        CaptureTarget::Monitor {
+            monitor_id: id.to_string(),
+            name: id.to_string(),
+        }
+    }
+
+    #[test]
+    fn wayland_monitor_uses_connector_id() {
+        assert_eq!(
+            resolve_gsr_window_arg_for(true, &monitor_target("DP-2")),
+            "DP-2"
+        );
+        assert_eq!(
+            resolve_gsr_window_arg_for(true, &monitor_target("HDMI-A-1")),
+            "HDMI-A-1"
+        );
+    }
+
+    #[test]
+    fn wayland_placeholder_monitors_use_portal() {
+        for id in ["wayland-0", "", "DISPLAY-0", "screen", "portal"] {
+            assert_eq!(
+                resolve_gsr_window_arg_for(true, &monitor_target(id)),
+                "portal",
+                "placeholder monitor id {id:?} must use the portal"
+            );
+        }
+    }
+
+    #[test]
+    fn wayland_window_capture_uses_portal() {
+        let window = CaptureTarget::SpecificWindow {
+            hwnd: 1,
+            process_name: "game".to_string(),
+            title: "Game".to_string(),
+        };
+        assert_eq!(resolve_gsr_window_arg_for(true, &window), "portal");
+        assert_eq!(
+            resolve_gsr_window_arg_for(true, &CaptureTarget::AutoGame),
+            "portal"
+        );
+    }
+
+    #[test]
+    fn x11_monitor_resolution_is_preserved() {
+        assert_eq!(
+            resolve_gsr_window_arg_for(false, &monitor_target("DP-2")),
+            "DP-2"
+        );
+        assert_eq!(
+            resolve_gsr_window_arg_for(false, &monitor_target("DISPLAY-0")),
+            "screen"
+        );
+        // Non-generic X11 ids keep their previous meaning.
+        assert_eq!(
+            resolve_gsr_window_arg_for(false, &monitor_target("portal")),
+            "portal"
+        );
+        assert_eq!(
+            resolve_gsr_window_arg_for(false, &monitor_target("screen")),
+            "screen"
+        );
+    }
+
+    #[test]
+    fn restore_portal_session_only_for_portal_window_arg() {
+        let settings = AppSettings::default();
+        let monitor = monitor_target("DP-2");
+
+        let (args, window_arg) =
+            build_gsr_common_args_full(true, &monitor, &settings, false, false, true, false);
+        assert_eq!(window_arg, "DP-2");
+        assert!(args.windows(2).any(|w| w == ["-w", "DP-2"]));
+        assert!(!args.iter().any(|a| a == "-restore-portal-session"));
+
+        let (args, window_arg) = build_gsr_common_args_full(
+            true,
+            &monitor_target("wayland-0"),
+            &settings,
+            false,
+            false,
+            true,
+            false,
+        );
+        assert_eq!(window_arg, "portal");
+        assert!(args.windows(2).any(|w| w == ["-w", "portal"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["-restore-portal-session", "yes"]));
+
+        // Portal fallback after a direct monitor capture failure forces the portal source.
+        let (args, window_arg) =
+            build_gsr_common_args_full(true, &monitor, &settings, false, false, true, true);
+        assert_eq!(window_arg, "portal");
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["-restore-portal-session", "yes"]));
     }
 
     #[test]

@@ -64,6 +64,7 @@ export const en: Translations = {
       "Select capture source: Auto (Game), Monitor, or Window",
     autoGame: "Auto (Active Game)",
     monitorPrefix: (name: string) => `Monitor: ${name}`,
+    monitorPrimarySuffix: " (primary)",
     windowPrefix: (proc: string, title: string) =>
       `Window: [${proc}] ${title || "Untitled"}`,
     refreshSources: "Refresh monitors and open windows",
@@ -287,6 +288,8 @@ export const en: Translations = {
     advancedSettings: "Advanced settings",
     advancedCaptureHint: "HDR tone mapping, GPU preference, cursor, border, RAM cap & game lists",
     advancedCaptureHintLinux: "Rate control & cursor capture",
+    gsrKmsHintLinux:
+      "Direct monitor capture uses gsr-kms-server and requires cap_sys_admin. Without it, the system screen-sharing portal opens.",
     advancedAudioHint: "MP4 track separation, Noise Gate, soft limiter & editor volume sync",
     advancedStorageHint: "Cache cleanup mode, temp folder, fMP4 remux & disk quotas",
     qualityPresetLabel: "Clip Quality & Size",

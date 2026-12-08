@@ -122,18 +122,35 @@ impl Drop for CaptureSessionHandle {
     }
 }
 
-/// Enumerates all connected monitors via XRandR (X11 / XWayland), falling back to
-/// Linux DRM sysfs (`/sys/class/drm/card*-*/`) on pure Wayland, and finally a portal placeholder.
+fn is_wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+}
+
+/// Enumerates monitors via DRM sysfs first on Wayland (XRandR only as a fallback), while
+/// keeping the XRandR-first order on X11. Falls back to a portal placeholder when empty.
 pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, CaptureError> {
+    let wayland = is_wayland_session();
+    if wayland {
+        let primary = x11_primary_output_name();
+        let drm_monitors = enumerate_monitors_drm_sysfs(primary.as_deref());
+        if !drm_monitors.is_empty() {
+            return Ok(drm_monitors);
+        }
+    }
+
     if let Some(xrandr_monitors) = enumerate_monitors_xrandr() {
         if !xrandr_monitors.is_empty() {
             return Ok(xrandr_monitors);
         }
     }
 
-    let drm_monitors = enumerate_monitors_drm_sysfs();
-    if !drm_monitors.is_empty() {
-        return Ok(drm_monitors);
+    if !wayland {
+        let primary = x11_primary_output_name();
+        let drm_monitors = enumerate_monitors_drm_sysfs(primary.as_deref());
+        if !drm_monitors.is_empty() {
+            return Ok(drm_monitors);
+        }
     }
 
     Ok(vec![MonitorInfo {
@@ -146,6 +163,30 @@ pub fn enumerate_monitors() -> Result<Vec<MonitorInfo>, CaptureError> {
         y: 0,
         is_primary: true,
     }])
+}
+
+/// Returns the connector name of the X11 primary output (also available through XWayland).
+fn x11_primary_output_name() -> Option<String> {
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let screen = conn.setup().roots.get(screen_num)?;
+    let res = randr::get_screen_resources_current(&conn, screen.root)
+        .ok()?
+        .reply()
+        .ok()?;
+    let primary_output = randr::get_output_primary(&conn, screen.root)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .map(|r| r.output)
+        .unwrap_or(0);
+    if primary_output == 0 || !res.outputs.contains(&primary_output) {
+        return None;
+    }
+    let info = randr::get_output_info(&conn, primary_output, res.config_timestamp)
+        .ok()?
+        .reply()
+        .ok()?;
+    let name = String::from_utf8_lossy(&info.name).trim().to_string();
+    (!name.is_empty()).then_some(name)
 }
 
 fn enumerate_monitors_xrandr() -> Option<Vec<MonitorInfo>> {
@@ -223,7 +264,7 @@ fn enumerate_monitors_xrandr() -> Option<Vec<MonitorInfo>> {
     Some(out)
 }
 
-fn enumerate_monitors_drm_sysfs() -> Vec<MonitorInfo> {
+fn enumerate_monitors_drm_sysfs(primary_connector: Option<&str>) -> Vec<MonitorInfo> {
     let Ok(entries) = fs::read_dir("/sys/class/drm") else {
         return Vec::new();
     };
@@ -245,6 +286,15 @@ fn enumerate_monitors_drm_sysfs() -> Vec<MonitorInfo> {
             continue;
         };
         if status.trim() != "connected" {
+            continue;
+        }
+        // A connected but disabled connector (for example a closed laptop lid output) is not
+        // capturable and must not show up as a separate monitor.
+        let enabled = fs::read_to_string(path.join("enabled")).ok();
+        if enabled
+            .as_deref()
+            .is_some_and(|value| value.trim() != "enabled")
+        {
             continue;
         }
         let (width, height) = fs::read_to_string(path.join("modes"))
@@ -271,6 +321,8 @@ fn enumerate_monitors_drm_sysfs() -> Vec<MonitorInfo> {
             .map_or(raw_name, |(_, rest)| rest)
             .to_string();
 
+        let is_primary =
+            primary_connector.map_or(out.is_empty(), |primary| primary == connector.as_str());
         out.push(MonitorInfo {
             monitor_id: connector.clone(),
             name: format!("{connector} ({width}x{height})"),
@@ -279,9 +331,16 @@ fn enumerate_monitors_drm_sysfs() -> Vec<MonitorInfo> {
             height,
             x: x_offset,
             y: 0,
-            is_primary: out.is_empty(),
+            is_primary,
         });
         x_offset = x_offset.saturating_add(width as i32);
+    }
+    // niri has no primary output concept: fall back to the first monitor, but keep a known
+    // X11 primary when it matches a connector.
+    if !out.is_empty() && !out.iter().any(|monitor| monitor.is_primary) {
+        if let Some(first) = out.first_mut() {
+            first.is_primary = true;
+        }
     }
     out
 }
@@ -363,10 +422,7 @@ pub fn enumerate_windows() -> Result<Vec<WindowInfo>, CaptureError> {
         } else {
             "unknown".to_string()
         };
-        let geom = conn
-            .get_geometry(win)
-            .ok()
-            .and_then(|c| c.reply().ok());
+        let geom = conn.get_geometry(win).ok().and_then(|c| c.reply().ok());
         let (width, height) = geom.map_or((0, 0), |g| (u32::from(g.width), u32::from(g.height)));
 
         out.push(WindowInfo {
@@ -718,7 +774,8 @@ fn run_linux_capture_loop(
                             frame_seq = frame_seq.saturating_add(1);
                             let w = info.width();
                             let h = info.height();
-                            let stride = info.stride().first().copied().unwrap_or(w as i32).max(0) as u32;
+                            let stride =
+                                info.stride().first().copied().unwrap_or(w as i32).max(0) as u32;
                             let frame = GpuTextureFrame {
                                 nv12_bytes: map.as_slice().to_vec(),
                                 stride,

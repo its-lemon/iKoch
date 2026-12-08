@@ -537,11 +537,40 @@ impl DaemonRuntime {
         }
     }
 
+    /// Localized non-fatal notice shown when direct KMS monitor capture falls back to the portal.
+    #[cfg(target_os = "linux")]
+    fn notify_portal_fallback(&self, target: &CaptureTarget) {
+        let is_en = self.settings.language == AppLanguage::En;
+        info!("Portal fallback active for capture target: {target:?}");
+        let _ = self.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
+            kind: ToastKind::Warning,
+            title: if is_en {
+                "Screen Capture"
+            } else {
+                "Захват экрана"
+            }
+            .to_string(),
+            message: if is_en {
+                "Direct screen capture is unavailable, using the portal".to_string()
+            } else {
+                "Прямой захват экрана недоступен, используется портал".to_string()
+            },
+        });
+    }
+
     fn reconcile_capture_state(&mut self) {
         let desired = self.desired_capture_target();
         #[cfg(target_os = "linux")]
-        if let Some(gsr) = self.gsr.as_mut() {
-            if let Some(crash_msg) = gsr.poll_health() {
+        {
+            let (crash_msg, portal_fallback) = if let Some(gsr) = self.gsr.as_mut() {
+                (gsr.poll_health(), gsr.take_portal_fallback_notice())
+            } else {
+                (None, None)
+            };
+            if let Some(target) = portal_fallback {
+                self.notify_portal_fallback(&target);
+            }
+            if let Some(crash_msg) = crash_msg {
                 let _ = self.evt_tx.try_send(RecorderEvent::PipelineError {
                     component: PipelineComponent::Capture,
                     message: crash_msg,
@@ -1979,21 +2008,27 @@ fn run_coordinator_loop(
                     a.poll_idle_app_slots();
                 }
                 #[cfg(target_os = "linux")]
-                if let Some(crash_msg) = rt
-                    .gsr
-                    .as_mut()
-                    .and_then(crate::gsr_linux::GsrBackend::poll_health)
                 {
-                    let _ = rt.evt_tx.try_send(RecorderEvent::PipelineError {
-                        component: PipelineComponent::Capture,
-                        message: crash_msg,
-                        fatal: false,
-                    });
-                    rt.gsr = None;
-                    if rt.video_capture.is_none() {
-                        rt.active_session = None;
+                    let (crash_msg, portal_fallback) = if let Some(gsr) = rt.gsr.as_mut() {
+                        (gsr.poll_health(), gsr.take_portal_fallback_notice())
+                    } else {
+                        (None, None)
+                    };
+                    if let Some(target) = portal_fallback {
+                        rt.notify_portal_fallback(&target);
                     }
-                    rt.reconcile_capture_state();
+                    if let Some(crash_msg) = crash_msg {
+                        let _ = rt.evt_tx.try_send(RecorderEvent::PipelineError {
+                            component: PipelineComponent::Capture,
+                            message: crash_msg,
+                            fatal: false,
+                        });
+                        rt.gsr = None;
+                        if rt.video_capture.is_none() {
+                            rt.active_session = None;
+                        }
+                        rt.reconcile_capture_state();
+                    }
                 }
                 match rt.game_detector.poll() {
                     GameDetectionTransition::Detected(game) => {

@@ -66,6 +66,7 @@ export const ru = {
       "Выбор источника захвата: Авто (Игра), Монитор или Окно",
     autoGame: "Авто (Активная игра)",
     monitorPrefix: (name: string) => `Экран: ${name}`,
+    monitorPrimarySuffix: " (основной)",
     windowPrefix: (proc: string, title: string) =>
       `Окно: [${proc}] ${title || "Без заголовка"}`,
     refreshSources: "Обновить список мониторов и открытых окон",
@@ -296,6 +297,8 @@ export const ru = {
     advancedSettings: "Расширенные настройки",
     advancedCaptureHint: "HDR, выбор GPU-энкодера, курсор, рамка, лимит ОЗУ и списки игр",
     advancedCaptureHintLinux: "Режим битрейта (Rate Control) и захват курсора",
+    gsrKmsHintLinux:
+      "Прямой захват монитора работает через gsr-kms-server и требует cap_sys_admin. Без него откроется системный портал выбора экрана.",
     advancedAudioHint: "Разделение дорожек MP4, Noise Gate, лимитер и синхронизация с Редактором",
     advancedStorageHint: "Режим автоочистки кэша, временная папка, ремукс fMP4 и квоты диска",
     qualityPresetLabel: "Качество и вес клипа",
