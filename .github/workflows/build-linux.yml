@@ -101,6 +101,7 @@ jobs:
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
+          chmod -R a+rX squashfs-root
           mv "$APPIMAGE" "$APPIMAGE.orig"
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool \
             -u "gh-releases-zsync|its-lemon|iKoch|latest|iKoch_*_amd64.AppImage.zsync" \
