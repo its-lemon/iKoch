@@ -90,14 +90,14 @@ jobs:
           APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
           echo "Bundled GLib libraries before removal:"
-          ls -l squashfs-root/usr/lib/libglib-2.0.so.0 \
-                squashfs-root/usr/lib/libgio-2.0.so.0 \
-                squashfs-root/usr/lib/libgobject-2.0.so.0 \
-                squashfs-root/usr/lib/libgmodule-2.0.so.0 2>/dev/null || true
-          rm -f squashfs-root/usr/lib/libglib-2.0.so.0 \
-                squashfs-root/usr/lib/libgio-2.0.so.0 \
-                squashfs-root/usr/lib/libgobject-2.0.so.0 \
-                squashfs-root/usr/lib/libgmodule-2.0.so.0
+          ls -l squashfs-root/usr/lib/libglib-2.0.so.0* \
+                squashfs-root/usr/lib/libgio-2.0.so.0* \
+                squashfs-root/usr/lib/libgobject-2.0.so.0* \
+                squashfs-root/usr/lib/libgmodule-2.0.so.0* 2>/dev/null || true
+          rm -f squashfs-root/usr/lib/libglib-2.0.so.0* \
+                squashfs-root/usr/lib/libgio-2.0.so.0* \
+                squashfs-root/usr/lib/libgobject-2.0.so.0* \
+                squashfs-root/usr/lib/libgmodule-2.0.so.0*
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
@@ -107,6 +107,11 @@ jobs:
             -u "gh-releases-zsync|its-lemon|iKoch|latest|iKoch_*_amd64.AppImage.zsync" \
             squashfs-root "$APPIMAGE"
           rm -f "$APPIMAGE.orig"
+          if [ ! -f "$APPIMAGE.zsync" ]; then
+            zsyncmake -u "https://github.com/its-lemon/iKoch/releases/latest/download/$(basename "$APPIMAGE")" \
+              -o "$APPIMAGE.zsync" "$APPIMAGE"
+          fi
+          test -f "$APPIMAGE.zsync"
           ls -lh target/release/bundle/appimage/
 
       - name: Upload Linux bundles
