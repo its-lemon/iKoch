@@ -2779,7 +2779,7 @@ mod tests {
         }
 
         let phase2_deadline = Instant::now() + Duration::from_secs(5);
-        while (game_pkts < 6 || mixed_pkts < 10) && Instant::now() < phase2_deadline {
+        while game_tel.snapshot().peak_dbfs <= -20.0 && Instant::now() < phase2_deadline {
             if let Ok(AudioOutputEvent::Packet(p)) = out_rx.recv_timeout(Duration::from_millis(100)) {
                 match p.track {
                     TrackKind::AudioGame => game_pkts += 1,
