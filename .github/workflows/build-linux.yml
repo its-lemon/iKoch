@@ -84,6 +84,30 @@ jobs:
       - name: Build Tauri Linux bundles (.deb & .AppImage)
         run: npx tauri build --bundles deb,appimage
 
+      - name: Repack AppImage without bundled GLib
+        run: |
+          set -euo pipefail
+          APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
+          ./"$APPIMAGE" --appimage-extract
+          echo "Bundled GLib libraries before removal:"
+          ls -l squashfs-root/usr/lib/libglib-2.0.so.0 \
+                squashfs-root/usr/lib/libgio-2.0.so.0 \
+                squashfs-root/usr/lib/libgobject-2.0.so.0 \
+                squashfs-root/usr/lib/libgmodule-2.0.so.0 2>/dev/null || true
+          rm -f squashfs-root/usr/lib/libglib-2.0.so.0 \
+                squashfs-root/usr/lib/libgio-2.0.so.0 \
+                squashfs-root/usr/lib/libgobject-2.0.so.0 \
+                squashfs-root/usr/lib/libgmodule-2.0.so.0
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          mv "$APPIMAGE" "$APPIMAGE.orig"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool \
+            -u "gh-releases-zsync|its-lemon|iKoch|latest|iKoch_*_amd64.AppImage.zsync" \
+            squashfs-root "$APPIMAGE"
+          rm -f "$APPIMAGE.orig"
+          ls -lh target/release/bundle/appimage/
+
       - name: Upload Linux bundles
         uses: actions/upload-artifact@v4
         with:
@@ -91,3 +115,4 @@ jobs:
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.zsync
