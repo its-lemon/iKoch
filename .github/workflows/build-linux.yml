@@ -25,6 +25,8 @@ jobs:
             patchelf \
             libssl-dev \
             libgstreamer1.0-dev \
+            libunwind-dev \
+            libdw-dev \
             libgstreamer-plugins-base1.0-dev \
             gstreamer1.0-plugins-good \
             gstreamer1.0-plugins-bad \
