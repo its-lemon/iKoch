@@ -84,20 +84,26 @@ jobs:
       - name: Build Tauri Linux bundles (.deb & .AppImage)
         run: npx tauri build --bundles deb,appimage
 
-      - name: Repack AppImage without bundled GLib
+      - name: Repack AppImage (self-contained tray)
         run: |
           set -euo pipefail
           APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
-          echo "Bundled GLib libraries before removal:"
-          ls -l squashfs-root/usr/lib/libglib-2.0.so* \
-                squashfs-root/usr/lib/libgio-2.0.so* \
-                squashfs-root/usr/lib/libgobject-2.0.so* \
-                squashfs-root/usr/lib/libgmodule-2.0.so* 2>/dev/null || true
-          rm -f squashfs-root/usr/lib/libglib-2.0.so* \
-                squashfs-root/usr/lib/libgio-2.0.so* \
-                squashfs-root/usr/lib/libgobject-2.0.so* \
-                squashfs-root/usr/lib/libgmodule-2.0.so*
+          TRAY_LIBS=(
+            libayatana-appindicator3.so.1
+            libdbusmenu-gtk3.so.4
+            libdbusmenu-glib.so.4
+          )
+          for lib in "${TRAY_LIBS[@]}"; do
+            cp "/usr/lib/x86_64-linux-gnu/$lib" "squashfs-root/usr/lib/$lib"
+            patchelf --set-rpath '$ORIGIN' "squashfs-root/usr/lib/$lib"
+            echo "ldd $lib:"
+            ldd "squashfs-root/usr/lib/$lib"
+            if ldd "squashfs-root/usr/lib/$lib" | grep -q "not found"; then
+              echo "ERROR: $lib has missing dependencies" >&2
+              exit 1
+            fi
+          done
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
