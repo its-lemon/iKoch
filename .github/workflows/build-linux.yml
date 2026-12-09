@@ -21,7 +21,6 @@ jobs:
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
-            libayatana-appindicator3-1 \
             librsvg2-dev \
             patchelf \
             libssl-dev \
@@ -90,13 +89,16 @@ jobs:
           set -euo pipefail
           APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
+          apt-get download libayatana-appindicator3-1
+          dpkg-deb -x libayatana-appindicator3-1_*.deb /tmp/ayatana
           TRAY_LIBS=(
-            libayatana-appindicator3.so.1
-            libdbusmenu-gtk3.so.4
-            libdbusmenu-glib.so.4
+            /tmp/ayatana/usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1
+            /usr/lib/x86_64-linux-gnu/libdbusmenu-gtk3.so.4
+            /usr/lib/x86_64-linux-gnu/libdbusmenu-glib.so.4
           )
-          for lib in "${TRAY_LIBS[@]}"; do
-            cp "/usr/lib/x86_64-linux-gnu/$lib" "squashfs-root/usr/lib/$lib"
+          for src in "${TRAY_LIBS[@]}"; do
+            lib=$(basename "$src")
+            cp "$src" "squashfs-root/usr/lib/$lib"
             patchelf --set-rpath '$ORIGIN' "squashfs-root/usr/lib/$lib"
             echo "ldd $lib:"
             ldd "squashfs-root/usr/lib/$lib"
@@ -105,6 +107,7 @@ jobs:
               exit 1
             fi
           done
+          rm -f libayatana-appindicator3-1_*.deb
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
