@@ -104,6 +104,9 @@ jobs:
             lib=$(basename "$src")
             cp "$src" "squashfs-root/usr/lib/$lib"
             patchelf --set-rpath '$ORIGIN' "squashfs-root/usr/lib/$lib"
+          done
+          for src in "${TRAY_LIBS[@]}"; do
+            lib=$(basename "$src")
             echo "ldd $lib:"
             ldd "squashfs-root/usr/lib/$lib"
             if ldd "squashfs-root/usr/lib/$lib" | grep -q "not found"; then
