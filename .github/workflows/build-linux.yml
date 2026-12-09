@@ -89,10 +89,14 @@ jobs:
           set -euo pipefail
           APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
-          apt-get download libayatana-appindicator3-1
-          dpkg-deb -x libayatana-appindicator3-1_*.deb /tmp/ayatana
+          apt-get download libayatana-appindicator3-1 libayatana-indicator3-7 libayatana-ido3-0.4-0
+          for deb in libayatana-*.deb; do
+            dpkg-deb -x "$deb" /tmp/ayatana
+          done
           TRAY_LIBS=(
             /tmp/ayatana/usr/lib/x86_64-linux-gnu/libayatana-appindicator3.so.1
+            /tmp/ayatana/usr/lib/x86_64-linux-gnu/libayatana-indicator3.so.7
+            /tmp/ayatana/usr/lib/x86_64-linux-gnu/libayatana-ido3-0.4.so.0
             /usr/lib/x86_64-linux-gnu/libdbusmenu-gtk3.so.4
             /usr/lib/x86_64-linux-gnu/libdbusmenu-glib.so.4
           )
@@ -107,7 +111,7 @@ jobs:
               exit 1
             fi
           done
-          rm -f libayatana-appindicator3-1_*.deb
+          rm -f libayatana-*.deb
           curl -fsSL -o /tmp/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x /tmp/appimagetool
