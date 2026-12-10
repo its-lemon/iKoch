@@ -556,12 +556,36 @@ pub fn open_clips_folder(state: State<'_, AppState>) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open")
-            .arg(&dir)
+        let mut cmd = Command::new("xdg-open");
+        recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
+        cmd.arg(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to launch xdg-open: {e}"))?;
     }
     Ok(())
+}
+
+/// Percent-encodes a filesystem path for the `file://` URI scheme so DBus
+/// file-manager helpers accept paths containing spaces or non-ASCII characters.
+#[cfg(target_os = "linux")]
+fn path_to_file_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+
+    let mut uri = String::from("file://");
+    for &byte in path.to_string_lossy().as_bytes() {
+        match byte {
+            b'/' | b'-' | b'.' | b'_' | b'~' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => {
+                uri.push(byte as char);
+            }
+            _ => {
+                let _ = write!(uri, "%{byte:02X}");
+            }
+        }
+    }
+    uri
 }
 
 #[tauri::command]
@@ -586,8 +610,10 @@ pub fn reveal_clip_in_explorer(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let uri = format!("file://{}", resolved.display());
-        let gdbus_ok = Command::new("gdbus")
+        let uri = path_to_file_uri(&resolved);
+        let mut gdbus = Command::new("gdbus");
+        recorder_daemon::gsr_linux::clean_appimage_env(&mut gdbus);
+        let gdbus_ok = gdbus
             .args([
                 "call",
                 "--session",
@@ -597,15 +623,22 @@ pub fn reveal_clip_in_explorer(path: String) -> Result<(), String> {
                 "/org/freedesktop/FileManager1",
                 "--method",
                 "org.freedesktop.FileManager1.ShowItems",
-                &format!("['{uri}']"),
-                "",
             ])
+            .arg(format!("['{uri}']"))
+            .arg("")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success());
         if !gdbus_ok {
             let folder = resolved.parent().unwrap_or(&resolved);
-            Command::new("xdg-open")
-                .arg(folder)
+            let mut cmd = Command::new("xdg-open");
+            recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
+            cmd.arg(folder)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Failed to open folder via xdg-open: {e}"))?;
         }
