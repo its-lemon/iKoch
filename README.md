@@ -2,11 +2,11 @@
 
 # iKoch
 
-**Fast, lightweight open-source Medal.tv & NVIDIA ShadowPlay alternative for Windows 10/11**  
-**Быстрый и лёгкий open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11**
+**Fast, lightweight open-source Medal.tv & NVIDIA ShadowPlay alternative for Windows 10/11 & Linux**  
+**Быстрый и лёгкий open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11 и Linux**
 
-[![Release](https://img.shields.io/badge/version-v0.2.9-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Release](https://img.shields.io/badge/version-v0.3.0-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-0078D6?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](Cargo.toml)
 
 [English](#-english) • [Русский (README.ru.md)](README.ru.md) • [Download Latest Release / Скачать](https://github.com/its-lemon/iKoch/releases/latest)
@@ -18,13 +18,13 @@
 <details open>
 <summary><h2>🇬🇧 English</h2></summary>
 
-**iKoch** is a fast, lightweight **open-source alternative to Medal.tv and NVIDIA ShadowPlay** for Windows 10/11, built on **Rust + Tauri v2** — with **no ads, no mandatory accounts, no telemetry, no anti-cheat-risky DLL hooks**, and low RAM usage (~100–130 MB during active 30s GPU buffering with **0 MB** for the UI when closed to tray, vs 350–500+ MB in Electron clippers).
+**iKoch** is a fast, lightweight **open-source alternative to Medal.tv and NVIDIA ShadowPlay** for **Windows 10/11** and **Linux (Wayland / X11)**, built on **Rust + Tauri v2** — with **no ads, no mandatory accounts, no telemetry, no anti-cheat-risky DLL hooks**, and low RAM usage (~100–130 MB during active 30s GPU buffering with **0 MB** for the UI when closed to tray, vs 350–500+ MB in Electron clippers).
 
 <p align="center">
   <img src="docs/screenshots/preview-en.png" alt="iKoch English UI" width="900" />
 </p>
 
-### ✨ Features (`v0.2.9`)
+### ✨ Features (`v0.3.0`)
 - **Zero-Copy GPU Capture:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (no yellow border on Windows 10) with hardware **H.264 / HEVC / AV1** encoding (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, including **AV1** on **RTX 40 / RX 7000 / Arc**).
 - **Instant Replays (`F9`) & Crash-Safe Sessions (`F10`):** GOP-aligned RAM `Replay Buffer` (15s–5m, with optional **Reset buffer after clip**), resilient `fMP4` session recording with automatic `faststart` MP4 remux, and timeline bookmarks (`F8`).
 - **Automatic Game Detection:** Smart Whitelist/Blacklist game detection with auto-pause on Alt+Tab, plus manual target selection (**Game / Window / Monitor**).
@@ -33,8 +33,27 @@
 - **Full Customization & Housekeeping:** 8 themes + custom color builder, `RU/EN` UI, `(?)` tooltips, automatic editor cache cleanup, disk quota & age limits, Windows autostart, and automatic updates via GitHub Releases.
 
 ### 📥 Installation & Requirements
+
+#### Windows 10 / 11
 - **OS:** Windows 10 (64-bit) or Windows 11. Isolated per-application audio capture (`Process Loopback`) requires **Windows 10 build 20348+** / **Windows 11**; on older Windows 10 builds, standard system `WASAPI Loopback` and `DXGI Desktop Duplication` (without the yellow capture border) work automatically.
 - **SmartScreen Note:** Because iKoch is a free open-source project without a paid commercial code-signing certificate, Windows Defender SmartScreen may show a warning on the first installer launch. Click **More info** → **Run anyway** — all source code is open in this repository for full inspection.
+
+#### Linux (Wayland / X11)
+- **Backend & Hotkeys:** Uses **`gpu-screen-recorder`** as the priority low-overhead capture backend (with automatic **PipeWire + `xdg-desktop-portal` + GStreamer** fallback), **PulseAudio / PipeWire** audio capture, and global shortcuts via **`evdev`** (works natively on Wayland & X11). Linux source code lives on the [`linux`](https://github.com/its-lemon/iKoch/tree/linux) branch, and ready-to-run **`.AppImage`** and **`.deb`** packages are published in [Releases](https://github.com/its-lemon/iKoch/releases/latest).
+- **Quick Terminal Install (auto-detects `.deb` on Debian/Ubuntu or `.AppImage` on Arch/CachyOS/Fedora/etc.):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+  ```
+- **Manual `.deb` install (Debian / Ubuntu):**
+  ```bash
+  # Download the latest .deb from Releases, then:
+  sudo apt install ./iKoch_*_amd64.deb
+  ```
+- **Manual `.AppImage` run (Arch / CachyOS / Fedora / universal):**
+  ```bash
+  chmod +x iKoch_*.AppImage
+  ./iKoch_*.AppImage
+  ```
 
 ### 📁 Output Folders
 Inside your clips folder (default `Videos\iKoch\`):
@@ -83,13 +102,13 @@ Inside your clips folder (default `Videos\iKoch\`):
 <details>
 <summary><h2>🇷🇺 Русский</h2></summary>
 
-**iKoch** — это быстрый и лёгкий **open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11** на **Rust + Tauri v2**: **без рекламы, без обязательных аккаунтов, без телеметрии, без античит-рисковых DLL-хуков** и с низким расходом ОЗУ (~100–130 МБ при активной 30с буферизации с GPU-драйверами и **0 МБ** на интерфейс в трее против 350–500+ МБ у Electron-клипперов).
+**iKoch** — это быстрый и лёгкий **open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11 и Linux (Wayland / X11)** на **Rust + Tauri v2**: **без рекламы, без обязательных аккаунтов, без телеметрии, без античит-рисковых DLL-хуков** и с низким расходом ОЗУ (~100–130 МБ при активной 30с буферизации с GPU-драйверами и **0 МБ** на интерфейс в трее против 350–500+ МБ у Electron-клипперов).
 
 <p align="center">
   <img src="docs/screenshots/preview-ru.png" alt="iKoch Русский интерфейс" width="900" />
 </p>
 
-### ✨ Возможности (`v0.2.9`)
+### ✨ Возможности (`v0.3.0`)
 - **Zero-Copy GPU захват:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (без жёлтой рамки на Windows 10) с аппаратным кодированием **H.264 / HEVC / AV1** (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, включая **AV1** на **RTX 40 / RX 7000 / Arc**).
 - **Мгновенные откаты (`F9`) и запись сессий (`F10`):** кольцевой `Replay Buffer` в ОЗУ (15с–5м, с опцией **сброса буфера после клипа**), отказоустойчивая запись сессий в `fMP4` с ремуксом в `faststart` MP4 и закладки (`F8`).
 - **Авто-детект игр:** умный Whitelist/Blacklist игр с авто-паузой при сворачивании (Alt+Tab) или ручной выбор цели (**Игра / Окно / Монитор**).
@@ -98,8 +117,27 @@ Inside your clips folder (default `Videos\iKoch\`):
 - **Полная кастомизация:** 8 тем + конструктор своей темы, `RU/EN` языки, подсказки `(?)`, авто-очистка кэша, квота диска, автозапуск и автообновление через GitHub Releases.
 
 ### 📥 Установка и требования
+
+#### Windows 10 / 11
 - **ОС:** Windows 10 (64-bit) или Windows 11. Для изолированного захвата звука отдельных приложений (`Process Loopback`) требуется **Windows 10 build 20348+** / **Windows 11**; на более старых сборках Windows 10 работают стандартный системный `WASAPI Loopback` и `DXGI Desktop Duplication` без жёлтой рамки.
 - **Про Windows Defender SmartScreen:** так как это бесплатный open-source проект без платного коммерческого сертификата подписи кода, Windows может показать предупреждение SmartScreen при первом запуске установщика. Нажмите **Подробнее** → **Выполнить в любом случае** — весь исходный код полностью открыт для проверки.
+
+#### Linux (Wayland / X11)
+- **Бэкенд и хоткеи:** в качестве приоритетного бэкенда используется **`gpu-screen-recorder`** (с автоматическим фолбэком на **PipeWire + `xdg-desktop-portal` + GStreamer**), звук захватывается через **PipeWire / PulseAudio**, а глобальные горячие клавиши работают на Wayland и X11 через **`evdev`**. Исходный код под Linux находится в ветке [`linux`](https://github.com/its-lemon/iKoch/tree/linux), готовые пакеты **`.AppImage`** и **`.deb`** доступны в [Releases](https://github.com/its-lemon/iKoch/releases/latest).
+- **Быстрая установка в терминале (автоматически ставит `.deb` на Debian/Ubuntu или `.AppImage` в `~/.local/bin/ikoch` для Arch/CachyOS/Fedora и др.):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+  ```
+- **Установка `.deb` вручную (Debian / Ubuntu):**
+  ```bash
+  # Скачайте актуальный .deb из Releases, затем:
+  sudo apt install ./iKoch_*_amd64.deb
+  ```
+- **Запуск `.AppImage` вручную (Arch / CachyOS / Fedora / любой дистрибутив):**
+  ```bash
+  chmod +x iKoch_*.AppImage
+  ./iKoch_*.AppImage
+  ```
 
 ### 📁 Где лежат ваши видео
 Внутри выбранной папки (по умолчанию `Видео\iKoch\`):
