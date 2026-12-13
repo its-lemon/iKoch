@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import {
   Bookmark,
   Check,
@@ -49,6 +57,10 @@ export interface LibraryPersistedState {
 }
 
 const COLUMNS_STORAGE_KEY = "ikoch_library_columns";
+
+type LibraryRow =
+  | { type: "header"; key: string; label: string; count: number }
+  | { type: "clip"; clip: ClipMetadata };
 
 function loadStoredColumns(): GridColumnsChoice {
   try {
@@ -116,6 +128,75 @@ export function LibraryView({
     loadStoredColumns()
   );
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarTrackRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarThumbRef = useRef<HTMLDivElement | null>(null);
+
+  const syncScrollbar = useCallback(() => {
+    const el = gridContainerRef.current;
+    const track = scrollbarTrackRef.current;
+    const thumb = scrollbarThumbRef.current;
+    if (!el || !track || !thumb) return;
+    const trackHeight = Math.max(0, el.clientHeight - 16);
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (trackHeight < 48 || maxScroll < 2) {
+      track.style.opacity = "0";
+      track.style.pointerEvents = "none";
+      return;
+    }
+    const thumbHeight = Math.min(
+      trackHeight,
+      Math.max(38, (trackHeight * el.clientHeight) / el.scrollHeight)
+    );
+    const maxTop = Math.max(0, trackHeight - thumbHeight);
+    const top = (el.scrollTop / maxScroll) * maxTop;
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.transform = `translateY(${top}px)`;
+    track.style.opacity = "1";
+    track.style.pointerEvents = "auto";
+  }, []);
+
+  const handleScrollbarPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = gridContainerRef.current;
+    const thumb = scrollbarThumbRef.current;
+    if (!el || !thumb) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return;
+    const startY = e.clientY;
+    const startScroll = el.scrollTop;
+    const thumbHeight = thumb.getBoundingClientRect().height;
+    const trackHeight = Math.max(1, el.clientHeight - 16);
+    const maxTop = Math.max(1, trackHeight - thumbHeight);
+    const onMove = (ev: PointerEvent) => {
+      const next =
+        startScroll + ((ev.clientY - startY) * maxScroll) / maxTop;
+      el.scrollTop = Math.min(maxScroll, Math.max(0, next));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handleScrollbarTrackClick = (
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    const el = gridContainerRef.current;
+    const thumb = scrollbarThumbRef.current;
+    if (!el || !thumb) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const thumbHeight = thumb.getBoundingClientRect().height;
+    const usable = Math.max(1, rect.height - thumbHeight);
+    const ratio = (e.clientY - rect.top - thumbHeight / 2) / usable;
+    el.scrollTop = Math.min(maxScroll, Math.max(0, ratio * maxScroll));
+  };
 
   useLayoutEffect(() => {
     const targetScroll = scrollTopRef.current;
@@ -311,6 +392,82 @@ export function LibraryView({
     () => filteredClips.slice(0, visibleCount),
     [filteredClips, visibleCount]
   );
+
+  useLayoutEffect(() => {
+    syncScrollbar();
+  }, [syncScrollbar, visibleClips, gridColumns]);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(syncScrollbar);
+    observer.observe(el);
+    window.addEventListener("resize", syncScrollbar);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncScrollbar);
+    };
+  }, [syncScrollbar]);
+
+  // Group cards into Medal-style day sections (Today / Yesterday / date).
+  // Duration/size sorts stay a flat grid because day headers would not be
+  // monotonic with the active sort order.
+  const libraryRows = useMemo<LibraryRow[]>(() => {
+    const grouped = sortOrder === "newest" || sortOrder === "oldest";
+    if (!grouped) {
+      return visibleClips.map((clip) => ({ type: "clip", clip }));
+    }
+    const groups = new Map<
+      string,
+      { key: string; date: Date; clips: ClipMetadata[] }
+    >();
+    for (const clip of visibleClips) {
+      const date = new Date(clip.created_at);
+      const safeDate = Number.isNaN(date.getTime()) ? new Date(0) : date;
+      const key = `${safeDate.getFullYear()}-${safeDate.getMonth()}-${safeDate.getDate()}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.clips.push(clip);
+      } else {
+        groups.set(key, { key, date: safeDate, clips: [clip] });
+      }
+    }
+
+    const direction = sortOrder === "oldest" ? 1 : -1;
+    const ordered = [...groups.values()].sort(
+      (a, b) => direction * (a.date.getTime() - b.date.getTime())
+    );
+
+    const startOfDay = (value: Date) =>
+      new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+    const today = startOfDay(new Date());
+    const dayMs = 86_400_000;
+    const labelFor = (date: Date) => {
+      const diffDays = Math.round((today - startOfDay(date)) / dayMs);
+      if (diffDays === 0) return t.library.today;
+      if (diffDays === 1) return t.library.yesterday;
+      return new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-US", {
+        weekday: "short",
+        day: "numeric",
+        month: "long",
+        year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+      }).format(date);
+    };
+
+    const rows: LibraryRow[] = [];
+    for (const group of ordered) {
+      rows.push({
+        type: "header",
+        key: group.key,
+        label: labelFor(group.date),
+        count: group.clips.length,
+      });
+      for (const clip of group.clips) {
+        rows.push({ type: "clip", clip });
+      }
+    }
+    return rows;
+  }, [visibleClips, sortOrder, lang, t.library.today, t.library.yesterday]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -525,13 +682,15 @@ export function LibraryView({
       </div>
 
       {/* Cards Grid */}
+      <div className="relative flex min-h-0 flex-1">
       <div
         ref={gridContainerRef}
         onScroll={(e) => {
           scrollTopRef.current = e.currentTarget.scrollTop;
           if (contextMenu) setContextMenu(null);
+          syncScrollbar();
         }}
-        className="library-scroll-stable flex-1 overflow-y-auto p-6"
+        className="library-scroll-clean flex-1 overflow-y-auto p-6"
       >
         {filteredClips.length === 0 ? (
           <div className="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.02] p-8 text-center">
@@ -578,7 +737,24 @@ export function LibraryView({
                       : "md:grid-cols-2 xl:grid-cols-3"
             }`}
           >
-            {visibleClips.map((clip) => {
+            {libraryRows.map((row) => {
+              if (row.type === "header") {
+                return (
+                  <div
+                    key={`day-${row.key}`}
+                    className="sticky top-0 z-10 col-span-full -mx-2 flex items-center gap-3 bg-[var(--bg-app)] px-2 py-2 shadow-[0_10px_18px_-10px_var(--bg-app)]"
+                  >
+                    <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-300">
+                      {row.label}
+                    </span>
+                    <span className="h-px min-w-6 flex-1 bg-gradient-to-r from-white/15 via-white/[0.06] to-transparent" />
+                    <span className="rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-400 ring-1 ring-white/[0.05]">
+                      {row.count}
+                    </span>
+                  </div>
+                );
+              }
+              const clip = row.clip;
               const thumbSrc =
                 clip.thumbnail_path || generatedThumbs[clip.file_path] || null;
               const isHovered = hoveredCardPath === clip.file_path;
@@ -886,6 +1062,22 @@ export function LibraryView({
           )}
           </>
         )}
+      </div>
+
+      {/* Fixed-width accent scrollbar (native bar hidden to avoid layout shift) */}
+      <div
+        ref={scrollbarTrackRef}
+        onClick={handleScrollbarTrackClick}
+        className="absolute inset-y-2 right-1.5 z-20 w-2 rounded-full bg-white/[0.04] opacity-0 transition-opacity duration-200"
+        aria-hidden="true"
+      >
+        <div
+          ref={scrollbarThumbRef}
+          onPointerDown={handleScrollbarPointerDown}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-0 cursor-grab rounded-full bg-[var(--accent)]/85 shadow-[0_0_10px_rgb(var(--accent-rgb)/0.35)] transition-colors hover:bg-[var(--accent-hover)] active:cursor-grabbing"
+        />
+      </div>
       </div>
 
       {/* Custom Floating Clip Context Menu */}

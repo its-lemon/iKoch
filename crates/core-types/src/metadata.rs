@@ -229,6 +229,10 @@ pub struct TrimRequest {
     pub mic_volume: f32,
     #[serde(default)]
     pub track_mix: Vec<TrackMixSpec>,
+    /// Ordered kept segments for Split & Cut saves. Empty falls back to
+    /// `[start_sec..end_sec]`; contiguous segments are merged into one trim.
+    #[serde(default)]
+    pub segments: Vec<SegmentRange>,
 }
 
 /// Target size presets for the "Compress for Discord" FFmpeg workflow.

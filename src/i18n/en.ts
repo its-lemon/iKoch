@@ -107,6 +107,8 @@ export const en: Translations = {
     sortOldest: "Oldest first",
     sortLongest: "By duration",
     sortLargest: "By size",
+    today: "Today",
+    yesterday: "Yesterday",
     emptyTitle: "No recordings found",
     emptyDesc:
       "Enable background screen capture or launch a game in Auto mode, then press F9 anytime to save your best moments.",
