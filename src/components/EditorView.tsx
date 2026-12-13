@@ -130,6 +130,7 @@ export function EditorView({
   langRef.current = lang;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const masterVolumeRef = useRef(1);
   const playerWrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -149,6 +150,8 @@ export function EditorView({
   const [stemsReady, setStemsReady] = useState(false);
   const stemsReadyRef = useRef(false);
   stemsReadyRef.current = stemsReady;
+  const videoAudioFallbackRef = useRef(false);
+  const stallGuardRef = useRef({ lastTime: 0, since: 0, stalled: false });
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -292,6 +295,7 @@ export function EditorView({
   // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches or replace finishes.
   useEffect(() => {
     cleanupStemAudio();
+    videoAudioFallbackRef.current = false;
     setPrepared(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -389,23 +393,26 @@ export function EditorView({
             return;
           }
 
+          const stemNodes = [...stemNodesRef.current.values()];
+          if (
+            stemNodes.length > 0 &&
+            stemNodes.every((node) => node.audio.error !== null)
+          ) {
+            // Every extracted stem failed to load (missing cache file /
+            // unsupported codec). Keep the MP4's own audio audible instead
+            // of muting the video into silence.
+            cleanupStemAudio();
+            if (videoRef.current && !videoRef.current.paused) {
+              videoRef.current.muted = false;
+            }
+            return;
+          }
+
           stemsReadyRef.current = true;
           setStemsReady(true);
           const vid = videoRef.current;
-          if (vid) {
-            vid.muted = true;
-            if (!vid.paused) {
-              if (ctx.state === "suspended") {
-                await ctx.resume().catch(() => {});
-              }
-              for (const node of stemNodesRef.current.values()) {
-                if (node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                  node.audio.currentTime = vid.currentTime;
-                }
-                node.audio.playbackRate = vid.playbackRate;
-                void node.audio.play().catch(() => {});
-              }
-            }
+          if (vid && !vid.paused) {
+            await syncPlayAllStems(vid.currentTime, vid.playbackRate);
           }
         } catch {
           stemsReadyRef.current = false;
@@ -434,6 +441,7 @@ export function EditorView({
 
   // Apply live track volume (0..500%) & mute + masterVolume directly to Web Audio GainNodes.
   useEffect(() => {
+    masterVolumeRef.current = masterVolume;
     for (const mix of trackMix) {
       const node = stemNodesRef.current.get(trackKindKey(mix.kind));
       if (node) {
@@ -443,9 +451,10 @@ export function EditorView({
       }
     }
     if (videoRef.current) {
-      videoRef.current.muted = stemsReady;
-      if (!stemsReady) {
-        videoRef.current.volume = masterVolume;
+      const useStemAudio = stemsReady && !videoAudioFallbackRef.current;
+      videoRef.current.muted = useStemAudio;
+      if (!useStemAudio) {
+        videoRef.current.volume = Math.min(1, Math.max(0, masterVolume));
       }
     }
   }, [masterVolume, stemsReady, trackMix, mediaReloadNonce]);
@@ -466,20 +475,39 @@ export function EditorView({
     const vid = videoRef.current;
     if (!vid) return;
     vid.playbackRate = playbackSpeed;
-    vid.muted = stemsReady;
+    vid.muted = stemsReady && !videoAudioFallbackRef.current;
     if (vid.networkState === HTMLMediaElement.NETWORK_EMPTY) {
       vid.load();
     }
   }, [clip?.id, clip?.file_path, mediaReloadNonce, isReplacing]);
 
   // Smoothly update timeline playhead via requestAnimationFrame while playing.
+  // Also acts as an A/V stall watchdog: if the video frame stops advancing
+  // while the element reports "playing" (decoder/buffer stall), pause the
+  // stem audio so sound never runs ahead of a frozen picture.
   useEffect(() => {
     if (!isPlaying) return;
+    const guard = stallGuardRef.current;
+    guard.lastTime = videoRef.current?.currentTime ?? 0;
+    guard.since = performance.now();
+    guard.stalled = false;
     let rafId = 0;
     const tick = () => {
       const vid = videoRef.current;
       if (vid && !vid.paused) {
         setCurrentTime(vid.currentTime);
+        const now = performance.now();
+        if (Math.abs(vid.currentTime - guard.lastTime) > 0.02) {
+          guard.lastTime = vid.currentTime;
+          guard.since = now;
+          if (guard.stalled) {
+            guard.stalled = false;
+            void syncPlayAllStems(vid.currentTime, vid.playbackRate);
+          }
+        } else if (!guard.stalled && now - guard.since > 1200) {
+          guard.stalled = true;
+          pauseAllStems();
+        }
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -511,25 +539,46 @@ export function EditorView({
 
   const syncPlayAllStems = useCallback(
     async (timeSec: number, rate: number) => {
-      if (!stemsReadyRef.current) return;
-      if (videoRef.current) {
-        videoRef.current.muted = true;
-      }
+      if (!stemsReadyRef.current) return false;
+      const nodes = [...stemNodesRef.current.values()];
+      if (nodes.length === 0) return false;
       if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
         await audioCtxRef.current.resume().catch(() => {});
       }
-      for (const node of stemNodesRef.current.values()) {
-        if (
-          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-          Math.abs(node.audio.currentTime - timeSec) > 0.22
-        ) {
-          node.audio.currentTime = timeSec;
+      const results = await Promise.all(
+        nodes.map(async (node) => {
+          if (
+            node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            Math.abs(node.audio.currentTime - timeSec) > 0.22
+          ) {
+            node.audio.currentTime = timeSec;
+          }
+          node.audio.playbackRate = rate;
+          try {
+            await node.audio.play();
+            return !node.audio.paused;
+          } catch {
+            return false;
+          }
+        })
+      );
+      if (!results.some(Boolean)) {
+        // Never leave the video muted when the Web Audio stems could not
+        // start (autoplay policy, missing/blocked stem file). Fall back to
+        // the MP4's own audio so the first editor open is not silent.
+        videoAudioFallbackRef.current = true;
+        const vid = videoRef.current;
+        if (vid) {
+          vid.muted = false;
+          vid.volume = Math.min(1, Math.max(0, masterVolumeRef.current));
         }
-        node.audio.playbackRate = rate;
-        if (node.audio.paused) {
-          void node.audio.play().catch(() => {});
-        }
+        return false;
       }
+      videoAudioFallbackRef.current = false;
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+      }
+      return true;
     },
     []
   );
@@ -539,7 +588,7 @@ export function EditorView({
     if (!vid) return;
 
     if (vid.paused) {
-      const useStems = stemsReadyRef.current;
+      const useStems = stemsReadyRef.current && !videoAudioFallbackRef.current;
       vid.muted = useStems;
       if (!useStems) {
         vid.volume = masterVolume;
@@ -705,7 +754,11 @@ export function EditorView({
     const t = vid.currentTime;
     setCurrentTime(t);
 
-    if (stemsReadyRef.current && !vid.paused) {
+    if (
+      stemsReadyRef.current &&
+      !videoAudioFallbackRef.current &&
+      !vid.paused
+    ) {
       vid.muted = true;
       for (const node of stemNodesRef.current.values()) {
         if (
@@ -845,8 +898,10 @@ export function EditorView({
   };
 
   const handleFastTrim = async (replaceOriginal = false) => {
-    const seg = segments[selectedSegmentIdx] ?? segments[0];
-    if (!seg) return;
+    const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    if (!first || !last) return;
     setSaveChoiceModal(null);
     setBusyTask(
       replaceOriginal ? t.editor.busyReplacing : t.editor.busyLosslessTrim
@@ -867,8 +922,12 @@ export function EditorView({
           clip.game_name,
           settings.storage.output_dir
         ),
-        start_sec: seg.start_sec,
-        end_sec: seg.end_sec,
+        start_sec: first.start_sec,
+        end_sec: last.end_sec,
+        segments: sorted.map((s) => ({
+          start_sec: s.start_sec,
+          end_sec: s.end_sec,
+        })),
         audio_mode: (hasCustomMixer
           ? "mix_to_single_track"
           : "keep_separate_tracks") as "mix_to_single_track" | "keep_separate_tracks",
@@ -1148,6 +1207,20 @@ export function EditorView({
                   onPause={() => {
                     setIsPlaying(false);
                     pauseAllStems();
+                  }}
+                  onWaiting={() => {
+                    pauseAllStems();
+                  }}
+                  onStalled={() => {
+                    pauseAllStems();
+                  }}
+                  onPlaying={() => {
+                    if (videoRef.current) {
+                      void syncPlayAllStems(
+                        videoRef.current.currentTime,
+                        videoRef.current.playbackRate
+                      );
+                    }
                   }}
                   onSeeked={() => {
                     if (videoRef.current) {

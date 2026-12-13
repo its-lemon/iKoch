@@ -419,6 +419,8 @@ export interface TrimRequest {
   game_volume: number;
   mic_volume: number;
   track_mix?: TrackMixSpec[];
+  /** Ordered timeline fragments; when set, save keeps every kept segment. */
+  segments?: SegmentRange[];
 }
 
 export type DiscordPreset =

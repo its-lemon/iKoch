@@ -406,12 +406,208 @@ pub fn capture_frame_png(req: &FrameScreenshotRequest) -> Result<PathBuf, String
     Ok(req.output_png_path.clone())
 }
 
+/// Sorts, clamps, and merges contiguous kept segments so a split that did not
+/// remove anything still uses the single-pass fast trim path.
+fn normalize_trim_segments(req: &TrimRequest) -> Vec<SegmentRange> {
+    let mut segments: Vec<SegmentRange> = if req.segments.is_empty() {
+        vec![SegmentRange {
+            start_sec: req.start_sec.max(0.0),
+            end_sec: req.end_sec,
+        }]
+    } else {
+        req.segments
+            .iter()
+            .map(|s| SegmentRange {
+                start_sec: s.start_sec.max(0.0),
+                end_sec: s.end_sec,
+            })
+            .filter(|s| s.end_sec > s.start_sec + 0.001)
+            .collect()
+    };
+    segments.sort_by(|a, b| a.start_sec.total_cmp(&b.start_sec));
+
+    let mut merged: Vec<SegmentRange> = Vec::with_capacity(segments.len());
+    for seg in segments {
+        match merged.last_mut() {
+            Some(last) if seg.start_sec <= last.end_sec + 0.001 => {
+                last.end_sec = last.end_sec.max(seg.end_sec);
+            }
+            _ => merged.push(seg),
+        }
+    }
+    merged
+}
+
+struct TrimSegmentAudioOut {
+    label: String,
+    handler_name: String,
+    stereo: bool,
+}
+
+/// Builds a Split & Cut `filter_complex` that concatenates every kept segment
+/// for video and each exported audio track. Used when the timeline has more
+/// than one non-contiguous fragment.
+fn build_trim_segments_filter(
+    segments: &[SegmentRange],
+    req: &TrimRequest,
+    probed: &ProbedMediaInfo,
+) -> (String, Vec<TrimSegmentAudioOut>) {
+    let count = segments.len();
+    let mut parts: Vec<String> = Vec::new();
+
+    let mut v_splits = String::new();
+    for i in 0..count {
+        v_splits.push_str(&format!("[vs{i}]"));
+    }
+    parts.push(format!("[0:v:0]split={count}{v_splits}"));
+    let mut v_concat = String::new();
+    for (i, seg) in segments.iter().enumerate() {
+        parts.push(format!(
+            "[vs{i}]trim=start={:.3}:end={:.3},setpts=PTS-STARTPTS[vt{i}]",
+            seg.start_sec.max(0.0),
+            seg.end_sec
+        ));
+        v_concat.push_str(&format!("[vt{i}]"));
+    }
+    parts.push(format!("{v_concat}concat=n={count}:v=1:a=0[vout]"));
+
+    let mut audio_outs: Vec<TrimSegmentAudioOut> = Vec::new();
+
+    if req.audio_mode == TrimAudioExportMode::KeepSeparateTracks {
+        for (idx, st) in probed.audio_streams.iter().enumerate() {
+            let key = format!("s{idx}");
+            let source = format!("[0:a:{}]", st.ordinal);
+            let label = push_trim_audio_segments(&mut parts, &source, &key, segments);
+            let handler = if st.label.is_empty() {
+                format!("Track {}", idx + 1)
+            } else {
+                st.label.clone()
+            };
+            audio_outs.push(TrimSegmentAudioOut {
+                label,
+                handler_name: handler,
+                stereo: false,
+            });
+        }
+    } else if req.audio_mode == TrimAudioExportMode::MixToSingleTrack {
+        let active_mix = if !req.track_mix.is_empty() {
+            resolve_active_audio_mix(&req.track_mix, &probed.audio_streams)
+        } else {
+            let mut v = Vec::new();
+            if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame) {
+                if req.game_volume > 0.001 {
+                    v.push((g, req.game_volume.clamp(0.0, 5.0)));
+                }
+            }
+            if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic) {
+                if req.mic_volume > 0.001 {
+                    v.push((m, req.mic_volume.clamp(0.0, 5.0)));
+                }
+            }
+            if v.is_empty() && !probed.audio_streams.is_empty() && req.game_volume > 0.001 {
+                let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMixed)
+                    .unwrap_or(probed.audio_streams[0].ordinal);
+                v.push((ord, req.game_volume.clamp(0.0, 5.0)));
+            }
+            v
+        };
+
+        if !active_mix.is_empty() {
+            let needs_limiter = active_mix.len() > 1 || active_mix.iter().any(|&(_, v)| v > 1.0);
+            let limiter = if needs_limiter {
+                ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+            } else {
+                ""
+            };
+            let mix_src = if active_mix.len() == 1 {
+                let (ord, vol) = active_mix[0];
+                parts.push(format!("[0:a:{ord}]volume={vol:.3}{limiter}[amix_src]"));
+                "[amix_src]".to_string()
+            } else {
+                let mut labels = String::new();
+                for (i, &(ord, vol)) in active_mix.iter().enumerate() {
+                    parts.push(format!("[0:a:{ord}]volume={vol:.3}[am{i}]"));
+                    labels.push_str(&format!("[am{i}]"));
+                }
+                parts.push(format!(
+                    "{labels}amix=inputs={}:duration=longest:normalize=0{limiter}[amix_src]",
+                    active_mix.len()
+                ));
+                "[amix_src]".to_string()
+            };
+            let label = push_trim_audio_segments(&mut parts, &mix_src, "mix", segments);
+            audio_outs.push(TrimSegmentAudioOut {
+                label,
+                handler_name: "Mixed Audio".to_string(),
+                stereo: true,
+            });
+        }
+    } else {
+        let (ord, handler) = if req.audio_mode == TrimAudioExportMode::MicTrackOnly {
+            (
+                find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic),
+                "Microphone",
+            )
+        } else {
+            (
+                find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame),
+                "Game Audio",
+            )
+        };
+        let ordinal = ord
+            .or_else(|| probed.audio_streams.first().map(|s| s.ordinal))
+            .unwrap_or(0);
+        if !probed.audio_streams.is_empty() {
+            let source = format!("[0:a:{ordinal}]");
+            let label = push_trim_audio_segments(&mut parts, &source, "only", segments);
+            audio_outs.push(TrimSegmentAudioOut {
+                label,
+                handler_name: handler.to_string(),
+                stereo: false,
+            });
+        }
+    }
+
+    (parts.join(";"), audio_outs)
+}
+
+fn push_trim_audio_segments(
+    parts: &mut Vec<String>,
+    source: &str,
+    key: &str,
+    segments: &[SegmentRange],
+) -> String {
+    let count = segments.len();
+    let mut split_labels = String::new();
+    for i in 0..count {
+        split_labels.push_str(&format!("[as_{key}_{i}]"));
+    }
+    parts.push(format!("{source}asplit={count}{split_labels}"));
+
+    let mut concat_labels = String::new();
+    for (i, seg) in segments.iter().enumerate() {
+        parts.push(format!(
+            "[as_{key}_{i}]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS[at_{key}_{i}]",
+            seg.start_sec.max(0.0),
+            seg.end_sec
+        ));
+        concat_labels.push_str(&format!("[at_{key}_{i}]"));
+    }
+    let label = format!("[aout_{key}]");
+    parts.push(format!("{concat_labels}concat=n={count}:v=0:a=1{label}"));
+    label
+}
+
 /// Executes frame-accurate hybrid-seek trim (GPU NVENC/AMF/QSV with `libx264` fallback)
 /// matching [`TrimRequest`], preserving audio tracks and `handler_name` metadata.
+/// With multiple non-contiguous [`TrimRequest::segments`] it concatenates every
+/// kept fragment via `filter_complex` instead of exporting only one range.
 pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
-    if req.end_sec <= req.start_sec {
-        return Err("Trim end_sec must be greater than start_sec".to_string());
+    let segments = normalize_trim_segments(req);
+    if segments.is_empty() {
+        return Err("Trim needs at least one segment with end_sec > start_sec".to_string());
     }
+    let single_segment = segments.len() == 1;
     if let Some(parent) = req.output_path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
@@ -430,8 +626,9 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
         }
     }
 
-    let start_val = req.start_sec.max(0.0);
-    let dur_val = (req.end_sec - start_val).max(0.05);
+    let first_segment = segments[0];
+    let start_val = first_segment.start_sec.max(0.0);
+    let dur_val = (first_segment.end_sec - start_val).max(0.05);
     let pre_seek_s = (start_val > 2.5).then(|| format!("{:.3}", start_val - 2.5));
     let post_seek_s = if start_val > 2.5 {
         "2.500".to_string()
@@ -465,168 +662,196 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     for (vcodec, vargs) in vcodec_candidates {
         let mut cmd = hidden_cmd(&ffmpeg);
         cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
-        if let Some(pre) = &pre_seek_s {
-            cmd.args(["-ss", pre]);
-        }
-        cmd.arg("-i")
-            .arg(&req.source_path)
-            .args(["-ss", &post_seek_s, "-t", &dur_s]);
+        if single_segment {
+            if let Some(pre) = &pre_seek_s {
+                cmd.args(["-ss", pre]);
+            }
+            cmd.arg("-i")
+                .arg(&req.source_path)
+                .args(["-ss", &post_seek_s, "-t", &dur_s]);
 
-        match req.audio_mode {
-            TrimAudioExportMode::KeepSeparateTracks => {
-                cmd.args(["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
-                for (i, st) in probed.audio_streams.iter().enumerate() {
-                    cmd.arg(format!("-metadata:s:a:{i}"))
-                        .arg(format!("handler_name={}", st.label));
+            match req.audio_mode {
+                TrimAudioExportMode::KeepSeparateTracks => {
+                    cmd.args(["-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0"]);
+                    cmd.args(["-c:v", vcodec])
+                        .args(vargs)
+                        .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
+                    for (i, st) in probed.audio_streams.iter().enumerate() {
+                        cmd.arg(format!("-metadata:s:a:{i}"))
+                            .arg(format!("handler_name={}", st.label));
+                    }
+                }
+                TrimAudioExportMode::GameTrackOnly => {
+                    let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame).unwrap_or(0);
+                    let map_a = format!("0:a:{ord}?");
+                    cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
+                    cmd.args(["-c:v", vcodec])
+                        .args(vargs)
+                        .args([
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-ar",
+                            "48000",
+                            "-metadata:s:a:0",
+                            "handler_name=Game Audio",
+                        ]);
+                }
+                TrimAudioExportMode::MicTrackOnly => {
+                    let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic).unwrap_or(0);
+                    let map_a = format!("0:a:{ord}?");
+                    cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
+                    cmd.args(["-c:v", vcodec])
+                        .args(vargs)
+                        .args([
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-ar",
+                            "48000",
+                            "-metadata:s:a:0",
+                            "handler_name=Microphone",
+                        ]);
+                }
+                TrimAudioExportMode::MixToSingleTrack => {
+                    let active_mix = if !req.track_mix.is_empty() {
+                        resolve_active_audio_mix(&req.track_mix, &probed.audio_streams)
+                    } else {
+                        let mut v = Vec::new();
+                        if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame) {
+                            if req.game_volume > 0.001 {
+                                v.push((g, req.game_volume.clamp(0.0, 5.0)));
+                            }
+                        }
+                        if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic) {
+                            if req.mic_volume > 0.001 {
+                                v.push((m, req.mic_volume.clamp(0.0, 5.0)));
+                            }
+                        }
+                        if v.is_empty() && !probed.audio_streams.is_empty() && req.game_volume > 0.001 {
+                            let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMixed)
+                                .unwrap_or(probed.audio_streams[0].ordinal);
+                            v.push((ord, req.game_volume.clamp(0.0, 5.0)));
+                        }
+                        v
+                    };
+
+                    if active_mix.len() >= 2 {
+                        let mut parts = Vec::with_capacity(active_mix.len() + 1);
+                        let mut labels = String::new();
+                        for (i, (ord, vol)) in active_mix.iter().enumerate() {
+                            parts.push(format!("[0:a:{ord}]volume={vol:.3}[a{i}]"));
+                            labels.push_str(&format!("[a{i}]"));
+                        }
+                        let needs_limiter = active_mix.iter().any(|&(_, v)| v > 1.0);
+                        let limiter = if needs_limiter {
+                            ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+                        } else {
+                            ""
+                        };
+                        parts.push(format!(
+                            "{labels}amix=inputs={}:duration=longest:normalize=0{limiter}[aout]",
+                            active_mix.len()
+                        ));
+                        let fc = parts.join(";");
+                        cmd.args([
+                            "-filter_complex",
+                            &fc,
+                            "-map",
+                            "0:v:0",
+                            "-map",
+                            "[aout]",
+                            "-map_metadata",
+                            "0",
+                            "-c:v",
+                            vcodec,
+                        ])
+                        .args(vargs)
+                        .args([
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-metadata:s:a:0",
+                            "handler_name=Mixed Audio",
+                        ]);
+                    } else if let Some((ord, vol)) = active_mix.first().copied() {
+                        let limiter = if vol > 1.0 {
+                            ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
+                        } else {
+                            ""
+                        };
+                        let fc = format!("[0:a:{ord}]volume={vol:.3}{limiter}[aout]");
+                        cmd.args([
+                            "-filter_complex",
+                            &fc,
+                            "-map",
+                            "0:v:0",
+                            "-map",
+                            "[aout]",
+                            "-map_metadata",
+                            "0",
+                            "-c:v",
+                            vcodec,
+                        ])
+                        .args(vargs)
+                        .args([
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "2",
+                            "-metadata:s:a:0",
+                            "handler_name=Mixed Audio",
+                        ]);
+                    } else {
+                        cmd.args(["-map", "0:v:0", "-an", "-map_metadata", "0", "-c:v", vcodec])
+                            .args(vargs)
+                            .args(["-pix_fmt", "yuv420p"]);
+                    }
                 }
             }
-            TrimAudioExportMode::GameTrackOnly => {
-                let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame).unwrap_or(0);
-                let map_a = format!("0:a:{ord}?");
-                cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-metadata:s:a:0",
-                        "handler_name=Game Audio",
-                    ]);
+        } else {
+            let (filter_complex, audio_outs) =
+                build_trim_segments_filter(&segments, req, &probed);
+            cmd.arg("-i")
+                .arg(&req.source_path)
+                .args(["-filter_complex", &filter_complex, "-map", "[vout]"]);
+            if audio_outs.is_empty() {
+                cmd.arg("-an");
+            } else {
+                for out in &audio_outs {
+                    cmd.args(["-map", &out.label]);
+                }
             }
-            TrimAudioExportMode::MicTrackOnly => {
-                let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic).unwrap_or(0);
-                let map_a = format!("0:a:{ord}?");
-                cmd.args(["-map", "0:v:0", "-map", &map_a, "-map_metadata", "0"]);
-                cmd.args(["-c:v", vcodec])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-metadata:s:a:0",
-                        "handler_name=Microphone",
-                    ]);
-            }
-            TrimAudioExportMode::MixToSingleTrack => {
-                let active_mix = if !req.track_mix.is_empty() {
-                    resolve_active_audio_mix(&req.track_mix, &probed.audio_streams)
-                } else {
-                    let mut v = Vec::new();
-                    if let Some(g) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioGame) {
-                        if req.game_volume > 0.001 {
-                            v.push((g, req.game_volume.clamp(0.0, 5.0)));
-                        }
-                    }
-                    if let Some(m) = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMic) {
-                        if req.mic_volume > 0.001 {
-                            v.push((m, req.mic_volume.clamp(0.0, 5.0)));
-                        }
-                    }
-                    if v.is_empty() && !probed.audio_streams.is_empty() && req.game_volume > 0.001 {
-                        let ord = find_track_ordinal(&probed.audio_streams, TrackKind::AudioMixed)
-                            .unwrap_or(probed.audio_streams[0].ordinal);
-                        v.push((ord, req.game_volume.clamp(0.0, 5.0)));
-                    }
-                    v
-                };
-
-                if active_mix.len() >= 2 {
-                    let mut parts = Vec::with_capacity(active_mix.len() + 1);
-                    let mut labels = String::new();
-                    for (i, (ord, vol)) in active_mix.iter().enumerate() {
-                        parts.push(format!("[0:a:{ord}]volume={vol:.3}[a{i}]"));
-                        labels.push_str(&format!("[a{i}]"));
-                    }
-                    let needs_limiter = active_mix.iter().any(|&(_, v)| v > 1.0);
-                    let limiter = if needs_limiter {
-                        ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
-                    } else {
-                        ""
-                    };
-                    parts.push(format!(
-                        "{labels}amix=inputs={}:duration=longest:normalize=0{limiter}[aout]",
-                        active_mix.len()
-                    ));
-                    let fc = parts.join(";");
-                    cmd.args([
-                        "-filter_complex",
-                        &fc,
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "[aout]",
-                        "-map_metadata",
-                        "0",
-                        "-c:v",
-                        vcodec,
-                    ])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-ac",
-                        "2",
-                        "-metadata:s:a:0",
-                        "handler_name=Mixed Audio",
-                    ]);
-                } else if let Some((ord, vol)) = active_mix.first().copied() {
-                    let limiter = if vol > 1.0 {
-                        ",alimiter=limit=0.98:attack=1:release=25:level=disabled"
-                    } else {
-                        ""
-                    };
-                    let fc = format!("[0:a:{ord}]volume={vol:.3}{limiter}[aout]");
-                    cmd.args([
-                        "-filter_complex",
-                        &fc,
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "[aout]",
-                        "-map_metadata",
-                        "0",
-                        "-c:v",
-                        vcodec,
-                    ])
-                    .args(vargs)
-                    .args([
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "aac",
-                        "-b:a",
-                        "160k",
-                        "-ar",
-                        "48000",
-                        "-ac",
-                        "2",
-                        "-metadata:s:a:0",
-                        "handler_name=Mixed Audio",
-                    ]);
-                } else {
-                    cmd.args(["-map", "0:v:0", "-an", "-map_metadata", "0", "-c:v", vcodec])
-                        .args(vargs)
-                        .args(["-pix_fmt", "yuv420p"]);
+            cmd.args(["-map_metadata", "0", "-c:v", vcodec])
+                .args(vargs)
+                .args(["-pix_fmt", "yuv420p"]);
+            if !audio_outs.is_empty() {
+                cmd.args(["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
+                if audio_outs.iter().any(|out| out.stereo) {
+                    cmd.args(["-ac", "2"]);
+                }
+                for (i, out) in audio_outs.iter().enumerate() {
+                    cmd.arg(format!("-metadata:s:a:{i}"))
+                        .arg(format!("handler_name={}", out.handler_name));
                 }
             }
         }
@@ -1404,6 +1629,221 @@ pub fn replace_clip_with_advanced(
 mod tests {
     use super::*;
 
+    fn trim_req(segments: Vec<SegmentRange>) -> TrimRequest {
+        TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: PathBuf::from("in.mp4"),
+            output_path: PathBuf::from("out.mp4"),
+            start_sec: segments.first().map_or(0.0, |s| s.start_sec),
+            end_sec: segments.last().map_or(0.0, |s| s.end_sec),
+            audio_mode: TrimAudioExportMode::KeepSeparateTracks,
+            game_volume: 1.0,
+            mic_volume: 1.0,
+            track_mix: Vec::new(),
+            segments,
+        }
+    }
+
+    #[test]
+    fn normalize_trim_segments_sorts_merges_contiguous_and_keeps_gaps() {
+        let merged = normalize_trim_segments(&trim_req(vec![
+            SegmentRange {
+                start_sec: 6.0,
+                end_sec: 8.0,
+            },
+            SegmentRange {
+                start_sec: 0.0,
+                end_sec: 2.0,
+            },
+            SegmentRange {
+                start_sec: 2.0,
+                end_sec: 4.5,
+            },
+        ]));
+        assert_eq!(
+            merged,
+            vec![
+                SegmentRange {
+                    start_sec: 0.0,
+                    end_sec: 4.5,
+                },
+                SegmentRange {
+                    start_sec: 6.0,
+                    end_sec: 8.0,
+                },
+            ]
+        );
+
+        // A split that removed nothing collapses into the single fast path.
+        let contiguous = normalize_trim_segments(&trim_req(vec![
+            SegmentRange {
+                start_sec: 1.0,
+                end_sec: 2.0,
+            },
+            SegmentRange {
+                start_sec: 2.0,
+                end_sec: 3.0,
+            },
+        ]));
+        assert_eq!(
+            contiguous,
+            vec![SegmentRange {
+                start_sec: 1.0,
+                end_sec: 3.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn trim_segments_filter_concatenates_video_and_every_audio_track() {
+        let probed = ProbedMediaInfo {
+            duration_sec: 10.0,
+            width: 1920,
+            height: 1080,
+            video_codec: "h264".to_string(),
+            audio_streams: vec![
+                ProbedAudioStream {
+                    stream_index: 1,
+                    ordinal: 0,
+                    track_kind: TrackKind::AudioGame,
+                    label: "Game Audio".to_string(),
+                    codec_name: "aac".to_string(),
+                    sample_rate: 48_000,
+                    channels: 2,
+                },
+                ProbedAudioStream {
+                    stream_index: 2,
+                    ordinal: 1,
+                    track_kind: TrackKind::AudioMic,
+                    label: "Microphone".to_string(),
+                    codec_name: "aac".to_string(),
+                    sample_rate: 48_000,
+                    channels: 2,
+                },
+            ],
+        };
+        let segments = vec![
+            SegmentRange {
+                start_sec: 1.0,
+                end_sec: 3.0,
+            },
+            SegmentRange {
+                start_sec: 6.0,
+                end_sec: 7.5,
+            },
+        ];
+        let req = trim_req(segments.clone());
+        let (graph, outs) = build_trim_segments_filter(&segments, &req, &probed);
+
+        assert!(graph.contains("[0:v:0]split=2[vs0][vs1]"));
+        assert!(graph.contains("[vt0][vt1]concat=n=2:v=1:a=0[vout]"));
+        assert!(graph.contains("[0:a:0]asplit=2[as_s0_0][as_s0_1]"));
+        assert!(graph.contains("[0:a:1]asplit=2[as_s1_0][as_s1_1]"));
+        assert!(graph.contains("concat=n=2:v=0:a=1[aout_s0]"));
+        assert!(graph.contains("concat=n=2:v=0:a=1[aout_s1]"));
+        assert_eq!(
+            outs.iter().map(|o| o.label.as_str()).collect::<Vec<_>>(),
+            vec!["[aout_s0]", "[aout_s1]"]
+        );
+        assert_eq!(outs[0].handler_name, "Game Audio");
+        assert_eq!(outs[1].handler_name, "Microphone");
+    }
+
+    #[test]
+    fn fast_trim_multisegment_keeps_every_fragment_and_audio_track() -> Result<(), String> {
+        let Ok(ffmpeg) = resolve_sidecar_binary("ffmpeg") else {
+            return Ok(());
+        };
+        if fs::metadata(&ffmpeg).map_or(0, |m| m.len()) < 100_000 {
+            return Ok(());
+        }
+
+        let temp_dir = std::env::temp_dir().join(format!("ikoch_multiseg_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+        let src = temp_dir.join("source.mp4");
+        let gen = hidden_cmd(&ffmpeg)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30:duration=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=880:sample_rate=48000:duration=6",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-map",
+                "2:a:0",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-metadata:s:a:0",
+                "handler_name=Game Audio",
+                "-metadata:s:a:1",
+                "handler_name=Microphone",
+                "-movflags",
+                "+faststart",
+            ])
+            .arg(&src)
+            .output()
+            .map_err(|e| e.to_string())?;
+        assert!(gen.status.success());
+
+        let out = temp_dir.join("two_fragments.mp4");
+        run_fast_trim(&TrimRequest {
+            clip_id: Uuid::new_v4(),
+            source_path: src,
+            output_path: out.clone(),
+            start_sec: 1.0,
+            end_sec: 5.5,
+            audio_mode: TrimAudioExportMode::KeepSeparateTracks,
+            game_volume: 1.0,
+            mic_volume: 1.0,
+            track_mix: Vec::new(),
+            segments: vec![
+                SegmentRange {
+                    start_sec: 1.0,
+                    end_sec: 2.0,
+                },
+                SegmentRange {
+                    start_sec: 4.0,
+                    end_sec: 5.5,
+                },
+            ],
+        })?;
+
+        let probed = probe_media_streams(&out)?;
+        assert!(
+            (probed.duration_sec - 2.5).abs() <= 0.2,
+            "Expected both fragments (2.5s total), got {:.3}s",
+            probed.duration_sec
+        );
+        assert_eq!(
+            probed.audio_streams.len(),
+            2,
+            "Both kept audio tracks must survive a multi-fragment save"
+        );
+
+        let _ = fs::remove_dir_all(&temp_dir);
+        Ok(())
+    }
+
     #[test]
     fn builds_full_medal_filtergraph_with_multicut_speed_9x16_text_fade_and_mix()
     -> Result<(), String> {
@@ -1554,6 +1994,8 @@ mod tests {
             game_volume: 1.0,
             mic_volume: 1.0,
             track_mix: Vec::new(),
+
+            segments: Vec::new(),
         })?;
         let trim_probed = probe_media_streams(&fast_trim_path)?;
         assert!(trim_probed.duration_sec > 0.5);
@@ -1721,6 +2163,8 @@ mod tests {
                 game_volume: 1.0,
                 mic_volume: 1.0,
                 track_mix: Vec::new(),
+
+                segments: Vec::new(),
             })?;
 
             let probe_v = hidden_cmd(&ffprobe)
@@ -1845,6 +2289,8 @@ mod tests {
                 game_volume: 1.0,
                 mic_volume: 1.0,
                 track_mix: Vec::new(),
+
+                segments: Vec::new(),
             },
             &cache_dir,
         )?;
@@ -1865,7 +2311,9 @@ mod tests {
                 game_volume: 1.0,
                 mic_volume: 1.0,
                 track_mix: Vec::new(),
-            },
+
+                segments: Vec::new(),
+                         },
             &cache_dir,
         )?;
         assert!(
@@ -1974,6 +2422,8 @@ mod tests {
                 game_volume: 1.0,
                 mic_volume: 1.0,
                 track_mix: Vec::new(),
+
+                segments: Vec::new(),
             },
             &cache_dir,
         )?;
@@ -2086,6 +2536,8 @@ mod tests {
             game_volume: 1.0,
             mic_volume: 1.0,
             track_mix: Vec::new(),
+
+            segments: Vec::new(),
         })?;
 
         let probed = probe_media_streams(&out)?;
@@ -2273,6 +2725,8 @@ mod tests {
                 volume: 0.0,
                 muted: true,
             }],
+
+            segments: Vec::new(),
         })?;
         let muted_probed = probe_media_streams(&muted_out)?;
         assert!(
@@ -2297,6 +2751,8 @@ mod tests {
                 volume: 3.5,
                 muted: false,
             }],
+
+            segments: Vec::new(),
         })?;
         let boost_probed = probe_media_streams(&boost_out)?;
         assert_eq!(boost_probed.audio_streams.len(), 1);
@@ -2391,6 +2847,8 @@ mod tests {
                 volume: 1.0,
                 muted: false,
             }],
+
+            segments: Vec::new(),
         })?;
 
         let trim_5x = temp_dir.join("trim_5x.mp4");
@@ -2408,7 +2866,9 @@ mod tests {
                 volume: 5.0,
                 muted: false,
             }],
-        })?;
+
+            segments: Vec::new(),
+                                   })?;
 
         let db_1x = measure_mean_volume_db(&ffmpeg, &trim_1x)?;
         let db_5x = measure_mean_volume_db(&ffmpeg, &trim_5x)?;
