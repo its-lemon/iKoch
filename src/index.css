@@ -214,6 +214,17 @@
   contain-intrinsic-size: 260px;
 }
 
+.library-scroll-clean {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.library-scroll-clean::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 .library-scroll-stable {
   scrollbar-gutter: stable;
 }
