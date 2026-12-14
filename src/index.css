@@ -164,6 +164,19 @@
   gap: 0.85rem;
 }
 
+:root {
+  --scrollbar-width: 10px;
+}
+:root[data-scrollbar="thin"] {
+  --scrollbar-width: 7px;
+}
+:root[data-scrollbar="normal"] {
+  --scrollbar-width: 10px;
+}
+:root[data-scrollbar="wide"] {
+  --scrollbar-width: 14px;
+}
+
 :root[data-glass="true"] aside,
 :root[data-glass="true"] header,
 :root[data-glass="true"] section {
@@ -200,6 +213,7 @@
     border: 2px solid transparent;
     background-clip: content-box;
     border-radius: 9999px;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
     transition: background-color 0.18s ease;
   }
 
@@ -213,6 +227,19 @@
 
   ::-webkit-scrollbar-corner {
     background: transparent;
+  }
+
+  :root[data-scrollbar="thin"] ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  :root[data-scrollbar="normal"] ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  :root[data-scrollbar="wide"] ::-webkit-scrollbar {
+    width: 14px;
+    height: 14px;
   }
 }
 

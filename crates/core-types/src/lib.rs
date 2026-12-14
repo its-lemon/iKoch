@@ -40,8 +40,8 @@ pub use settings::{
     GpuVendorPreference, HdrMode, HotkeySettings, MicActivationMode, MicDeviceConfig, MonitorInfo,
     NotificationSettings, NotificationSoundConfig, NotificationSoundEntry, RateControlMode,
     ReplayBufferSettings, ResolutionPreset, SoundSource, StorageSettings, UiCornerRadius,
-    UiDensity, UiSettings, VideoCodec, VideoSettings, WindowInfo, MAX_REPLAY_DURATION_SECS,
-    MIN_REPLAY_DURATION_SECS, SETTINGS_SCHEMA_VERSION,
+    UiDensity, UiScrollbarWidth, UiSettings, UiSidebarMode, VideoCodec, VideoSettings, WindowInfo,
+    MAX_REPLAY_DURATION_SECS, MIN_REPLAY_DURATION_SECS, SETTINGS_SCHEMA_VERSION,
 };
 
 #[cfg(test)]
@@ -310,6 +310,10 @@ mod tests {
         assert_eq!(parsed.theme, AppTheme::IkochDark);
         assert_eq!(parsed.theme.as_str(), "ikoch_dark");
         assert_eq!(parsed.custom_theme, CustomThemeColors::default());
+        assert_eq!(parsed.custom_theme.bg_sidebar, "#0B0D14");
+        assert_eq!(parsed.custom_theme.text_secondary, "#94A3B8");
+        assert_eq!(parsed.ui.sidebar_mode, UiSidebarMode::Expanded);
+        assert_eq!(parsed.ui.scrollbar_width, UiScrollbarWidth::Normal);
         assert_eq!(parsed.storage.editor_cache.mode, CacheCleanupMode::OnClose);
         assert_eq!(parsed.storage.editor_cache.interval_minutes, 30);
         assert_eq!(parsed.storage.editor_cache.max_size_mb, 250);

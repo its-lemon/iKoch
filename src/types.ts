@@ -252,12 +252,16 @@ export interface CustomThemeColors {
 
 export type UiCornerRadius = "sharp" | "medium" | "soft";
 export type UiDensity = "compact" | "normal";
+export type UiSidebarMode = "expanded" | "compact";
+export type UiScrollbarWidth = "thin" | "normal" | "wide";
 
 export interface UiSettings {
   corner_radius: UiCornerRadius;
   density: UiDensity;
   glass_panels: boolean;
   show_card_specs: boolean;
+  sidebar_mode: UiSidebarMode;
+  scrollbar_width: UiScrollbarWidth;
 }
 
 export type CacheCleanupMode = "on_close" | "timer_and_limit" | "manual";

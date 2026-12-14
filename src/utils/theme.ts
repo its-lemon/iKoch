@@ -24,6 +24,8 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   density: "normal",
   glass_panels: false,
   show_card_specs: true,
+  sidebar_mode: "expanded",
+  scrollbar_width: "normal",
 };
 
 export interface ThemePresetMeta {
@@ -230,6 +232,8 @@ export function applyThemeToDocument(
   root.dataset.radius = ui?.corner_radius ?? DEFAULT_UI_SETTINGS.corner_radius;
   root.dataset.density = ui?.density ?? DEFAULT_UI_SETTINGS.density;
   root.dataset.glass = String(Boolean(ui?.glass_panels));
+  root.dataset.sidebar = ui?.sidebar_mode ?? DEFAULT_UI_SETTINGS.sidebar_mode;
+  root.dataset.scrollbar = ui?.scrollbar_width ?? DEFAULT_UI_SETTINGS.scrollbar_width;
 
   if (theme !== "custom") {
     for (const v of CUSTOM_VAR_NAMES) {

@@ -47,7 +47,7 @@ import { CustomSelect } from "./CustomSelect";
 
 export type KindTab = "all" | RecordingKind | "favorites";
 export type SortOrder = "newest" | "oldest" | "longest" | "largest";
-export type GridColumnsChoice = "auto" | 2 | 3 | 4 | 5;
+export type GridColumnsChoice = "auto" | 2 | 3 | 4 | 5 | 6;
 
 export interface LibraryPersistedState {
   kindTab: KindTab;
@@ -69,8 +69,14 @@ type LibraryRow =
 function loadStoredColumns(): GridColumnsChoice {
   try {
     const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
-    if (raw === "2" || raw === "3" || raw === "4" || raw === "5") {
-      return Number(raw) as 2 | 3 | 4 | 5;
+    if (
+      raw === "2" ||
+      raw === "3" ||
+      raw === "4" ||
+      raw === "5" ||
+      raw === "6"
+    ) {
+      return Number(raw) as 2 | 3 | 4 | 5 | 6;
     }
   } catch {
     // Ignore storage access errors
@@ -695,7 +701,7 @@ export function LibraryView({
             title={t.library.columnsLabel}
           >
             <LayoutGrid className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
-            {(["auto", 2, 3, 4, 5] as GridColumnsChoice[]).map((col) => (
+            {(["auto", 2, 3, 4, 5, 6] as GridColumnsChoice[]).map((col) => (
               <button
                 key={String(col)}
                 type="button"
@@ -757,7 +763,9 @@ export function LibraryView({
         ) : (
           <>
           <div
-            className={`grid grid-cols-1 gap-5 ${
+            className={`grid grid-cols-1 ${
+              gridColumns === 6 ? "gap-3" : "gap-5"
+            } ${
               gridColumns === 2
                 ? "sm:grid-cols-2"
                 : gridColumns === 3
@@ -766,7 +774,9 @@ export function LibraryView({
                     ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
                     : gridColumns === 5
                       ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-                      : "md:grid-cols-2 xl:grid-cols-3"
+                      : gridColumns === 6
+                        ? "sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+                        : "md:grid-cols-2 xl:grid-cols-3"
             }`}
           >
             {libraryRows.map((row) => {
@@ -793,7 +803,9 @@ export function LibraryView({
               const isCopied = copiedPath === clip.file_path;
               const isRenaming = renamingPath === clip.file_path;
               const isConfirmDelete = confirmDeletePath === clip.file_path;
-              const isCompactGrid = gridColumns === 4 || gridColumns === 5;
+              const isCompactGrid =
+                gridColumns === 4 || gridColumns === 5 || gridColumns === 6;
+              const isDenseGrid = gridColumns === 6;
 
               return (
                 <div
@@ -906,22 +918,29 @@ export function LibraryView({
                     {/* Hover Floating Quick Actions Bar */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-x-3 bottom-9 flex items-center justify-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                      className={`absolute bottom-9 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${
+                        isDenseGrid ? "inset-x-2 gap-1" : "inset-x-3 gap-1.5"
+                      }`}
                     >
                       <button
                         type="button"
                         onClick={() => handleOpenEditor(clip)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                        title={t.library.editBtn}
+                        className={`inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] ${
+                          isDenseGrid ? "px-2" : "px-3"
+                        }`}
                       >
                         <Play className="h-3 w-3 fill-current" />
-                        {t.library.editBtn}
+                        {!isDenseGrid && t.library.editBtn}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => void handleCopyForDiscord(clip)}
                         title={t.library.copyHint}
-                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                        className={`inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition-colors ${
+                          isDenseGrid ? "px-2" : "px-2.5"
+                        } ${
                           isCopied
                             ? "bg-emerald-600 text-white"
                             : "bg-black/80 text-slate-100 hover:bg-emerald-600 hover:text-white"
@@ -932,7 +951,7 @@ export function LibraryView({
                         ) : (
                           <ClipboardCopy className="h-3.5 w-3.5" />
                         )}
-                        {t.library.copyCtrlV}
+                        {!isDenseGrid && t.library.copyCtrlV}
                       </button>
 
                       <button
@@ -971,7 +990,11 @@ export function LibraryView({
                   </div>
 
                   {/* Clean Metadata Footer */}
-                  <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                  <div
+                    className={`flex items-center justify-between gap-2 py-3 ${
+                      isDenseGrid ? "px-2.5" : "px-3.5"
+                    }`}
+                  >
                     <div className="min-w-0 flex-1">
                       {isRenaming ? (
                         <div className="flex items-center gap-1.5">
@@ -1100,14 +1123,15 @@ export function LibraryView({
       <div
         ref={scrollbarTrackRef}
         onClick={handleScrollbarTrackClick}
-        className="absolute inset-y-2 right-1.5 z-20 w-2.5 rounded-full bg-white/[0.04] opacity-0 transition-opacity duration-200 hover:bg-white/[0.07]"
+        style={{ width: "var(--scrollbar-width)" }}
+        className="absolute inset-y-2 right-1 z-20 rounded-full border border-black/35 bg-black/30 opacity-0 ring-1 ring-white/20 backdrop-blur-[2px] transition-opacity duration-200 hover:bg-black/40 hover:ring-white/30"
         aria-hidden="true"
       >
         <div
           ref={scrollbarThumbRef}
           onPointerDown={handleScrollbarPointerDown}
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-x-0 top-0 h-14 cursor-grab rounded-full bg-[var(--accent)]/90 shadow-[0_0_10px_rgb(var(--accent-rgb)/0.35)] will-change-transform transition-colors hover:bg-[var(--accent-hover)] active:cursor-grabbing"
+          className="absolute inset-x-0 top-0 h-14 cursor-grab rounded-full bg-[var(--accent)] bg-gradient-to-b from-white/30 via-transparent to-black/25 shadow-[0_0_0_1px_rgba(0,0,0,0.55),0_0_0_2px_rgba(255,255,255,0.24),0_0_14px_var(--accent-soft)] will-change-transform transition-[background-color,box-shadow] hover:bg-[var(--accent-hover)] active:cursor-grabbing"
         />
       </div>
       </div>
