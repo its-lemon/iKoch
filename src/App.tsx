@@ -24,6 +24,7 @@ import type {
 } from "./types";
 import {
   applyThemeToDocument,
+  DEFAULT_UI_SETTINGS,
   loadStoredLanguage,
   loadStoredTheme,
   saveStoredLanguage,
@@ -413,6 +414,25 @@ export function App() {
     saveStoredLanguage(lang);
   };
 
+  const handleToggleSidebarMode = useCallback(() => {
+    const baseUi = previewUi ?? settings?.ui ?? DEFAULT_UI_SETTINGS;
+    const nextMode: UiSettings["sidebar_mode"] =
+      baseUi.sidebar_mode === "compact" ? "expanded" : "compact";
+    setPreviewUi({ ...baseUi, sidebar_mode: nextMode });
+    if (!settings) return;
+    const next: AppSettings = {
+      ...settings,
+      ui: { ...settings.ui, sidebar_mode: nextMode },
+    };
+    setSettings(next);
+    void api
+      .saveSettings(next)
+      .then((saved) => setSettings(saved))
+      .catch((err) =>
+        notify(t.settings.saveErrorTitle, String(err), "error")
+      );
+  }, [notify, previewUi, settings, t.settings.saveErrorTitle]);
+
   const handleOpenFolder = () => {
     api.openClipsFolder().catch((err) => {
       notify(t.app.openFolderError, String(err), "error");
@@ -461,6 +481,8 @@ export function App() {
           <Sidebar
             activeTab={activeTab}
             onSelectTab={selectTab}
+            compact={activeUi?.sidebar_mode === "compact"}
+            onToggleCompact={handleToggleSidebarMode}
             daemon={daemon}
             selectedClip={selectedClip}
             clipCount={clips.length}

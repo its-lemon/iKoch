@@ -72,18 +72,24 @@ impl AppTheme {
 #[serde(default)]
 pub struct CustomThemeColors {
     pub bg_app: String,
+    pub bg_sidebar: String,
     pub bg_panel: String,
+    pub border_color: String,
     pub accent: String,
     pub text_primary: String,
+    pub text_secondary: String,
 }
 
 impl Default for CustomThemeColors {
     fn default() -> Self {
         Self {
             bg_app: "#090B12".to_string(),
+            bg_sidebar: "#0B0D14".to_string(),
             bg_panel: "#111522".to_string(),
+            border_color: "#22293D".to_string(),
             accent: "#6366F1".to_string(),
             text_primary: "#F1F5F9".to_string(),
+            text_secondary: "#94A3B8".to_string(),
         }
     }
 }
@@ -119,6 +125,25 @@ pub enum UiDensity {
     Normal,
 }
 
+/// Sidebar layout preset.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiSidebarMode {
+    #[default]
+    Expanded,
+    Compact,
+}
+
+/// Overlay scrollbar thickness preset.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiScrollbarWidth {
+    Thin,
+    #[default]
+    Normal,
+    Wide,
+}
+
 /// Visual layout customization options.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -127,6 +152,8 @@ pub struct UiSettings {
     pub density: UiDensity,
     pub glass_panels: bool,
     pub show_card_specs: bool,
+    pub sidebar_mode: UiSidebarMode,
+    pub scrollbar_width: UiScrollbarWidth,
 }
 
 impl Default for UiSettings {
@@ -136,6 +163,8 @@ impl Default for UiSettings {
             density: UiDensity::Normal,
             glass_panels: true,
             show_card_specs: true,
+            sidebar_mode: UiSidebarMode::Expanded,
+            scrollbar_width: UiScrollbarWidth::Normal,
         }
     }
 }
@@ -243,9 +272,15 @@ impl AppSettings {
             self.storage.editor_cache.max_size_mb.clamp(50, 4096);
         let fallback = CustomThemeColors::default();
         normalize_hex_color(&mut self.custom_theme.bg_app, &fallback.bg_app);
+        normalize_hex_color(&mut self.custom_theme.bg_sidebar, &fallback.bg_sidebar);
         normalize_hex_color(&mut self.custom_theme.bg_panel, &fallback.bg_panel);
+        normalize_hex_color(&mut self.custom_theme.border_color, &fallback.border_color);
         normalize_hex_color(&mut self.custom_theme.accent, &fallback.accent);
         normalize_hex_color(&mut self.custom_theme.text_primary, &fallback.text_primary);
+        normalize_hex_color(
+            &mut self.custom_theme.text_secondary,
+            &fallback.text_secondary,
+        );
     }
 
     /// Estimates the compressed ring buffer memory footprint in bytes for the current bitrate and duration.

@@ -48,7 +48,9 @@ import type {
   SoundNotificationKind,
   UiCornerRadius,
   UiDensity,
+  UiScrollbarWidth,
   UiSettings,
+  UiSidebarMode,
   VideoCodec,
   WindowInfo,
 } from "../types";
@@ -3202,6 +3204,69 @@ export function SettingsView({
                         </button>
                       ))}
                     </div>
+                  </div>
+
+                  <div>
+                    <div className={labelTitleCls}>
+                      {t.settings.sidebarModeLabel}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-white/[0.04] p-1">
+                      {(
+                        [
+                          ["expanded", t.settings.sidebarModeExpanded],
+                          ["compact", t.settings.sidebarModeCompact],
+                        ] as [UiSidebarMode, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateUiSetting({ sidebar_mode: val })}
+                          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                            currentUi.sidebar_mode === val
+                              ? "bg-[var(--accent)] text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
+                      {t.settings.sidebarModeHint}
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className={labelTitleCls}>
+                      {t.settings.scrollbarWidthLabel}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-white/[0.04] p-1">
+                      {(
+                        [
+                          ["thin", t.settings.scrollbarThin],
+                          ["normal", t.settings.scrollbarNormal],
+                          ["wide", t.settings.scrollbarWide],
+                        ] as [UiScrollbarWidth, string][]
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() =>
+                            updateUiSetting({ scrollbar_width: val })
+                          }
+                          className={`rounded-lg py-1.5 text-xs font-semibold transition ${
+                            currentUi.scrollbar_width === val
+                              ? "bg-[var(--accent)] text-white shadow-sm"
+                              : "text-slate-400 hover:text-white"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-1.5 text-[10px] leading-snug text-slate-500">
+                      {t.settings.scrollbarHint}
+                    </p>
                   </div>
 
                   <ToggleSwitch
