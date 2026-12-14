@@ -57,6 +57,10 @@ export interface LibraryPersistedState {
 }
 
 const COLUMNS_STORAGE_KEY = "ikoch_library_columns";
+// Fixed-size overlay scrollbar: the thumb never grows or shrinks with the
+// number of clips, so dragging it always needs the same mouse travel.
+const SCROLLBAR_THUMB_HEIGHT = 56;
+const SCROLLBAR_TRACK_INSET = 16;
 
 type LibraryRow =
   | { type: "header"; key: string; label: string; count: number }
@@ -130,26 +134,29 @@ export function LibraryView({
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollbarTrackRef = useRef<HTMLDivElement | null>(null);
   const scrollbarThumbRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarDragRef = useRef(false);
 
   const syncScrollbar = useCallback(() => {
     const el = gridContainerRef.current;
     const track = scrollbarTrackRef.current;
     const thumb = scrollbarThumbRef.current;
     if (!el || !track || !thumb) return;
-    const trackHeight = Math.max(0, el.clientHeight - 16);
+    // While dragging, the thumb follows the pointer 1:1 (see handler below);
+    // scroll-driven recalculation would fight the cursor.
+    if (scrollbarDragRef.current) return;
+    const trackHeight = Math.max(0, el.clientHeight - SCROLLBAR_TRACK_INSET);
     const maxScroll = el.scrollHeight - el.clientHeight;
-    if (trackHeight < 48 || maxScroll < 2) {
+    if (trackHeight < SCROLLBAR_THUMB_HEIGHT + 24 || maxScroll < 2) {
       track.style.opacity = "0";
       track.style.pointerEvents = "none";
       return;
     }
-    const thumbHeight = Math.min(
-      trackHeight,
-      Math.max(38, (trackHeight * el.clientHeight) / el.scrollHeight)
+    const maxTop = trackHeight - SCROLLBAR_THUMB_HEIGHT;
+    const top = Math.min(
+      maxTop,
+      Math.max(0, (el.scrollTop / maxScroll) * maxTop)
     );
-    const maxTop = Math.max(0, trackHeight - thumbHeight);
-    const top = (el.scrollTop / maxScroll) * maxTop;
-    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.height = `${SCROLLBAR_THUMB_HEIGHT}px`;
     thumb.style.transform = `translateY(${top}px)`;
     track.style.opacity = "1";
     track.style.pointerEvents = "auto";
@@ -163,21 +170,47 @@ export function LibraryView({
     const el = gridContainerRef.current;
     const thumb = scrollbarThumbRef.current;
     if (!el || !thumb) return;
-    const maxScroll = el.scrollHeight - el.clientHeight;
-    if (maxScroll <= 0) return;
+    const trackHeight = Math.max(1, el.clientHeight - SCROLLBAR_TRACK_INSET);
+    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+    if (trackHeight <= SCROLLBAR_THUMB_HEIGHT) return;
+    const maxTop = trackHeight - SCROLLBAR_THUMB_HEIGHT;
     const startY = e.clientY;
-    const startScroll = el.scrollTop;
-    const thumbHeight = thumb.getBoundingClientRect().height;
-    const trackHeight = Math.max(1, el.clientHeight - 16);
-    const maxTop = Math.max(1, trackHeight - thumbHeight);
+    const startTop = Math.min(
+      maxTop,
+      Math.max(0, (el.scrollTop / maxScroll) * maxTop)
+    );
+
+    scrollbarDragRef.current = true;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "grabbing";
+
     const onMove = (ev: PointerEvent) => {
-      const next =
-        startScroll + ((ev.clientY - startY) * maxScroll) / maxTop;
-      el.scrollTop = Math.min(maxScroll, Math.max(0, next));
+      // Measure live: lazy-loaded cards can grow the list mid-drag. The thumb
+      // height stays constant, so reaching the end never needs extra travel.
+      const liveTrackHeight = Math.max(
+        1,
+        el.clientHeight - SCROLLBAR_TRACK_INSET
+      );
+      const liveMaxTop = Math.max(
+        1,
+        liveTrackHeight - SCROLLBAR_THUMB_HEIGHT
+      );
+      const liveMaxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const top = Math.min(
+        liveMaxTop,
+        Math.max(0, startTop + (ev.clientY - startY))
+      );
+      thumb.style.height = `${SCROLLBAR_THUMB_HEIGHT}px`;
+      thumb.style.transform = `translateY(${top}px)`;
+      el.scrollTop = (top / liveMaxTop) * liveMaxScroll;
     };
     const onUp = () => {
+      scrollbarDragRef.current = false;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      syncScrollbar();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -187,14 +220,13 @@ export function LibraryView({
     e: React.MouseEvent<HTMLDivElement>
   ) => {
     const el = gridContainerRef.current;
-    const thumb = scrollbarThumbRef.current;
-    if (!el || !thumb) return;
+    if (!el) return;
     const maxScroll = el.scrollHeight - el.clientHeight;
     if (maxScroll <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const thumbHeight = thumb.getBoundingClientRect().height;
-    const usable = Math.max(1, rect.height - thumbHeight);
-    const ratio = (e.clientY - rect.top - thumbHeight / 2) / usable;
+    const usable = Math.max(1, rect.height - SCROLLBAR_THUMB_HEIGHT);
+    const ratio =
+      (e.clientY - rect.top - SCROLLBAR_THUMB_HEIGHT / 2) / usable;
     el.scrollTop = Math.min(maxScroll, Math.max(0, ratio * maxScroll));
   };
 
@@ -1064,18 +1096,18 @@ export function LibraryView({
         )}
       </div>
 
-      {/* Fixed-width accent scrollbar (native bar hidden to avoid layout shift) */}
+      {/* Fixed-size accent scrollbar (native bar hidden to avoid layout shift) */}
       <div
         ref={scrollbarTrackRef}
         onClick={handleScrollbarTrackClick}
-        className="absolute inset-y-2 right-1.5 z-20 w-2 rounded-full bg-white/[0.04] opacity-0 transition-opacity duration-200"
+        className="absolute inset-y-2 right-1.5 z-20 w-2.5 rounded-full bg-white/[0.04] opacity-0 transition-opacity duration-200 hover:bg-white/[0.07]"
         aria-hidden="true"
       >
         <div
           ref={scrollbarThumbRef}
           onPointerDown={handleScrollbarPointerDown}
           onClick={(e) => e.stopPropagation()}
-          className="absolute inset-x-0 cursor-grab rounded-full bg-[var(--accent)]/85 shadow-[0_0_10px_rgb(var(--accent-rgb)/0.35)] transition-colors hover:bg-[var(--accent-hover)] active:cursor-grabbing"
+          className="absolute inset-x-0 top-0 h-14 cursor-grab rounded-full bg-[var(--accent)]/90 shadow-[0_0_10px_rgb(var(--accent-rgb)/0.35)] will-change-transform transition-colors hover:bg-[var(--accent-hover)] active:cursor-grabbing"
         />
       </div>
       </div>
