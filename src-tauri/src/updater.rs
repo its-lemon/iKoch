@@ -1,16 +1,19 @@
-//! GitHub Releases auto-updater using built-in Windows `curl.exe` (`CREATE_NO_WINDOW`).
+//! GitHub Releases auto-updater. Windows uses built-in `curl.exe` (`CREATE_NO_WINDOW`);
+//! Linux downloads the AppImage and replaces the running file in place.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use std::fs;
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::PermissionsExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::AppHandle;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use tauri::Manager;
 
 #[cfg(windows)]
@@ -67,7 +70,7 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("Failed to launch curl.exe for update check: {e}"))?;
+        .map_err(|e| format!("Failed to launch curl for update check: {e}"))?;
 
     let body = fs::read_to_string(&resp_path).unwrap_or_default();
     let _ = fs::remove_file(&resp_path);
@@ -121,7 +124,7 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
         .unwrap_or("https://github.com/its-lemon/iKoch/releases")
         .to_string();
 
-    let (installer_name, download_url) = select_windows_installer_asset(&json);
+    let (installer_name, download_url) = select_update_asset(&json);
     let has_update = is_newer_version(&latest_version, &current_norm);
 
     Ok(UpdateInfo {
@@ -135,13 +138,96 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     })
 }
 
-#[cfg(not(windows))]
+/// Downloads the new AppImage next to the running one, atomically swaps it, and restarts.
+#[cfg(target_os = "linux")]
 pub fn download_and_install_update(
-    _app: &AppHandle,
-    _download_url: &str,
+    app: &AppHandle,
+    download_url: &str,
     _installer_name: Option<&str>,
 ) -> Result<(), String> {
-    Err("Automatic installer download is only supported on Windows; please update via your package manager or GitHub Releases.".to_string())
+    if !is_allowed_github_download_url(download_url) {
+        return Err(
+            "Update download URL must be a valid GitHub HTTPS release asset URL".to_string(),
+        );
+    }
+
+    let appimage_path = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .ok_or_else(|| {
+            "Automatic update is available for the AppImage build only. If iKoch was installed from a .deb, update it with your package manager or download the new package from GitHub Releases.".to_string()
+        })?;
+
+    let parent = appimage_path
+        .parent()
+        .ok_or_else(|| "AppImage path has no parent directory".to_string())?;
+    let file_name = appimage_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("iKoch.AppImage");
+    let part_path = parent.join(format!(".{file_name}.update-{}", std::process::id()));
+    let _ = fs::remove_file(&part_path);
+
+    let mut cmd = curl_command();
+    cmd.arg("-fsSL")
+        .arg("--connect-timeout")
+        .arg("15")
+        .arg("--max-time")
+        .arg("600")
+        .arg("-H")
+        .arg("User-Agent: iKoch-Updater")
+        .arg("-o")
+        .arg(&part_path)
+        .arg(download_url);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to launch curl for update download: {e}"))?;
+
+    if !output.status.success() {
+        let _ = fs::remove_file(&part_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Failed to download update: {stderr}"));
+    }
+
+    let meta =
+        fs::metadata(&part_path).map_err(|e| format!("Downloaded AppImage missing: {e}"))?;
+    if meta.len() < 1024 * 1024 {
+        let _ = fs::remove_file(&part_path);
+        return Err("Downloaded AppImage is unexpectedly small or corrupted".to_string());
+    }
+
+    let mut perms = meta.permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&part_path, perms)
+        .map_err(|e| format!("Failed to make the downloaded AppImage executable: {e}"))?;
+
+    // Renaming over the running AppImage is atomic: the current process keeps its
+    // FUSE mount, so the swap does not disturb the app while it shuts down.
+    fs::rename(&part_path, &appimage_path).map_err(|e| {
+        let _ = fs::remove_file(&part_path);
+        format!(
+            "Failed to replace AppImage '{}': {e}",
+            appimage_path.display()
+        )
+    })?;
+
+    let mut relaunch = Command::new(&appimage_path);
+    recorder_daemon::gsr_linux::clean_appimage_env(&mut relaunch);
+    relaunch
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
+        .spawn()
+        .map_err(|e| format!("Update installed, but failed to relaunch iKoch: {e}"))?;
+
+    let state = app.state::<AppState>();
+    state.mark_quitting();
+    state.shutdown_daemon();
+    app.exit(0);
+
+    Ok(())
 }
 
 /// Downloads the Windows installer to `%TEMP%`, launches it, and cleanly exits `iKoch`.
@@ -212,6 +298,16 @@ pub fn download_and_install_update(
     Ok(())
 }
 
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn download_and_install_update(
+    _app: &AppHandle,
+    _download_url: &str,
+    _installer_name: Option<&str>,
+) -> Result<(), String> {
+    Err("Automatic updates are not supported on this platform; please update via GitHub Releases."
+        .to_string())
+}
+
 fn normalize_version_str(raw: &str) -> String {
     raw.trim().trim_start_matches(['v', 'V']).to_string()
 }
@@ -234,6 +330,58 @@ pub fn is_newer_version(latest: &str, current: &str) -> bool {
     }
 }
 
+#[cfg(windows)]
+fn select_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
+    select_windows_installer_asset(json)
+}
+
+#[cfg(target_os = "linux")]
+fn select_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
+    select_linux_update_asset(json)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn select_update_asset(_json: &serde_json::Value) -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+/// Prefers the full AppImage over the .deb so the in-app updater can replace itself.
+#[cfg(target_os = "linux")]
+fn select_linux_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let Some(assets) = json.get("assets").and_then(|a| a.as_array()) else {
+        return (None, None);
+    };
+
+    let mut fallback_deb: Option<(String, String)> = None;
+
+    for asset in assets {
+        let name = asset
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let url = asset
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".appimage") {
+            return (Some(name.to_string()), Some(url.to_string()));
+        }
+        if lower.ends_with(".deb") && fallback_deb.is_none() {
+            fallback_deb = Some((name.to_string(), url.to_string()));
+        }
+    }
+
+    match fallback_deb {
+        Some((name, url)) => (Some(name), Some(url)),
+        None => (None, None),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
 fn select_windows_installer_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
     let Some(assets) = json.get("assets").and_then(|a| a.as_array()) else {
         return (None, None);
@@ -275,6 +423,7 @@ fn is_allowed_github_download_url(url: &str) -> bool {
         || lower.starts_with("https://release-assets.githubusercontent.com/")
 }
 
+#[cfg(windows)]
 fn sanitize_installer_name(name: &str) -> String {
     let clean: String = name
         .chars()
@@ -325,6 +474,30 @@ mod tests {
         let (name, url) = select_windows_installer_asset(&json);
         assert_eq!(name.as_deref(), Some("iKoch_0.1.4_x64-setup.exe"));
         assert!(url.unwrap_or_default().ends_with("setup.exe"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn picks_appimage_over_deb_from_release_assets() {
+        let json = serde_json::json!({
+            "assets": [
+                {
+                    "name": "iKoch_0.3.1_amd64.deb",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.deb"
+                },
+                {
+                    "name": "iKoch_0.3.1_amd64.AppImage.zsync",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.AppImage.zsync"
+                },
+                {
+                    "name": "iKoch_0.3.1_amd64.AppImage",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.AppImage"
+                }
+            ]
+        });
+        let (name, url) = select_linux_update_asset(&json);
+        assert_eq!(name.as_deref(), Some("iKoch_0.3.1_amd64.AppImage"));
+        assert!(url.unwrap_or_default().ends_with("iKoch_0.3.1_amd64.AppImage"));
     }
 
     #[test]
