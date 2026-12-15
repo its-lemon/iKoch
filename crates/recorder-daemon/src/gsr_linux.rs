@@ -402,30 +402,74 @@ fn build_gsr_audio_plan(
     let want_game = settings.audio.game_enabled && has_output;
     let want_mic = settings.audio.mic_enabled && has_input;
 
-    let active_app_names: Vec<&str> = settings
-        .audio
-        .app_audio_slots
-        .iter()
-        .filter(|slot| slot.enabled && !slot.muted && !slot.process_names.is_empty())
-        .flat_map(|slot| slot.process_names.iter().map(|p| p.trim()))
-        .filter(|p| !p.is_empty())
-        .collect();
-    let game_source = if active_app_names.len() == 1 {
-        format!("app-inverse:{}", active_app_names[0])
+    // Separate tracks are the only reason to carve app audio out of the default sink: when
+    // separation is off there are no `app:` stems, so the mix must stay complete.
+    let separate_tracks = settings.audio.separate_tracks;
+    let inverse_source = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| format!("app-inverse:{name}"))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+
+    // Every enabled slot is captured on its own `app:` track; keep all of them out of the
+    // Game stem so it contains game audio only.
+    let mut game_excluded_names: Vec<&str> = if separate_tracks {
+        settings
+            .audio
+            .app_audio_slots
+            .iter()
+            .filter(|slot| slot.enabled && !slot.process_names.is_empty())
+            .flat_map(|slot| slot.process_names.iter().map(|p| p.trim()))
+            .filter(|p| !p.is_empty())
+            .collect()
     } else {
+        Vec::new()
+    };
+    game_excluded_names.sort_unstable();
+    game_excluded_names.dedup();
+
+    // Music / muted channels must also stay out of the first "all sounds" mixdown;
+    // voice channels (Discord) remain in it, matching the user-facing expectation.
+    let mut mix_excluded_names: Vec<&str> = if separate_tracks {
+        settings
+            .audio
+            .app_audio_slots
+            .iter()
+            .filter(|slot| {
+                slot.enabled && (slot.muted || slot.exclude_from_mix == Some(true))
+            })
+            .flat_map(|slot| slot.process_names.iter().map(|p| p.trim()))
+            .filter(|p| !p.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    mix_excluded_names.sort_unstable();
+    mix_excluded_names.dedup();
+
+    let game_source = if game_excluded_names.is_empty() {
         "default_output".to_string()
+    } else {
+        inverse_source(&game_excluded_names)
+    };
+    let mix_source = if mix_excluded_names.is_empty() {
+        "default_output".to_string()
+    } else {
+        inverse_source(&mix_excluded_names)
     };
 
     if want_game && want_mic {
         tracks.push((
-            "default_output|default_input".to_string(),
+            format!("{mix_source}|default_input"),
             TrackKind::AudioMixed,
             "Mixed Audio".to_string(),
             1.0,
         ));
-        if settings.audio.separate_tracks {
+        if separate_tracks {
             tracks.push((
-                game_source.clone(),
+                game_source,
                 TrackKind::AudioGame,
                 "Game Audio".to_string(),
                 settings.audio.game_volume,
@@ -631,6 +675,7 @@ pub struct GsrBackend {
     replay_window_arg: Option<String>,
     last_replay_request: Option<(CaptureTarget, AppSettings)>,
     last_replay_audio_tracks: Vec<(TrackKind, String, f32)>,
+    last_save_completed_at: Option<Instant>,
     restore_portal_session: bool,
     portal_retry_attempted: bool,
     portal_fallback_for: Option<CaptureTarget>,
@@ -656,6 +701,7 @@ impl GsrBackend {
             replay_window_arg: None,
             last_replay_request: None,
             last_replay_audio_tracks: Vec::new(),
+            last_save_completed_at: None,
             restore_portal_session: true,
             portal_retry_attempted: false,
             portal_fallback_for: None,
@@ -972,6 +1018,15 @@ impl GsrBackend {
         if !self.is_replay_running() {
             return Err("gpu-screen-recorder replay buffer is not running".to_string());
         }
+        // A hotkey/tray double trigger used to save two consecutive clips. Reject a second
+        // save that arrives immediately after the previous one finished; gsr keeps writing
+        // the replay buffer meanwhile, so nothing is lost.
+        if self
+            .last_save_completed_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(1500))
+        {
+            return Err("replay save already completed moments ago".to_string());
+        }
         let pid = self
             .replay_child
             .as_ref()
@@ -1029,6 +1084,7 @@ impl GsrBackend {
             .map(|(d, _, _)| d)
             .filter(|d| *d > 0.05)
             .unwrap_or(fallback_duration_secs);
+        self.last_save_completed_at = Some(Instant::now());
         Ok((dest_mp4.to_path_buf(), actual_duration, bytes))
     }
 
@@ -1173,6 +1229,7 @@ mod tests {
                 volume: 1.0,
                 muted: false,
                 enabled: true,
+                exclude_from_mix: Some(false),
             },
             core_types::AppAudioSlotConfig {
                 id: "muted".to_string(),
@@ -1181,13 +1238,19 @@ mod tests {
                 volume: 1.0,
                 muted: true,
                 enabled: true,
+                exclude_from_mix: Some(true),
             },
         ];
         let app_args = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
         assert!(app_args
             .windows(2)
             .any(|w| w == ["-a", "app:discord|app:vesktop"]));
-        assert!(!app_args.iter().any(|a| a.contains("spotify")));
+        assert!(!app_args.iter().any(|a| a.contains("app:spotify")));
+        assert!(app_args.windows(2).any(|w| w
+            == [
+                "-a",
+                "app-inverse:discord|app-inverse:spotify|app-inverse:vesktop"
+            ]));
     }
 
     fn monitor_target(id: &str) -> CaptureTarget {
@@ -1303,6 +1366,7 @@ mod tests {
             volume: 1.25,
             muted: false,
             enabled: true,
+            exclude_from_mix: Some(false),
         }];
 
         let plan = build_gsr_audio_plan(&settings, true, true);
@@ -1324,5 +1388,80 @@ mod tests {
 
         let trimmed = build_gsr_audio_tracks_metadata(&planned, Some(2));
         assert_eq!(trimmed.len(), 2);
+    }
+
+    #[test]
+    fn audio_plan_excludes_music_but_keeps_voice_in_mixdown() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = true;
+        settings.audio.separate_tracks = true;
+        settings.audio.app_audio_slots = vec![
+            core_types::AppAudioSlotConfig {
+                id: "music".to_string(),
+                label: "Music".to_string(),
+                process_names: vec!["mpv".to_string(), "spotify".to_string()],
+                volume: 1.0,
+                muted: false,
+                enabled: true,
+                exclude_from_mix: Some(true),
+            },
+            core_types::AppAudioSlotConfig {
+                id: "discord".to_string(),
+                label: "Discord".to_string(),
+                process_names: vec!["Discord".to_string()],
+                volume: 1.0,
+                muted: false,
+                enabled: true,
+                exclude_from_mix: Some(false),
+            },
+        ];
+
+        let plan = build_gsr_audio_plan(&settings, true, true);
+        assert_eq!(
+            plan[0].0,
+            "app-inverse:mpv|app-inverse:spotify|default_input"
+        );
+        assert_eq!(
+            plan[1].0,
+            "app-inverse:Discord|app-inverse:mpv|app-inverse:spotify"
+        );
+        assert_eq!(plan[2].0, "default_input");
+        assert_eq!(plan[3].0, "app:mpv|app:spotify");
+        assert_eq!(plan[4].0, "app:Discord");
+    }
+
+    #[test]
+    fn audio_plan_keeps_music_in_mix_when_separate_tracks_disabled() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = true;
+        settings.audio.separate_tracks = false;
+        settings.audio.app_audio_slots = vec![core_types::AppAudioSlotConfig {
+            id: "music".to_string(),
+            label: "Music".to_string(),
+            process_names: vec!["mpv".to_string()],
+            volume: 1.0,
+            muted: false,
+            enabled: true,
+            exclude_from_mix: Some(true),
+        }];
+
+        let plan = build_gsr_audio_plan(&settings, true, true);
+        assert_eq!(plan[0].0, "default_output|default_input");
+        assert_eq!(plan[1].0, "app:mpv");
+    }
+
+    #[test]
+    fn audio_plan_keeps_default_output_when_no_app_slots() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = true;
+        settings.audio.separate_tracks = true;
+
+        let plan = build_gsr_audio_plan(&settings, true, true);
+        assert_eq!(plan[0].0, "default_output|default_input");
+        assert_eq!(plan[1].0, "default_output");
+        assert_eq!(plan[2].0, "default_input");
     }
 }

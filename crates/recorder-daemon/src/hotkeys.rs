@@ -114,8 +114,36 @@ fn run_hotkey_loop(
     stop_flag: Arc<AtomicBool>,
 ) {
     #[cfg(target_os = "linux")]
-    let _portal_guard = spawn_linux_portal_shortcuts(&initial, action_tx.clone(), Arc::clone(&stop_flag));
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    #[cfg(target_os = "linux")]
+    let portal_active = Arc::new(AtomicBool::new(false));
+    // On Wayland only the GlobalShortcuts portal is authoritative; X11 `global-hotkey`
+    // would register on XWayland and never see native Wayland key presses.
+    #[cfg(target_os = "linux")]
+    let _portal_guard = if is_wayland {
+        spawn_linux_portal_shortcuts(
+            &initial,
+            action_tx.clone(),
+            Arc::clone(&stop_flag),
+            Arc::clone(&portal_active),
+        )
+    } else {
+        None
+    };
 
+    #[cfg(target_os = "linux")]
+    let manager = if is_wayland {
+        None
+    } else {
+        match GlobalHotKeyManager::new() {
+            Ok(m) => Some(m),
+            Err(err) => {
+                warn!("GlobalHotKeyManager unavailable: {err}");
+                None
+            }
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
     let manager = match GlobalHotKeyManager::new() {
         Ok(m) => Some(m),
         Err(err) => {
@@ -124,9 +152,16 @@ fn run_hotkey_loop(
         }
     };
 
+    // The evdev listener is a fallback only: it must never run alongside the portal,
+    // otherwise a single physical key press delivers two SaveClip actions.
     #[cfg(target_os = "linux")]
-    let _evdev_guard = if std::env::var_os("WAYLAND_DISPLAY").is_some() || manager.is_none() {
-        spawn_linux_evdev_fallback(&initial, action_tx.clone(), Arc::clone(&stop_flag))
+    let _evdev_guard = if is_wayland || manager.is_none() {
+        spawn_linux_evdev_fallback(
+            &initial,
+            action_tx.clone(),
+            Arc::clone(&stop_flag),
+            Arc::clone(&portal_active),
+        )
     } else {
         None
     };
@@ -187,6 +222,7 @@ fn spawn_linux_portal_shortcuts(
     initial: &HotkeySettings,
     action_tx: Sender<HotkeyAction>,
     stop_flag: Arc<AtomicBool>,
+    portal_active: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     let cfg = initial.clone();
@@ -230,11 +266,13 @@ fn spawn_linux_portal_shortcuts(
                     warn!("Wayland GlobalShortcuts bind_shortcuts unsupported or declined ({e}); using X11/UI/tray fallback");
                     return;
                 }
+                portal_active.store(true, Ordering::SeqCst);
                 info!("Registered Wayland GlobalShortcuts portal bindings");
                 let mut stream = match proxy.receive_activated().await {
                     Ok(s) => s,
                     Err(e) => {
                         warn!("Wayland GlobalShortcuts receive_activated failed ({e})");
+                        portal_active.store(false, Ordering::SeqCst);
                         return;
                     }
                 };
@@ -258,6 +296,7 @@ fn spawn_linux_portal_shortcuts(
                         _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                     }
                 }
+                portal_active.store(false, Ordering::SeqCst);
             });
         })
         .ok()
@@ -320,6 +359,7 @@ fn spawn_linux_evdev_fallback(
     initial: &HotkeySettings,
     action_tx: Sender<HotkeyAction>,
     stop_flag: Arc<AtomicBool>,
+    portal_active: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
     use std::fs::{self, OpenOptions};
     use std::io::Read;
@@ -352,6 +392,18 @@ fn spawn_linux_evdev_fallback(
     thread::Builder::new()
         .name("ikoch-linux-evdev-hotkeys".to_string())
         .spawn(move || {
+            // Let the GlobalShortcuts portal bind first. When it becomes active the evdev
+            // listener stays idle, so one physical key press can never be delivered twice.
+            let grace_deadline = std::time::Instant::now() + Duration::from_millis(2500);
+            while !stop_flag.load(Ordering::Relaxed)
+                && !portal_active.load(Ordering::SeqCst)
+                && std::time::Instant::now() < grace_deadline
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+            if portal_active.load(Ordering::SeqCst) {
+                info!("Linux evdev hotkey fallback idle (GlobalShortcuts portal is active)");
+            }
             let Ok(entries) = fs::read_dir("/dev/input") else {
                 return;
             };
@@ -407,6 +459,9 @@ fn spawn_linux_evdev_fallback(
                             KEY_LEFTSHIFT | KEY_RIGHTSHIFT => shift = pressed,
                             KEY_LEFTALT | KEY_RIGHTALT => alt = pressed,
                             _ if value == 1 => {
+                                if portal_active.load(Ordering::SeqCst) {
+                                    continue;
+                                }
                                 for (b, act) in &bindings {
                                     if b.code == code
                                         && b.ctrl == ctrl
