@@ -41,6 +41,7 @@ import type {
   EditorCacheStats,
   GpuVendorPreference,
   HdrMode,
+  PlatformInfo,
   MonitorInfo,
   NotificationSoundEntry,
   RateControlMode,
@@ -354,9 +355,18 @@ export function SettingsView({
 
   const [outDevices, setOutDevices] = useState<AudioDeviceInfo[]>([]);
   const [inDevices, setInDevices] = useState<AudioDeviceInfo[]>([]);
+  const [platformInfo, setPlatformInfo] = useState<PlatformInfo | null>(null);
+  const isLinux = platformInfo?.os === "linux";
   const [capturingKeyField, setCapturingKeyField] = useState<string | null>(
     null
   );
+
+  useEffect(() => {
+    void api
+      .getPlatformInfo()
+      .then(setPlatformInfo)
+      .catch(() => {});
+  }, []);
 
   const [cacheStats, setCacheStats] = useState<EditorCacheStats>({
     temp_bytes: 0,
@@ -372,6 +382,7 @@ export function SettingsView({
   const micStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
   const micRafRef = useRef<number | null>(null);
+  const micPollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const prev = prevSettingsRef.current;
@@ -437,6 +448,10 @@ export function SettingsView({
       cancelAnimationFrame(micRafRef.current);
       micRafRef.current = null;
     }
+    if (micPollTimerRef.current !== null) {
+      window.clearInterval(micPollTimerRef.current);
+      micPollTimerRef.current = null;
+    }
     if (micStreamRef.current) {
       for (const track of micStreamRef.current.getTracks()) {
         track.stop();
@@ -455,9 +470,34 @@ export function SettingsView({
     return () => stopMicTester();
   }, []);
 
+  const startLinuxMicPoll = () => {
+    setMicTesting(true);
+    let busy = false;
+    const pollOnce = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const lvl = await api.pollLinuxMicLevel();
+        setMicLevelPct(Math.min(100, Math.max(0, Math.round(lvl))));
+      } catch {
+        // ignore transient poll errors
+      } finally {
+        busy = false;
+      }
+    };
+    void pollOnce();
+    micPollTimerRef.current = window.setInterval(() => {
+      void pollOnce();
+    }, 150);
+  };
+
   const toggleMicTester = async () => {
     if (micTesting) {
       stopMicTester();
+      return;
+    }
+    if (isLinux) {
+      startLinuxMicPoll();
       return;
     }
     try {
@@ -485,6 +525,10 @@ export function SettingsView({
       };
       update();
     } catch (err) {
+      if (String(err).includes("NotAllowedError")) {
+        startLinuxMicPoll();
+        return;
+      }
       onNotify(t.settings.micTesterUnavailable, String(err), "info");
     }
   };
@@ -764,7 +808,13 @@ export function SettingsView({
       },
       ...monitors.map((m) => ({
         key: `monitor:${m.monitor_id}`,
-        label: t.topBar.monitorPrefix(m.name),
+        label: t.topBar.monitorPrefix(
+          `${m.name}${
+            m.is_primary && !/primary|основной/i.test(m.name)
+              ? t.topBar.monitorPrimarySuffix
+              : ""
+          }`
+        ),
         target: {
           kind: "monitor",
           monitor_id: m.monitor_id,
@@ -1031,7 +1081,11 @@ export function SettingsView({
           <h1 className="text-lg font-bold tracking-tight text-white">
             {t.settings.title}
           </h1>
-          <p className="text-xs text-slate-400">{t.settings.subtitle}</p>
+          <p className="text-xs text-slate-400">
+            {platformInfo
+              ? t.settings.subtitleWithPath(platformInfo.settings_path)
+              : t.settings.subtitle}
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -1176,6 +1230,11 @@ export function SettingsView({
                     }}
                     ariaLabel={t.settings.defaultCaptureSource}
                   />
+                  {isLinux && (
+                    <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                      {t.settings.gsrKmsHintLinux}
+                    </p>
+                  )}
                 </div>
 
                 {/* Resolution & FPS Segmented Pills */}
@@ -1322,50 +1381,62 @@ export function SettingsView({
 
                 <AdvancedAccordion
                   title={t.settings.advancedSettings}
-                  hint={t.settings.advancedCaptureHint}
+                  hint={
+                    isLinux
+                      ? t.settings.advancedCaptureHintLinux
+                      : t.settings.advancedCaptureHint
+                  }
                 >
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    <div>
-                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
-                        <span>{t.settings.hdrConversion}</span>
-                        <InfoTooltip text={t.settings.tips.hdr} />
+                  <div
+                    className={`grid grid-cols-1 gap-4 ${
+                      isLinux ? "md:grid-cols-2" : "md:grid-cols-3"
+                    }`}
+                  >
+                    {!isLinux && (
+                      <div>
+                        <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                          <span>{t.settings.hdrConversion}</span>
+                          <InfoTooltip text={t.settings.tips.hdr} />
+                        </div>
+                        <CustomSelect
+                          value={draft.capture.hdr_mode}
+                          options={hdrOptions}
+                          onChange={(val) =>
+                            updateImmediate((p) => ({
+                              ...p,
+                              capture: {
+                                ...p.capture,
+                                hdr_mode: val as HdrMode,
+                              },
+                            }))
+                          }
+                          ariaLabel={t.settings.hdrConversion}
+                        />
                       </div>
-                      <CustomSelect
-                        value={draft.capture.hdr_mode}
-                        options={hdrOptions}
-                        onChange={(val) =>
-                          updateImmediate((p) => ({
-                            ...p,
-                            capture: {
-                              ...p.capture,
-                              hdr_mode: val as HdrMode,
-                            },
-                          }))
-                        }
-                        ariaLabel={t.settings.hdrConversion}
-                      />
-                    </div>
+                    )}
 
-                    <div>
-                      <div className={`${labelTitleCls} flex items-center gap-1.5`}>
-                        <span>{t.settings.gpuEncoder}</span>
-                        <InfoTooltip text={t.settings.tips.gpuEncoder} />
+                    {!isLinux && (
+                      <div>
+                        <div className={`${labelTitleCls} flex items-center gap-1.5`}>
+                          <span>{t.settings.gpuEncoder}</span>
+                          <InfoTooltip text={t.settings.tips.gpuEncoder} />
+                        </div>
+                        <CustomSelect
+                          value={draft.video.gpu_vendor}
+                          options={gpuOptions}
+                          onChange={(val) =>
+                            updateImmediate((p) => ({
+                              ...p,
+                              video: {
+                                ...p.video,
+                                gpu_vendor: val as GpuVendorPreference,
+                              },
+                            }))
+                          }
+                          ariaLabel={t.settings.gpuEncoder}
+                        />
                       </div>
-                      <CustomSelect
-                        value={draft.video.gpu_vendor}
-                        options={gpuOptions}
-                        onChange={(val) =>
-                          updateImmediate((p) => ({
-                            ...p,
-                            video: {
-                              ...p.video,
-                              gpu_vendor: val as GpuVendorPreference,
-                            },
-                          }))
-                        }
-                        ariaLabel={t.settings.gpuEncoder}
-                      />
-                    </div>
+                    )}
 
                     <div>
                       <div className={`${labelTitleCls} flex items-center gap-1.5`}>
@@ -1401,17 +1472,19 @@ export function SettingsView({
                       label={t.settings.captureCursor}
                       tooltip={t.settings.tips.captureCursor}
                     />
-                    <ToggleSwitch
-                      checked={draft.capture.capture_border}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          capture: { ...p.capture, capture_border: v },
-                        }))
-                      }
-                      label={t.settings.captureBorder}
-                      tooltip={t.settings.tips.captureBorder}
-                    />
+                    {!isLinux && (
+                      <ToggleSwitch
+                        checked={draft.capture.capture_border}
+                        onChange={(v) =>
+                          updateImmediate((p) => ({
+                            ...p,
+                            capture: { ...p.capture, capture_border: v },
+                          }))
+                        }
+                        label={t.settings.captureBorder}
+                        tooltip={t.settings.tips.captureBorder}
+                      />
+                    )}
                   </div>
                 </AdvancedAccordion>
               </section>
@@ -1603,9 +1676,15 @@ export function SettingsView({
 
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <ExeListEditor
-                      title={t.settings.whitelistTitle}
+                      title={
+                        isLinux
+                          ? t.settings.whitelistTitleLinux
+                          : t.settings.whitelistTitle
+                      }
                       hint={t.settings.whitelistHint}
-                      placeholder="valorant-win64-shipping.exe"
+                      placeholder={
+                        isLinux ? "cs2" : "valorant-win64-shipping.exe"
+                      }
                       addLabel={t.settings.exeAddBtn}
                       emptyLabel={t.settings.exeListEmpty}
                       items={draft.capture.games.custom_whitelist_exes}
@@ -1623,9 +1702,13 @@ export function SettingsView({
                       }
                     />
                     <ExeListEditor
-                      title={t.settings.blacklistTitle}
+                      title={
+                        isLinux
+                          ? t.settings.blacklistTitleLinux
+                          : t.settings.blacklistTitle
+                      }
                       hint={t.settings.blacklistHint}
-                      placeholder="discord.exe"
+                      placeholder={isLinux ? "discord" : "discord.exe"}
                       addLabel={t.settings.exeAddBtn}
                       emptyLabel={t.settings.exeListEmpty}
                       items={draft.capture.games.blacklist_exes}
@@ -2133,6 +2216,28 @@ export function SettingsView({
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
+                        </div>
+                        <div className="mt-2.5">
+                          <ToggleSwitch
+                            checked={slot.exclude_from_mix === true}
+                            onChange={(next) => {
+                              updateImmediate((p) => ({
+                                ...p,
+                                audio: {
+                                  ...p.audio,
+                                  app_audio_slots: (
+                                    p.audio.app_audio_slots ?? []
+                                  ).map((s, i) =>
+                                    i === idx
+                                      ? { ...s, exclude_from_mix: next }
+                                      : s
+                                  ),
+                                },
+                              }));
+                            }}
+                            label={t.settings.appAudioExcludeFromMix}
+                            hint={t.settings.appAudioExcludeFromMixHint}
+                          />
                         </div>
                       </div>
                     ))}
@@ -3297,8 +3402,18 @@ export function SettingsView({
                       launch_at_startup: v,
                     }))
                   }
-                  label={t.settings.autostartLabel}
-                  hint={t.settings.autostartHint}
+                  label={
+                    isLinux
+                      ? t.settings.autostartLabelLinux
+                      : t.settings.autostartLabel
+                  }
+                  hint={
+                    platformInfo
+                      ? t.settings.autostartHintWithTarget(
+                          platformInfo.autostart_description
+                        )
+                      : t.settings.autostartHint
+                  }
                   tooltip={t.settings.tips.autostart}
                 />
               </section>

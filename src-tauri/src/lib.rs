@@ -9,6 +9,8 @@ pub mod autostart;
 pub mod clipboard;
 pub mod commands;
 pub mod ffmpeg_editor;
+#[cfg(target_os = "linux")]
+pub mod media_server;
 pub mod state;
 pub mod tray;
 pub mod updater;
@@ -95,10 +97,12 @@ pub fn run() {
             open_or_focus_main_window(app, None);
         }))
         .invoke_handler(tauri::generate_handler![
+            commands::get_platform_info,
             commands::get_daemon_state,
             commands::get_settings,
             commands::save_settings,
             commands::allow_media_directory,
+            commands::get_media_server_base_url,
             commands::list_monitors,
             commands::list_windows,
             commands::list_audio_output_devices,
@@ -118,6 +122,7 @@ pub fn run() {
             commands::delete_clip,
             commands::run_storage_cleanup_now,
             commands::prepare_editor_media,
+            commands::ensure_clip_thumbnail,
             commands::capture_frame_png,
             commands::fast_trim_clip,
             commands::replace_clip_fast_trim,
@@ -132,6 +137,7 @@ pub fn run() {
             commands::clear_editor_cache_now,
             commands::pick_audio_file,
             commands::get_supported_codecs,
+            commands::poll_linux_mic_level,
             commands::check_for_updates,
             commands::download_and_install_update,
         ])
@@ -161,6 +167,15 @@ pub fn run() {
             let output_dir = settings.storage.output_dir.clone();
             let temp_dir = settings.storage.temp_dir.clone();
 
+            #[cfg(target_os = "linux")]
+            if let Some(ms) = media_server::MediaServerState::start(vec![
+                output_dir.clone(),
+                temp_dir.clone(),
+                core_types::ikoch_cache_root_dir(),
+            ]) {
+                app.manage(ms);
+            }
+
             allow_directory_in_asset_scope(app.handle(), &output_dir);
             allow_directory_in_asset_scope(app.handle(), &temp_dir);
             allow_directory_in_asset_scope(app.handle(), &core_types::ikoch_cache_root_dir());
@@ -179,12 +194,21 @@ pub fn run() {
             }
             app.manage(state);
 
-            let tray = TrayController::setup(app.handle())?;
-            app.manage(tray.clone());
+            let tray = match TrayController::setup(app.handle()) {
+                Ok(t) => {
+                    app.manage(t.clone());
+                    Some(t)
+                }
+                Err(err) => {
+                    warn!("System tray unavailable ({err}); opening main window directly");
+                    None
+                }
+            };
+            let force_open_window = tray.is_none();
 
             spawn_event_dispatcher(app.handle().clone(), tray, evt_rx);
 
-            if !start_minimized {
+            if !start_minimized || force_open_window {
                 open_or_focus_main_window(app.handle(), None);
             }
             Ok(())
@@ -220,7 +244,7 @@ pub fn run() {
 
 fn spawn_event_dispatcher(
     app: AppHandle,
-    tray: TrayController,
+    tray: Option<TrayController>,
     evt_rx: Receiver<RecorderEvent>,
 ) {
     thread::Builder::new()
@@ -237,7 +261,9 @@ fn spawn_event_dispatcher(
                     RecorderEvent::StateChanged(snap) => {
                         let lang = app
                             .try_state::<AppState>()
-                            .map_or(core_types::AppLanguage::Ru, |s| s.current_settings().language);
+                            .map_or(core_types::AppLanguage::Ru, |s| {
+                                s.current_settings().language
+                            });
                         let sig = (
                             format!("{:?}/{:?}", snap.tray_state, snap.capture_target),
                             snap.privacy_mode,
@@ -248,7 +274,9 @@ fn spawn_event_dispatcher(
                         );
                         if last_tray_sig.as_ref() != Some(&sig) {
                             last_tray_sig = Some(sig);
-                            tray.refresh_with_language(&app, snap, lang);
+                            if let Some(t) = &tray {
+                                t.refresh_with_language(&app, snap, lang);
+                            }
                         }
                     }
                     RecorderEvent::ClipSaved(meta) => {
@@ -282,9 +310,15 @@ fn spawn_event_dispatcher(
                                     "Запись начата".to_string()
                                 },
                                 if is_en {
-                                    format!("Press {} to stop recording", cfg.hotkeys.toggle_session)
+                                    format!(
+                                        "Press {} to stop recording",
+                                        cfg.hotkeys.toggle_session
+                                    )
                                 } else {
-                                    format!("Нажмите {} для остановки записи", cfg.hotkeys.toggle_session)
+                                    format!(
+                                        "Нажмите {} для остановки записи",
+                                        cfg.hotkeys.toggle_session
+                                    )
                                 },
                                 cfg.notifications.overlay_duration_ms,
                             );
@@ -308,11 +342,7 @@ fn spawn_event_dispatcher(
                             );
                         }
                     }
-                    RecorderEvent::ShowOverlayToast {
-                        title,
-                        message,
-                        ..
-                    } => {
+                    RecorderEvent::ShowOverlayToast { title, message, .. } => {
                         let st = app.state::<AppState>();
                         let notif = st.current_settings().notifications;
                         if notif.overlay_toast_enabled {
@@ -370,7 +400,12 @@ fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
     if total_len == 0 {
         return None;
     }
-    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let spec = header
+        .trim()
+        .strip_prefix("bytes=")?
+        .split(',')
+        .next()?
+        .trim();
     let (start_s, end_s) = spec.split_once('-')?;
     const MAX_OPEN_CHUNK: u64 = 4 * 1024 * 1024;
     if start_s.is_empty() {
@@ -416,11 +451,17 @@ fn mime_for_path(path: &Path) -> &'static str {
     }
 }
 
-fn media_error_response(status: tauri::http::StatusCode, msg: &str) -> tauri::http::Response<Vec<u8>> {
+fn media_error_response(
+    status: tauri::http::StatusCode,
+    msg: &str,
+) -> tauri::http::Response<Vec<u8>> {
     tauri::http::Response::builder()
         .status(status)
         .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header(
+            "Cache-Control",
+            "no-store, no-cache, must-revalidate, max-age=0",
+        )
         .header("Pragma", "no-cache")
         .body(msg.as_bytes().to_vec())
         .unwrap_or_default()
@@ -439,7 +480,10 @@ fn serve_ikoch_media(
             .header("Access-Control-Allow-Origin", "*")
             .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
             .header("Access-Control-Allow-Headers", "Range")
-            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .header(
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            )
             .body(Vec::new())
             .unwrap_or_default();
     }
@@ -466,7 +510,10 @@ fn serve_ikoch_media(
             .unwrap_or(false)
     });
     if !is_allowed {
-        warn!("ikochmedia blocked out-of-scope path: {}", canon_path.display());
+        warn!(
+            "ikochmedia blocked out-of-scope path: {}",
+            canon_path.display()
+        );
         return media_error_response(StatusCode::FORBIDDEN, "Path outside allowed media scope");
     }
 
@@ -479,17 +526,16 @@ fn serve_ikoch_media(
     let total_len = meta.len();
     let mime = mime_for_path(&canon_path);
 
-    if let Some(range_hdr) = request
-        .headers()
-        .get("range")
-        .and_then(|v| v.to_str().ok())
-    {
+    if let Some(range_hdr) = request.headers().get("range").and_then(|v| v.to_str().ok()) {
         let Some((start, end)) = parse_byte_range(range_hdr, total_len) else {
             return tauri::http::Response::builder()
                 .status(StatusCode::RANGE_NOT_SATISFIABLE)
                 .header("Content-Range", format!("bytes */{total_len}"))
                 .header("Access-Control-Allow-Origin", "*")
-                .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                .header(
+                    "Cache-Control",
+                    "no-store, no-cache, must-revalidate, max-age=0",
+                )
                 .header("Pragma", "no-cache")
                 .body(Vec::new())
                 .unwrap_or_default();
@@ -506,7 +552,10 @@ fn serve_ikoch_media(
             .header("Content-Range", format!("bytes {start}-{end}/{total_len}"))
             .header("Content-Length", chunk_len.to_string())
             .header("Access-Control-Allow-Origin", "*")
-            .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            .header(
+                "Cache-Control",
+                "no-store, no-cache, must-revalidate, max-age=0",
+            )
             .header("Pragma", "no-cache")
             .header("Expires", "0")
             .body(buf)
@@ -523,7 +572,10 @@ fn serve_ikoch_media(
         .header("Accept-Ranges", "bytes")
         .header("Content-Length", buf.len().to_string())
         .header("Access-Control-Allow-Origin", "*")
-        .header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        .header(
+            "Cache-Control",
+            "no-store, no-cache, must-revalidate, max-age=0",
+        )
         .header("Pragma", "no-cache")
         .header("Expires", "0")
         .body(buf)

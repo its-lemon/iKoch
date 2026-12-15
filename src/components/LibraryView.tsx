@@ -28,7 +28,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, toAssetUrl } from "../api";
+import { api, toAssetUrl, toMediaUrl } from "../api";
+
+const IS_LINUX =
+  typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
 import { useI18n } from "../i18n";
 import type { ClipMetadata, RecordingKind } from "../types";
 import {
@@ -278,6 +281,7 @@ export function LibraryView({
   const [generatedThumbs, setGeneratedThumbs] = useState<
     Record<string, string>
   >({});
+  const [thumbQueueTick, setThumbQueueTick] = useState(0);
   const attemptedThumbsRef = useRef<Set<string>>(new Set());
   const thumbQueueRunningRef = useRef(false);
 
@@ -289,6 +293,16 @@ export function LibraryView({
       vid.load();
       hoverVideoRef.current = null;
     }
+  };
+
+  const handleOpenEditor = (clip: ClipMetadata) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoveredCardPath(null);
+    releaseHoverVideo();
+    onOpenEditor(clip);
   };
 
   useEffect(() => {
@@ -332,12 +346,19 @@ export function LibraryView({
           if (cancelled) break;
           attemptedThumbsRef.current.add(item.file_path);
           try {
-            const prep = await api.prepareEditorMedia(item.file_path, 48);
+            const ts =
+              item.duration_sec > 1
+                ? Math.min(item.duration_sec * 0.25, 1)
+                : 0;
+            const thumbPath = await api.ensureClipThumbnail(
+              item.file_path,
+              ts
+            );
             if (cancelled) break;
-            if (prep.thumbnail_path) {
+            if (thumbPath) {
               setGeneratedThumbs((prev) => ({
                 ...prev,
-                [item.file_path]: prep.thumbnail_path,
+                [item.file_path]: thumbPath,
               }));
             }
           } catch {
@@ -346,13 +367,17 @@ export function LibraryView({
         }
       } finally {
         thumbQueueRunningRef.current = false;
+        if (!cancelled) {
+          // Re-run the effect so the next batch of six is processed too.
+          setThumbQueueTick((tick) => tick + 1);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [clips]);
+  }, [clips, thumbQueueTick]);
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();
@@ -590,7 +615,7 @@ export function LibraryView({
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg-app)]">
       {/* Header & Filter Bar */}
-      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)]/95 px-6 py-4 backdrop-blur-md">
+      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
@@ -836,7 +861,7 @@ export function LibraryView({
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
-                    onClick={() => onOpenEditor(clip)}
+                    onClick={() => handleOpenEditor(clip)}
                     className="relative aspect-video cursor-pointer overflow-hidden bg-black"
                   >
                     {thumbSrc ? (
@@ -860,7 +885,7 @@ export function LibraryView({
                       <video
                         ref={hoverVideoRef}
                         key={`${clip.file_path}-${clip.file_size_bytes}`}
-                        src={toAssetUrl(
+                        src={toMediaUrl(
                           clip.file_path,
                           `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
                         )}
@@ -868,7 +893,7 @@ export function LibraryView({
                         muted
                         loop
                         playsInline
-                        preload="auto"
+                        preload={IS_LINUX ? "metadata" : "auto"}
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     )}
@@ -911,7 +936,7 @@ export function LibraryView({
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenEditor(clip)}
+                        onClick={() => handleOpenEditor(clip)}
                         title={t.library.editBtn}
                         className={`inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] ${
                           isDenseGrid ? "px-2" : "px-3"
@@ -1018,7 +1043,7 @@ export function LibraryView({
                         </div>
                       ) : (
                         <h3
-                          onClick={() => onOpenEditor(clip)}
+                          onClick={() => handleOpenEditor(clip)}
                           className="cursor-pointer truncate text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-hover)]"
                           title={localizeClipTitle(clip.title, lang)}
                         >
@@ -1131,15 +1156,19 @@ export function LibraryView({
             e.preventDefault();
             e.stopPropagation();
           }}
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--bg-card)]/95 p-1.5 shadow-2xl backdrop-blur-xl"
+          style={{
+            left: contextMenu.x,
+            top: contextMenu.y,
+            backgroundColor: "var(--bg-card, #131826)",
+          }}
+          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
         >
           <button
             type="button"
             onClick={() => {
               const c = contextMenu.clip;
               setContextMenu(null);
-              onOpenEditor(c);
+              handleOpenEditor(c);
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-100 transition hover:bg-white/[0.08]"
           >

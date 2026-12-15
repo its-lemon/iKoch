@@ -111,7 +111,13 @@ export function TopStatusBar({
       },
       ...monitors.map((m) => ({
         key: `monitor:${m.monitor_id}`,
-        label: t.topBar.monitorPrefix(m.name),
+        label: t.topBar.monitorPrefix(
+          `${m.name}${
+            m.is_primary && !/primary|основной/i.test(m.name)
+              ? t.topBar.monitorPrimarySuffix
+              : ""
+          }`
+        ),
         target: {
           kind: "monitor",
           monitor_id: m.monitor_id,

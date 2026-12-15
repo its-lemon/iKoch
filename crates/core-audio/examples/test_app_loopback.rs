@@ -9,6 +9,8 @@
 //!       active PIDs if the process spawns multiple subprocesses or recreates its session),
 //!       writes `test_app_audio.wav`, and prints `real_frames` and `peak_dbfs`.
 
+#[cfg(windows)]
+mod win {
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
@@ -544,7 +546,7 @@ fn print_sessions(sessions: &[AudioSessionInfo]) {
     }
 }
 
-fn main() {
+pub fn main() {
     let _com = ComGuard::init_mta().expect("CoInitializeEx(MTA) failed");
 
     let sessions = enumerate_audio_sessions().expect("Failed to enumerate audio sessions");
@@ -691,3 +693,12 @@ fn main() {
     println!("real_frames: {real_frames}");
     println!("peak_dbfs: {peak_dbfs:.2} dBFS");
 }
+}
+
+#[cfg(windows)]
+fn main() {
+    win::main();
+}
+
+#[cfg(not(windows))]
+fn main() {}

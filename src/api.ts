@@ -12,6 +12,7 @@ import type {
   FrameScreenshotRequest,
   GalleryFilter,
   MonitorInfo,
+  PlatformInfo,
   PreparedEditorMedia,
   RecorderCommand,
   SoundNotificationKind,
@@ -20,6 +21,35 @@ import type {
   VideoCodec,
   WindowInfo,
 } from "./types";
+
+let cachedMediaServerBaseUrl: string | null = null;
+let mediaServerInitPromise: Promise<string | null> | null = null;
+
+export function initMediaServerBaseUrl(): Promise<string | null> {
+  if (cachedMediaServerBaseUrl !== null) {
+    return Promise.resolve(cachedMediaServerBaseUrl);
+  }
+  if (!mediaServerInitPromise) {
+    mediaServerInitPromise = invoke<string | null>("get_media_server_base_url")
+      .then((url) => {
+        if (url) {
+          cachedMediaServerBaseUrl = url;
+        } else {
+          // Do not cache a failed lookup forever: WebKitGTK cannot play asset://
+          // media, so allow the next caller to retry once the server is ready.
+          mediaServerInitPromise = null;
+        }
+        return cachedMediaServerBaseUrl;
+      })
+      .catch(() => {
+        mediaServerInitPromise = null;
+        return null;
+      });
+  }
+  return mediaServerInitPromise;
+}
+
+void initMediaServerBaseUrl();
 
 export function toAssetUrl(
   filePath: string,
@@ -33,7 +63,23 @@ export function toAssetUrl(
   return `${url}${sep}v=${encodeURIComponent(String(cacheBuster))}`;
 }
 
+export function toMediaUrl(
+  filePath: string,
+  cacheBuster?: string | number
+): string {
+  if (cachedMediaServerBaseUrl) {
+    let url = `${cachedMediaServerBaseUrl}&path=${encodeURIComponent(filePath)}`;
+    if (cacheBuster !== undefined && cacheBuster !== "") {
+      url += `&v=${encodeURIComponent(String(cacheBuster))}`;
+    }
+    return url;
+  }
+  return toAssetUrl(filePath, cacheBuster);
+}
+
 export const api = {
+  getPlatformInfo: () => invoke<PlatformInfo>("get_platform_info"),
+
   getDaemonState: () => invoke<DaemonStateSnapshot>("get_daemon_state"),
 
   getSettings: () => invoke<AppSettings>("get_settings"),
@@ -43,6 +89,9 @@ export const api = {
 
   allowMediaDirectory: (dir: string) =>
     invoke<void>("allow_media_directory", { dir }),
+
+  getMediaServerBaseUrl: () =>
+    invoke<string | null>("get_media_server_base_url"),
 
   listMonitors: () => invoke<MonitorInfo[]>("list_monitors"),
 
@@ -98,6 +147,12 @@ export const api = {
       buckets: buckets ?? 180,
     }),
 
+  ensureClipThumbnail: (videoPath: string, timestampSec?: number) =>
+    invoke<string>("ensure_clip_thumbnail", {
+      videoPath,
+      timestampSec: timestampSec ?? null,
+    }),
+
   captureFramePng: (req: FrameScreenshotRequest) =>
     invoke<string>("capture_frame_png", { req }),
 
@@ -144,6 +199,8 @@ export const api = {
   pickAudioFile: () => invoke<string | null>("pick_audio_file"),
 
   getSupportedCodecs: () => invoke<VideoCodec[]>("get_supported_codecs"),
+
+  pollLinuxMicLevel: () => invoke<number>("poll_linux_mic_level"),
 
   checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
 

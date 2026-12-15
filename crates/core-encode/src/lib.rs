@@ -2,7 +2,10 @@
 //! (`IMFTransform` + `IMFDXGIDeviceManager`) with vendor auto-selection (NVENC / AMF / QSV).
 
 pub mod bitstream;
+#[cfg(windows)]
 pub mod mf_video;
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 pub use bitstream::{
     build_av1c_record, build_avcc_record, build_hvcc_record, build_video_stream_header,
@@ -10,6 +13,11 @@ pub use bitstream::{
     Av1Obu, ParsedAccessUnit,
 };
 pub use core_types::{EncodeError, MediaPacket, VideoSettings, VideoStreamHeader};
+#[cfg(windows)]
 pub use mf_video::{
+    detect_available_hardware_codecs, EncoderOutput, MfHardwareEncoder, MfVideoEncoderConfig,
+};
+#[cfg(target_os = "linux")]
+pub use linux::{
     detect_available_hardware_codecs, EncoderOutput, MfHardwareEncoder, MfVideoEncoderConfig,
 };

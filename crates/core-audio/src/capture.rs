@@ -1502,6 +1502,7 @@ struct AppSlotMixerState {
     volume: f32,
     muted: bool,
     enabled: bool,
+    exclude_from_mix: bool,
     queue: BTreeMap<u64, [f32; STEREO_BLOCK_SAMPLES]>,
     encoder: Option<MfAacEncoder>,
     telemetry: Arc<TrackTelemetryShared>,
@@ -1774,6 +1775,8 @@ fn run_mixer_loop(
                 volume: slot_cfg.volume.clamp(0.0, 5.0),
                 muted: slot_cfg.muted,
                 enabled: slot_cfg.enabled,
+                exclude_from_mix: cfg.separate_tracks
+                    && slot_cfg.exclude_from_mix.unwrap_or(false),
                 queue: BTreeMap::new(),
                 encoder,
                 telemetry: tel,
@@ -1945,7 +1948,7 @@ fn run_mixer_loop(
                 if let Some(ref mut enc) = app.encoder {
                     encode_and_emit(enc, &blk, pts_us, &app.telemetry, &out_tx);
                 }
-                if app.enabled {
+                if app.enabled && !app.exclude_from_mix {
                     app_blocks.push((blk, app.volume, app.muted));
                 }
             }

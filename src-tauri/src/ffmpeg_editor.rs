@@ -12,13 +12,22 @@ use core_types::{
 use recorder_daemon::{load_clip_metadata, save_clip_metadata};
 use serde::{Deserialize, Serialize};
 use std::fs;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use tracing::{info, warn};
+use std::process::{Command, Stdio};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn apply_no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
 
 /// Audio stream metadata discovered by `ffprobe`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,8 +74,13 @@ pub struct PreparedEditorMedia {
 /// 2) inside `src-tauri/binaries/` (`CARGO_MANIFEST_DIR`),
 /// 3) fallback on system `PATH`.
 pub fn resolve_sidecar_binary(tool: &str) -> Result<PathBuf, String> {
-    let target_name = format!("{tool}-x86_64-pc-windows-msvc.exe");
-    let plain_name = format!("{tool}.exe");
+    #[cfg(windows)]
+    let (target_name, plain_name) = (
+        format!("{tool}-x86_64-pc-windows-msvc.exe"),
+        format!("{tool}.exe"),
+    );
+    #[cfg(not(windows))]
+    let (target_name, plain_name) = (format!("{tool}-x86_64-unknown-linux-gnu"), tool.to_string());
 
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
@@ -87,6 +101,14 @@ pub fn resolve_sidecar_binary(tool: &str) -> Result<PathBuf, String> {
         }
     }
 
+    #[cfg(not(windows))]
+    {
+        let usr_bin = PathBuf::from("/usr/bin").join(&plain_name);
+        if usr_bin.is_file() {
+            return Ok(usr_bin);
+        }
+    }
+
     // Fallback to PATH search (works cleanly if ffmpeg/ffprobe are globally installed).
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -104,18 +126,31 @@ pub fn resolve_sidecar_binary(tool: &str) -> Result<PathBuf, String> {
 
 fn hidden_cmd(bin: &Path) -> Command {
     let mut cmd = Command::new(bin);
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+    #[cfg(target_os = "linux")]
+    recorder_daemon::gsr_linux::clean_appimage_env(&mut cmd);
     cmd
 }
 
 /// Probes video and audio track metadata of `video_path` using `ffprobe`.
 pub fn probe_media_streams(video_path: &Path) -> Result<ProbedMediaInfo, String> {
     if !video_path.exists() {
-        return Err(format!("Media file '{}' does not exist", video_path.display()));
+        return Err(format!(
+            "Media file '{}' does not exist",
+            video_path.display()
+        ));
     }
     let ffprobe = resolve_sidecar_binary("ffprobe")?;
     let output = hidden_cmd(&ffprobe)
-        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
         .arg(video_path)
         .output()
         .map_err(|e| format!("Failed to spawn ffprobe: {e}"))?;
@@ -242,7 +277,15 @@ pub fn generate_thumbnail_jpg(
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
     let ts_arg = format!("{:.3}", timestamp_sec.max(0.0));
     let output = hidden_cmd(&ffmpeg)
-        .args(["-y", "-hide_banner", "-loglevel", "error", "-ss", &ts_arg, "-i"])
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &ts_arg,
+            "-i",
+        ])
         .arg(video_path)
         .args(["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5"])
         .arg(output_jpg)
@@ -298,11 +341,41 @@ pub fn extract_waveform_peaks(
     let mut peaks = Vec::with_capacity(target_buckets);
     for i in 0..target_buckets {
         let start = (i * sample_count) / target_buckets;
-        let end = (((i + 1) * sample_count) / target_buckets).max(start + 1).min(sample_count);
+        let end = (((i + 1) * sample_count) / target_buckets)
+            .max(start + 1)
+            .min(sample_count);
         let peak = samples[start..end].iter().copied().fold(0.0f32, f32::max);
         peaks.push(peak.clamp(0.0, 1.0));
     }
     Ok(peaks)
+}
+
+/// Ensures a library thumbnail exists without extracting editor waveforms or stems.
+///
+/// The library calls this for every clip; running the full [`prepare_editor_media`]
+/// pipeline there spawned 2×N FFmpeg processes per card and made large libraries crawl.
+pub fn ensure_clip_thumbnail(
+    video_path: &Path,
+    timestamp_sec: Option<f64>,
+) -> Result<PathBuf, String> {
+    let sidecar = ClipMetadata::sidecar_path_for(video_path);
+    if let Ok(meta) = load_clip_metadata(&sidecar) {
+        if let Some(path) = meta.thumbnail_path.as_ref().filter(|p| p.exists()) {
+            return Ok(path.clone());
+        }
+    }
+
+    let thumb_path = ClipMetadata::thumbnail_path_for(video_path);
+    if !thumb_path.exists() {
+        generate_thumbnail_jpg(video_path, &thumb_path, timestamp_sec.unwrap_or(0.0).max(0.0))?;
+    }
+    if let Ok(mut meta) = load_clip_metadata(&sidecar) {
+        if meta.thumbnail_path.as_ref() != Some(&thumb_path) {
+            meta.thumbnail_path = Some(thumb_path.clone());
+            let _ = save_clip_metadata(&meta);
+        }
+    }
+    Ok(thumb_path)
 }
 
 /// Prepares thumbnail JPEG, per-track waveform peaks, and copy-muxed `.m4a` stems inside `cache_dir`
@@ -312,21 +385,42 @@ pub fn prepare_editor_media(
     cache_dir: &Path,
     buckets: usize,
 ) -> Result<PreparedEditorMedia, String> {
+    info!("prepare_editor_media start: {}", video_path.display());
     fs::create_dir_all(cache_dir).map_err(|e| format!("create_dir_all cache failed: {e}"))?;
     let mut probed = probe_media_streams(video_path)?;
+    debug!(
+        "prepare_editor_media probed '{}' (duration={:.2}s, audio_streams={})",
+        video_path.display(),
+        probed.duration_sec,
+        probed.audio_streams.len()
+    );
     let sidecar = ClipMetadata::sidecar_path_for(video_path);
     if let Ok(meta) = load_clip_metadata(&sidecar) {
         if meta.audio_tracks.len() == probed.audio_streams.len() {
-            for (st, tr) in probed.audio_streams.iter_mut().zip(meta.audio_tracks.iter()) {
+            for (st, tr) in probed
+                .audio_streams
+                .iter_mut()
+                .zip(meta.audio_tracks.iter())
+            {
                 st.track_kind = tr.kind;
                 st.label = tr.label.clone();
             }
         }
     }
-    let stem = video_path
+    let file_stem = video_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip");
+    // Include size + mtime so a trimmed/replaced clip never reuses stale stems or peaks.
+    let (file_len, file_mtime_ms) = video_path.metadata().map_or((0, 0), |meta| {
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        (meta.len(), mtime_ms)
+    });
+    let cache_key = format!("{file_stem}_{file_len}_{file_mtime_ms}");
 
     let thumb_path = ClipMetadata::thumbnail_path_for(video_path);
     let thumb_ts = if probed.duration_sec > 1.0 {
@@ -334,7 +428,11 @@ pub fn prepare_editor_media(
     } else {
         0.0
     };
-    generate_thumbnail_jpg(video_path, &thumb_path, thumb_ts)?;
+    // Reuse the cached library thumbnail; regenerating it on every editor open was an
+    // extra FFmpeg decode on top of all per-track stems.
+    if !thumb_path.exists() {
+        generate_thumbnail_jpg(video_path, &thumb_path, thumb_ts)?;
+    }
     if let Ok(mut meta) = load_clip_metadata(&sidecar) {
         if meta.thumbnail_path.as_ref().is_none_or(|p| !p.exists())
             || meta.thumbnail_path.as_ref() != Some(&thumb_path)
@@ -345,25 +443,102 @@ pub fn prepare_editor_media(
     }
 
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
+    let target_buckets = buckets.clamp(16, 2000);
     let mut waveforms = Vec::with_capacity(probed.audio_streams.len());
     for st in &probed.audio_streams {
-        let peaks = extract_waveform_peaks(video_path, st.ordinal, buckets)?;
-        let stem_audio_path = cache_dir.join(format!("{stem}_track{}.m4a", st.ordinal));
+        let stem_audio_path = cache_dir.join(format!("{cache_key}_track{}.m4a", st.ordinal));
         let map_arg = format!("0:a:{}", st.ordinal);
-        let status = hidden_cmd(&ffmpeg)
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-            .arg(video_path)
-            .args(["-map", &map_arg, "-vn", "-c:a", "copy", "-movflags", "+faststart"])
-            .arg(&stem_audio_path)
-            .output()
-            .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))?;
-        if !status.status.success() {
-            warn!(
-                "Stem audio extract warning for '{}': {}",
-                map_arg,
-                String::from_utf8_lossy(&status.stderr)
+        let stem_cached = stem_audio_path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 1024);
+        if stem_cached {
+            debug!(
+                "prepare_editor_media reusing cached stem '{}'",
+                stem_audio_path.display()
             );
+        } else {
+            debug!(
+                "prepare_editor_media extracting stem '{}' -> {}",
+                map_arg,
+                stem_audio_path.display()
+            );
+            let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
+                || st.codec_name.eq_ignore_ascii_case("alac");
+            let codec_args: &[&str] = if can_copy_to_m4a {
+                &["-c:a", "copy"]
+            } else {
+                &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+            };
+            let extract = |args: &[&str]| {
+                hidden_cmd(&ffmpeg)
+                    .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                    .arg(video_path)
+                    .args(["-map", &map_arg, "-vn"])
+                    .args(args)
+                    .args(["-movflags", "+faststart"])
+                    .arg(&stem_audio_path)
+                    .output()
+                    .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))
+            };
+            let mut status = extract(codec_args)?;
+            if !status.status.success() && can_copy_to_m4a {
+                // Some encoders produce AAC streams that cannot be copied into MP4;
+                // transcode instead of dropping the channel from the editor.
+                let _ = fs::remove_file(&stem_audio_path);
+                status = extract(&["-c:a", "aac", "-b:a", "160k", "-ar", "48000"])?;
+            }
+            if !status.status.success()
+                || !stem_audio_path
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 1024)
+            {
+                warn!(
+                    "Skipping unplayable stem '{}': {}",
+                    map_arg,
+                    String::from_utf8_lossy(&status.stderr)
+                );
+                let _ = fs::remove_file(&stem_audio_path);
+                continue;
+            }
         }
+
+        let peaks_path = cache_dir.join(format!(
+            "{cache_key}_peaks{target_buckets}_track{}.json",
+            st.ordinal
+        ));
+        let cached_peaks = fs::read(&peaks_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok())
+            .filter(|peaks| peaks.len() == target_buckets);
+        let peaks = if let Some(peaks) = cached_peaks {
+            debug!(
+                "prepare_editor_media reusing cached waveform for stream {}",
+                st.ordinal
+            );
+            peaks
+        } else {
+            debug!(
+                "prepare_editor_media extracting waveform for stream {}",
+                st.ordinal
+            );
+            match extract_waveform_peaks(video_path, st.ordinal, target_buckets) {
+                Ok(peaks) => {
+                    if let Ok(bytes) = serde_json::to_vec(&peaks) {
+                        let _ = fs::write(&peaks_path, bytes);
+                    }
+                    peaks
+                }
+                Err(err) => {
+                    // A single unreadable track must not abort the whole editor: keep the
+                    // stem playable and draw a flat waveform instead of opening silent.
+                    warn!(
+                        "prepare_editor_media waveform extraction failed for stream {}: {err}",
+                        st.ordinal
+                    );
+                    vec![0.0; target_buckets]
+                }
+            }
+        };
         waveforms.push(TrackWaveform {
             stream_ordinal: st.ordinal,
             kind: st.track_kind,
@@ -373,6 +548,11 @@ pub fn prepare_editor_media(
         });
     }
 
+    info!(
+        "prepare_editor_media done: {} ({} waveforms)",
+        video_path.display(),
+        waveforms.len()
+    );
     Ok(PreparedEditorMedia {
         thumbnail_path: thumb_path,
         probed,
@@ -619,7 +799,11 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     let sidecar = ClipMetadata::sidecar_path_for(&req.source_path);
     if let Ok(meta) = load_clip_metadata(&sidecar) {
         if meta.audio_tracks.len() == probed.audio_streams.len() {
-            for (st, tr) in probed.audio_streams.iter_mut().zip(meta.audio_tracks.iter()) {
+            for (st, tr) in probed
+                .audio_streams
+                .iter_mut()
+                .zip(meta.audio_tracks.iter())
+            {
                 st.track_kind = tr.kind;
                 st.label = tr.label.clone();
             }
@@ -637,24 +821,33 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     };
     let dur_s = format!("{dur_val:.3}");
 
-    let vcodec_candidates: Vec<(&str, &[&str])> = match probed.video_codec.to_ascii_lowercase().as_str() {
-        "hevc" | "h265" => vec![
-            ("hevc_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-        "av1" => vec![
-            ("av1_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "22"]),
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-        _ => vec![
-            ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-            ("h264_amf", &["-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18"]),
-            ("h264_qsv", &["-preset", "veryfast", "-global_quality", "18"]),
-            ("libx264", &["-preset", "veryfast", "-crf", "18"]),
-        ],
-    };
+    let vcodec_candidates: Vec<(&str, &[&str])> =
+        match probed.video_codec.to_ascii_lowercase().as_str() {
+            "hevc" | "h265" => vec![
+                ("hevc_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+            "av1" => vec![
+                ("av1_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "22"]),
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+            _ => vec![
+                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                (
+                    "h264_amf",
+                    &[
+                        "-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18",
+                    ],
+                ),
+                (
+                    "h264_qsv",
+                    &["-preset", "veryfast", "-global_quality", "18"],
+                ),
+                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+            ],
+        };
 
     let mut last_err = String::new();
     let mut succeeded = false;
@@ -862,7 +1055,10 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
             .output()
             .map_err(|e| format!("Failed to launch ffmpeg trim ({vcodec}): {e}"))?;
         if out.status.success() {
-            info!("Frame-accurate trim '{}' via {vcodec}", req.output_path.display());
+            info!(
+                "Frame-accurate trim '{}' via {vcodec}",
+                req.output_path.display()
+            );
             succeeded = true;
             break;
         }
@@ -959,7 +1155,8 @@ pub fn build_advanced_filter_graph(
     let total_src_sec: f64 = segments.iter().map(|s| s.end_sec - s.start_sec).sum();
     let out_duration_sec = (total_src_sec / speed).max(0.05);
 
-    let active_audio: Vec<(usize, f32)> = resolve_active_audio_mix(&req.track_mix, &probed.audio_streams);
+    let active_audio: Vec<(usize, f32)> =
+        resolve_active_audio_mix(&req.track_mix, &probed.audio_streams);
     let has_audio = !req.export_gif && !active_audio.is_empty();
 
     let mut parts: Vec<String> = Vec::new();
@@ -1037,7 +1234,9 @@ pub fn build_advanced_filter_graph(
             }
         }
         if has_audio {
-            parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"));
+            parts.push(format!(
+                "{concat_inputs}concat=n={seg_count}:v=1:a=1[vcat][acat]"
+            ));
         } else {
             parts.push(format!("{concat_inputs}concat=n={seg_count}:v=1:a=0[vcat]"));
         }
@@ -1110,7 +1309,10 @@ pub fn build_advanced_filter_graph(
     if has_audio {
         let mut a_post_ops = atempo_filters(speed);
         if req.fade_in_sec > 0.01 {
-            a_post_ops.push(format!("afade=t=in:st=0:d={:.3}", req.fade_in_sec.min(10.0)));
+            a_post_ops.push(format!(
+                "afade=t=in:st=0:d={:.3}",
+                req.fade_in_sec.min(10.0)
+            ));
         }
         if req.fade_out_sec > 0.01 && out_duration_sec > f64::from(req.fade_out_sec) {
             let fade_start = (out_duration_sec - f64::from(req.fade_out_sec)).max(0.0);
@@ -1205,9 +1407,15 @@ fn atempo_filters(speed: f64) -> Vec<String> {
 
 fn resolve_windows_font_escaped() -> &'static str {
     const CANDIDATES: [(&str, &str); 3] = [
-        ("C:/Windows/Fonts/segoeui.ttf", "C\\:/Windows/Fonts/segoeui.ttf"),
+        (
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C\\:/Windows/Fonts/segoeui.ttf",
+        ),
         ("C:/Windows/Fonts/arial.ttf", "C\\:/Windows/Fonts/arial.ttf"),
-        ("C:/Windows/Fonts/tahoma.ttf", "C\\:/Windows/Fonts/tahoma.ttf"),
+        (
+            "C:/Windows/Fonts/tahoma.ttf",
+            "C\\:/Windows/Fonts/tahoma.ttf",
+        ),
     ];
     for (fs_path, escaped) in CANDIDATES {
         if Path::new(fs_path).is_file() {
@@ -1244,7 +1452,11 @@ fn format_drawtext_filter(spec: &TextOverlaySpec) -> String {
     );
     if let (Some(s), Some(e)) = (spec.start_sec, spec.end_sec) {
         if e > s {
-            filter.push_str(&format!(":enable='between(t\\,{:.3}\\,{:.3})'", s.max(0.0), e));
+            filter.push_str(&format!(
+                ":enable='between(t\\,{:.3}\\,{:.3})'",
+                s.max(0.0),
+                e
+            ));
         }
     }
     filter
@@ -1506,9 +1718,13 @@ fn finalize_replaced_clip(
     let probed_opt = probe_media_streams(new_mp4).ok();
     let new_thumb_path = ClipMetadata::thumbnail_path_for(new_mp4);
     let _ = fs::remove_file(&new_thumb_path);
-    let thumb_ts = probed_opt
-        .as_ref()
-        .map_or(0.0, |p| if p.duration_sec > 1.0 { (p.duration_sec * 0.25).min(1.0) } else { 0.0 });
+    let thumb_ts = probed_opt.as_ref().map_or(0.0, |p| {
+        if p.duration_sec > 1.0 {
+            (p.duration_sec * 0.25).min(1.0)
+        } else {
+            0.0
+        }
+    });
     let new_thumb = generate_thumbnail_jpg(new_mp4, &new_thumb_path, thumb_ts).ok();
 
     let old_sidecar = ClipMetadata::sidecar_path_for(old_source_mp4);
@@ -1845,8 +2061,8 @@ mod tests {
     }
 
     #[test]
-    fn builds_full_medal_filtergraph_with_multicut_speed_9x16_text_fade_and_mix()
-    -> Result<(), String> {
+    fn builds_full_medal_filtergraph_with_multicut_speed_9x16_text_fade_and_mix(
+    ) -> Result<(), String> {
         let probed = ProbedMediaInfo {
             duration_sec: 12.0,
             width: 1920,
@@ -2146,7 +2362,11 @@ mod tests {
             .arg(&src)
             .output()
             .map_err(|e| e.to_string())?;
-        assert!(gen.status.success(), "gen failed: {}", String::from_utf8_lossy(&gen.stderr));
+        assert!(
+            gen.status.success(),
+            "gen failed: {}",
+            String::from_utf8_lossy(&gen.stderr)
+        );
 
         for (name, mode) in [
             ("sep.mp4", TrimAudioExportMode::KeepSeparateTracks),
@@ -2207,7 +2427,12 @@ mod tests {
             let first_v_line = v_txt.lines().next().unwrap_or("");
             let mut v_parts = first_v_line.split(',');
             let kf = v_parts.next().unwrap_or("0").trim();
-            let v_pts: f64 = v_parts.next().unwrap_or("999").trim().parse().unwrap_or(999.0);
+            let v_pts: f64 = v_parts
+                .next()
+                .unwrap_or("999")
+                .trim()
+                .parse()
+                .unwrap_or(999.0);
             let a_pts: f64 = a_txt
                 .lines()
                 .next()
@@ -2240,7 +2465,8 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_double_replace_{}", Uuid::new_v4()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("ikoch_double_replace_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("clip.mp4");
@@ -2294,7 +2520,10 @@ mod tests {
             },
             &cache_dir,
         )?;
-        assert!(!src.exists(), "Original clip.mp4 should be removed after replace #1");
+        assert!(
+            !src.exists(),
+            "Original clip.mp4 should be removed after replace #1"
+        );
         assert!(meta1.file_path.is_file(), "Replaced file #1 must exist");
         assert!(ClipMetadata::sidecar_path_for(&meta1.file_path).is_file());
         assert!(meta1.duration_sec > 5.0);
@@ -2340,7 +2569,8 @@ mod tests {
     }
 
     #[test]
-    fn fast_trim_replace_preserves_track_kinds_and_stems_count_without_extra_mixed() -> Result<(), String> {
+    fn fast_trim_replace_preserves_track_kinds_and_stems_count_without_extra_mixed(
+    ) -> Result<(), String> {
         if std::env::var_os("CI").is_some() {
             return Ok(());
         }
@@ -2351,7 +2581,8 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_stems_preserve_{}", Uuid::new_v4()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("ikoch_stems_preserve_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("multi_track.mp4");
@@ -2439,7 +2670,11 @@ mod tests {
             playable_stems.len(),
             2,
             "Expected only Game + Mic playable stems (no duplicate Mixed): {:?}",
-            prepared.waveforms.iter().map(|w| (&w.kind, &w.label)).collect::<Vec<_>>()
+            prepared
+                .waveforms
+                .iter()
+                .map(|w| (&w.kind, &w.label))
+                .collect::<Vec<_>>()
         );
         assert_eq!(playable_stems[0].kind, TrackKind::AudioGame);
         assert_eq!(playable_stems[1].kind, TrackKind::AudioMic);
@@ -2609,7 +2844,8 @@ mod tests {
     }
 
     #[test]
-    fn build_advanced_filter_graph_strips_audio_when_muted_or_zero_and_boosts_with_limiter() -> Result<(), String> {
+    fn build_advanced_filter_graph_strips_audio_when_muted_or_zero_and_boosts_with_limiter(
+    ) -> Result<(), String> {
         let probed = ProbedMediaInfo {
             duration_sec: 5.0,
             width: 1920,
@@ -2657,7 +2893,9 @@ mod tests {
         let boost_graph = build_advanced_filter_graph(&req, &probed)?;
         assert!(boost_graph.has_audio);
         assert!(boost_graph.filter_complex.contains("volume=4.500"));
-        assert!(boost_graph.filter_complex.contains("alimiter=limit=0.98:attack=1:release=25:level=disabled"));
+        assert!(boost_graph
+            .filter_complex
+            .contains("alimiter=limit=0.98:attack=1:release=25:level=disabled"));
         Ok(())
     }
 
@@ -2756,7 +2994,10 @@ mod tests {
         })?;
         let boost_probed = probe_media_streams(&boost_out)?;
         assert_eq!(boost_probed.audio_streams.len(), 1);
-        assert_eq!(boost_probed.audio_streams[0].track_kind, TrackKind::AudioMixed);
+        assert_eq!(
+            boost_probed.audio_streams[0].track_kind,
+            TrackKind::AudioMixed
+        );
 
         let _ = fs::remove_dir_all(&temp_dir);
         Ok(())
@@ -2778,7 +3019,9 @@ mod tests {
                 }
             }
         }
-        Err(format!("mean_volume not found in volumedetect output: {stderr}"))
+        Err(format!(
+            "mean_volume not found in volumedetect output: {stderr}"
+        ))
     }
 
     #[test]

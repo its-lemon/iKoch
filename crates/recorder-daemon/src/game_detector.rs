@@ -6,20 +6,29 @@
 
 use core_capture::{query_process_exe_name, query_process_exe_path};
 use core_types::{DetectedGameInfo, GameDetectionConfig};
+#[cfg(windows)]
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
+#[cfg(windows)]
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -61,6 +70,7 @@ const BUILTIN_GAME_EXES: &[&str] = &[
     "deadlock.exe",
 ];
 
+#[cfg(windows)]
 const SHELL_CLASSES: &[&str] = &["progman", "workerw", "shell_traywnd", "windows.ui.core.corewindow"];
 
 /// Transition emitted by [`GameDetector::poll`].
@@ -69,6 +79,14 @@ pub enum GameDetectionTransition {
     NoChange,
     Detected(DetectedGameInfo),
     Lost(String),
+}
+
+fn normalize_proc_stem(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    trimmed
+        .strip_suffix(".exe")
+        .unwrap_or(&trimmed)
+        .to_string()
 }
 
 /// Classifies processes against built-in, custom whitelist, and blacklist rules.
@@ -82,11 +100,12 @@ pub fn classify_executable(
     if lower.is_empty() {
         return None;
     }
+    let stem = normalize_proc_stem(&lower);
 
     if cfg
         .blacklist_exes
         .iter()
-        .any(|b| b.trim().eq_ignore_ascii_case(&lower))
+        .any(|b| normalize_proc_stem(b) == stem)
     {
         return None;
     }
@@ -94,12 +113,16 @@ pub fn classify_executable(
     if cfg
         .custom_whitelist_exes
         .iter()
-        .any(|w| w.trim().eq_ignore_ascii_case(&lower))
+        .any(|w| normalize_proc_stem(w) == stem)
     {
         return Some(pretty_game_name(&lower));
     }
 
-    if cfg.use_builtin_game_list && BUILTIN_GAME_EXES.contains(&lower.as_str()) {
+    if cfg.use_builtin_game_list
+        && BUILTIN_GAME_EXES
+            .iter()
+            .any(|b| normalize_proc_stem(b) == stem)
+    {
         return Some(pretty_game_name(&lower));
     }
 
@@ -118,37 +141,38 @@ fn pretty_game_name(exe_lower: &str) -> String {
 }
 
 fn lookup_builtin_game_title(exe_lower: &str) -> Option<&'static str> {
-    match exe_lower {
-        "cs2.exe" => Some("Counter-Strike 2"),
-        "csgo.exe" => Some("Counter-Strike Global Offensive"),
-        "valorant-win64-shipping.exe" => Some("VALORANT"),
-        "dota2.exe" => Some("Dota 2"),
-        "eldenring.exe" => Some("ELDEN RING"),
-        "cyberpunk2077.exe" => Some("Cyberpunk 2077"),
-        "fortniteclient-win64-shipping.exe" => Some("Fortnite"),
-        "r5apex.exe" => Some("Apex Legends"),
-        "overwatch.exe" => Some("Overwatch 2"),
-        "gta5.exe" => Some("Grand Theft Auto V"),
-        "rdr2.exe" => Some("Red Dead Redemption 2"),
-        "minecraft.exe" | "javaw.exe" => Some("Minecraft"),
-        "bg3.exe" | "bg3_dx11.exe" => Some("Baldur's Gate 3"),
-        "helldivers2.exe" => Some("HELLDIVERS 2"),
-        "rustclient.exe" => Some("Rust"),
-        "tslgame.exe" => Some("PUBG BATTLEGROUNDS"),
-        "league of legends.exe" => Some("League of Legends"),
-        "wow.exe" => Some("World of Warcraft"),
-        "escapefromtarkov.exe" => Some("Escape from Tarkov"),
-        "stalker2-win64-shipping.exe" => Some("S.T.A.L.K.E.R. 2"),
-        "witcher3.exe" => Some("The Witcher 3"),
-        "hogwartslegacy.exe" => Some("Hogwarts Legacy"),
-        "terraria.exe" => Some("Terraria"),
-        "hades.exe" => Some("Hades"),
-        "hades2.exe" => Some("Hades II"),
-        "destiny2.exe" => Some("Destiny 2"),
-        "rocketleague.exe" => Some("Rocket League"),
-        "warframe.x64.exe" => Some("Warframe"),
-        "pathofexile_x64steam.exe" => Some("Path of Exile"),
-        "deadlock.exe" => Some("Deadlock"),
+    let stem = normalize_proc_stem(exe_lower);
+    match stem.as_str() {
+        "cs2" => Some("Counter-Strike 2"),
+        "csgo" => Some("Counter-Strike Global Offensive"),
+        "valorant-win64-shipping" => Some("VALORANT"),
+        "dota2" => Some("Dota 2"),
+        "eldenring" => Some("ELDEN RING"),
+        "cyberpunk2077" => Some("Cyberpunk 2077"),
+        "fortniteclient-win64-shipping" => Some("Fortnite"),
+        "r5apex" => Some("Apex Legends"),
+        "overwatch" => Some("Overwatch 2"),
+        "gta5" => Some("Grand Theft Auto V"),
+        "rdr2" => Some("Red Dead Redemption 2"),
+        "minecraft" | "javaw" => Some("Minecraft"),
+        "bg3" | "bg3_dx11" => Some("Baldur's Gate 3"),
+        "helldivers2" => Some("HELLDIVERS 2"),
+        "rustclient" => Some("Rust"),
+        "tslgame" => Some("PUBG BATTLEGROUNDS"),
+        "league of legends" => Some("League of Legends"),
+        "wow" => Some("World of Warcraft"),
+        "escapefromtarkov" => Some("Escape from Tarkov"),
+        "stalker2-win64-shipping" => Some("S.T.A.L.K.E.R. 2"),
+        "witcher3" => Some("The Witcher 3"),
+        "hogwartslegacy" => Some("Hogwarts Legacy"),
+        "terraria" => Some("Terraria"),
+        "hades" => Some("Hades"),
+        "hades2" => Some("Hades II"),
+        "destiny2" => Some("Destiny 2"),
+        "rocketleague" => Some("Rocket League"),
+        "warframe.x64" => Some("Warframe"),
+        "pathofexile_x64steam" => Some("Path of Exile"),
+        "deadlock" => Some("Deadlock"),
         _ => None,
     }
 }
@@ -183,6 +207,7 @@ fn clean_exe_stem_title(exe_name: &str) -> String {
     }
 }
 
+#[cfg(windows)]
 fn clean_version_info_string(raw: &str) -> Option<String> {
     let mut s = raw.trim().to_string();
     for suffix in ["-Win64-Shipping", "-Win32-Shipping", "Shipping", ".exe"] {
@@ -204,6 +229,7 @@ fn clean_version_info_string(raw: &str) -> Option<String> {
 }
 
 /// Reads `FileDescription` or `ProductName` from a PE executable's `VS_VERSION_INFO` resource.
+#[cfg(windows)]
 #[must_use]
 pub fn read_exe_version_description(exe_path: &Path) -> Option<String> {
     let wide_path: Vec<u16> = exe_path
@@ -282,6 +308,13 @@ pub fn read_exe_version_description(exe_path: &Path) -> Option<String> {
             }
         }
     }
+    None
+}
+
+/// Reads `FileDescription` or `ProductName` from a PE executable's `VS_VERSION_INFO` resource.
+#[cfg(not(windows))]
+#[must_use]
+pub fn read_exe_version_description(_exe_path: &Path) -> Option<String> {
     None
 }
 
@@ -403,9 +436,17 @@ impl GameDetector {
             return GameDetectionTransition::NoChange;
         };
 
+        #[cfg(not(windows))]
+        let sys_alive = Path::new("/proc")
+            .join(current.process_id.to_string())
+            .exists();
+        #[cfg(windows)]
         let sys_alive = is_pid_still_active(current.process_id);
+        #[cfg(windows)]
         let process_alive = sys_alive
             && unsafe { IsWindow(Some(HWND(current.hwnd as *mut _))) }.as_bool();
+        #[cfg(not(windows))]
+        let process_alive = sys_alive;
 
         if !process_alive {
             self.active_game = None;
@@ -425,6 +466,7 @@ impl GameDetector {
     }
 }
 
+#[cfg(windows)]
 fn is_pid_still_active(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -440,11 +482,127 @@ fn is_pid_still_active(pid: u32) -> bool {
     }
 }
 
+#[cfg(windows)]
 fn probe_foreground_game(cfg: &GameDetectionConfig) -> Option<DetectedGameInfo> {
     let fg = unsafe { GetForegroundWindow() }.0 as isize;
     probe_window_as_game(fg, cfg)
 }
 
+#[cfg(target_os = "linux")]
+fn probe_foreground_game(cfg: &GameDetectionConfig) -> Option<DetectedGameInfo> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    if let Ok((conn, screen_num)) = x11rb::connect(None) {
+        if let Some(screen) = conn.setup().roots.get(screen_num) {
+            if let (Ok(a_act), Ok(a_pid), Ok(a_name), Ok(a_utf8)) = (
+                conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").map(|c| c.reply()),
+                conn.intern_atom(false, b"_NET_WM_PID").map(|c| c.reply()),
+                conn.intern_atom(false, b"_NET_WM_NAME").map(|c| c.reply()),
+                conn.intern_atom(false, b"UTF8_STRING").map(|c| c.reply()),
+            ) {
+                if let (Ok(a_act), Ok(a_pid), Ok(a_name), Ok(a_utf8)) =
+                    (a_act, a_pid, a_name, a_utf8)
+                {
+                    if let Some(win) = conn
+                        .get_property(false, screen.root, a_act.atom, AtomEnum::WINDOW, 0, 1)
+                        .ok()
+                        .and_then(|c| c.reply().ok())
+                        .and_then(|r| r.value32().and_then(|mut it| it.next()))
+                    {
+                        if win != 0 {
+                            let pid = conn
+                                .get_property(false, win, a_pid.atom, AtomEnum::CARDINAL, 0, 1)
+                                .ok()
+                                .and_then(|c| c.reply().ok())
+                                .and_then(|r| r.value32().and_then(|mut it| it.next()))
+                                .unwrap_or(0);
+                            if pid > 0 && pid != std::process::id() {
+                                let exe_path = query_process_exe_path(pid);
+                                let exe_name = exe_path
+                                    .as_deref()
+                                    .and_then(|p| p.file_name())
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .or_else(|| query_process_exe_name(pid))?;
+                                let title = conn
+                                    .get_property(false, win, a_name.atom, a_utf8.atom, 0, 512)
+                                    .ok()
+                                    .and_then(|c| c.reply().ok())
+                                    .and_then(|r| String::from_utf8(r.value).ok())
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_string();
+                                let fullscreen = conn
+                                    .get_geometry(win)
+                                    .ok()
+                                    .and_then(|c| c.reply().ok())
+                                    .is_some_and(|g| {
+                                        g.width >= screen.width_in_pixels.saturating_sub(2)
+                                            && g.height >= screen.height_in_pixels.saturating_sub(2)
+                                    });
+                                if classify_executable(&exe_name, fullscreen, cfg).is_some() {
+                                    let display_name = resolve_human_game_name(
+                                        exe_path.as_deref(),
+                                        &exe_name,
+                                        &title,
+                                    );
+                                    return Some(DetectedGameInfo {
+                                        process_id: pid,
+                                        executable_name: exe_name,
+                                        display_name,
+                                        window_title: title,
+                                        hwnd: isize::try_from(win).unwrap_or(0),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Wayland / headless fallback: scan `/proc` directly for known or whitelisted games.
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Some(pid_str) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            let Ok(pid) = pid_str.parse::<u32>() else {
+                continue;
+            };
+            let proc_dir = entry.path();
+            let exe_path = std::fs::read_link(proc_dir.join("exe")).ok();
+            let exe_name = exe_path
+                .as_deref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+                .or_else(|| {
+                    std::fs::read_to_string(proc_dir.join("comm"))
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                })
+                .unwrap_or_default();
+            if exe_name.is_empty() {
+                continue;
+            }
+            if classify_executable(&exe_name, false, cfg).is_some() {
+                let display_name = resolve_human_game_name(exe_path.as_deref(), &exe_name, "");
+                return Some(DetectedGameInfo {
+                    process_id: pid,
+                    executable_name: exe_name,
+                    display_name,
+                    window_title: String::new(),
+                    hwnd: 0,
+                });
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
 fn probe_window_as_game(hwnd_raw: isize, cfg: &GameDetectionConfig) -> Option<DetectedGameInfo> {
     if hwnd_raw == 0 {
         return None;
@@ -502,6 +660,7 @@ fn probe_window_as_game(hwnd_raw: isize, cfg: &GameDetectionConfig) -> Option<De
     })
 }
 
+#[cfg(windows)]
 fn is_fullscreen_or_borderless(hwnd: HWND) -> bool {
     let mut win_rc = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut win_rc) }.is_err() {
@@ -526,6 +685,7 @@ fn is_fullscreen_or_borderless(hwnd: HWND) -> bool {
     win_w >= mon_w - 2 && win_h >= mon_h - 2
 }
 
+#[cfg(windows)]
 fn read_window_title_raw(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
@@ -538,6 +698,7 @@ fn read_window_title_raw(hwnd: HWND) -> String {
     }
 }
 
+#[cfg(windows)]
 fn read_window_class(hwnd: HWND) -> String {
     let mut buf = [0u16; 128];
     let len = unsafe { GetClassNameW(hwnd, &mut buf) };

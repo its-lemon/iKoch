@@ -138,6 +138,8 @@ export interface AppAudioSlotConfig {
   volume: number;
   muted: boolean;
   enabled: boolean;
+  /** Keep this channel out of the first "all sounds" mixed track (music, etc.). */
+  exclude_from_mix?: boolean;
 }
 
 export type MicDeviceConfig =
@@ -494,6 +496,14 @@ export interface FrameScreenshotRequest {
   source_path: string;
   output_png_path: string;
   timestamp_sec: number;
+}
+
+export interface PlatformInfo {
+  os: "windows" | "linux";
+  display_server: "windows" | "wayland" | "x11";
+  settings_path: string;
+  output_dir: string;
+  autostart_description: string;
 }
 
 export type RecorderCommand =

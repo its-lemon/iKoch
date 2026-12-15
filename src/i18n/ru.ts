@@ -69,6 +69,7 @@ export const ru = {
       "Выбор источника захвата: Авто (Игра), Монитор или Окно",
     autoGame: "Авто (Активная игра)",
     monitorPrefix: (name: string) => `Экран: ${name}`,
+    monitorPrimarySuffix: " (основной)",
     windowPrefix: (proc: string, title: string) =>
       `Окно: [${proc}] ${title || "Без заголовка"}`,
     refreshSources: "Обновить список мониторов и открытых окон",
@@ -289,14 +290,20 @@ export const ru = {
     title: "Настройки iKoch",
     subtitle:
       "Параметры сохраняются в %APPDATA%\\iKoch\\settings.json и применяются без перезапуска",
+    subtitleWithPath: (path: string) =>
+      `Параметры сохраняются в ${path} и применяются без перезапуска`,
     applied: "Настройки применены",
     saving: "Сохранение...",
     savedTitle: "Настройки сохранены и применены",
     savedMsg: "Изменения записаны в %APPDATA%\\iKoch\\settings.json",
+    savedMsgWithPath: (path: string) => `Изменения записаны в ${path}`,
     saveErrorTitle: "Ошибка сохранения настроек",
     savedPill: "Сохранено",
     advancedSettings: "Расширенные настройки",
     advancedCaptureHint: "HDR, выбор GPU-энкодера, курсор, рамка, лимит ОЗУ и списки игр",
+    advancedCaptureHintLinux: "Режим битрейта (Rate Control) и захват курсора",
+    gsrKmsHintLinux:
+      "Прямой захват монитора работает через gsr-kms-server и требует cap_sys_admin. Без него откроется системный портал выбора экрана.",
     advancedAudioHint: "Разделение дорожек MP4, Noise Gate, лимитер и синхронизация с Редактором",
     advancedStorageHint: "Режим автоочистки кэша, временная папка, ремукс fMP4 и квоты диска",
     qualityPresetLabel: "Качество и вес клипа",
@@ -365,8 +372,10 @@ export const ru = {
     builtinGameList: "Встроенная база игр и движков",
     altTabDelay: "Задержка перед паузой при Alt+Tab",
     whitelistTitle: "Whitelist (.exe)",
+    whitelistTitleLinux: "Whitelist (процессы)",
     whitelistHint: "Всегда считать эти процессы игрой",
     blacklistTitle: "Blacklist (.exe)",
+    blacklistTitleLinux: "Blacklist (процессы)",
     blacklistHint: "Никогда не перехватывать автоматически",
     exeAddBtn: "Добавить",
     exeListEmpty: "Список пуст",
@@ -403,6 +412,9 @@ export const ru = {
     appAudioSlotNamePlaceholder: "Название канала (напр. Discord)",
     appAudioProcessesPlaceholder: "Процессы через запятую (напр. Discord.exe)",
     appAudioRemove: "Удалить",
+    appAudioExcludeFromMix: "Не микшировать в дорожку 1 (музыка)",
+    appAudioExcludeFromMixHint:
+      "В дорожку 1 по-прежнему попадут игра, голос и остальные звуки, но не этот канал — музыка останется только на отдельной дорожке. Нужны раздельные дорожки; в Windows также выберите «Только звук процесса игры», иначе общий loopback всё равно захватит музыку.",
     micProcessingTitle: "Обработка микрофона: RNNoise и режим передачи",
     rnnoiseLabel: "Нейросетевое шумоподавление (RNNoise)",
     rnnoiseHint: "Очищает голос от шума клавиатуры и кулеров",
@@ -503,8 +515,11 @@ export const ru = {
     showCardSpecsHint: "Отображает 1920x1080 • 60 fps поверх превью в Библиотеке",
     systemTitle: "Система и автозапуск",
     autostartLabel: "Запускать вместе с Windows (свёрнутым в трей)",
+    autostartLabelLinux: "Запускать вместе с системой (свёрнутым в трей)",
     autostartHint:
       "Добавляет iKoch в автозагрузку Windows (HKCU\\...\\Run) с флагом --minimized",
+    autostartHintWithTarget: (target: string) =>
+      `Добавляет iKoch в автозагрузку (${target}) с флагом --minimized`,
 
     // Hotkeys & Cache tab
     hotkeysTitle: "Глобальные горячие клавиши",

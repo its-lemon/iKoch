@@ -5,7 +5,7 @@
 **Fast, lightweight open-source Medal.tv & NVIDIA ShadowPlay alternative for Windows 10/11 & Linux**  
 **Быстрый и лёгкий open-source аналог Medal.tv и NVIDIA ShadowPlay для Windows 10/11 и Linux**
 
-[![Release](https://img.shields.io/badge/version-v0.3.1-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Release](https://img.shields.io/badge/version-v0.3.2-4f6ef7?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%2FX11)-0078D6?style=flat-square)](https://github.com/its-lemon/iKoch/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](Cargo.toml)
 
@@ -24,7 +24,7 @@
   <img src="docs/screenshots/preview-en.png" alt="iKoch English UI" width="900" />
 </p>
 
-### ✨ Features (`v0.3.1`)
+### ✨ Features (`v0.3.2`)
 - **Zero-Copy GPU Capture:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (no yellow border on Windows 10) with hardware **H.264 / HEVC / AV1** encoding (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, including **AV1** on **RTX 40 / RX 7000 / Arc**).
 - **Instant Replays (`F9`) & Crash-Safe Sessions (`F10`):** GOP-aligned RAM `Replay Buffer` (15s–5m, with optional **Reset buffer after clip**), resilient `fMP4` session recording with automatic `faststart` MP4 remux, and timeline bookmarks (`F8`).
 - **Automatic Game Detection:** Smart Whitelist/Blacklist game detection with auto-pause on Alt+Tab, plus manual target selection (**Game / Window / Monitor**).
@@ -81,19 +81,13 @@ Inside your clips folder (default `Videos\iKoch\`):
 
 **Build from source:**
 1. Install **Rust (1.82+)** and **Node.js (20+)**.
-2. Download and place `ffmpeg-x86_64-pc-windows-msvc.exe` and `ffprobe-x86_64-pc-windows-msvc.exe` into `src-tauri/binaries/` (excluded from Git due to GitHub's 100 MiB file limit) using PowerShell:
-   ```powershell
-   $zip = "$env:TEMP\ffmpeg-release-essentials.zip"
-   $tmp = "$env:TEMP\ffmpeg-extract"
-   Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
-   Expand-Archive -Path $zip -DestinationPath $tmp -Force
-   $bin = (Get-ChildItem -Path $tmp -Directory | Select-Object -First 1).FullName + "\bin"
-   New-Item -ItemType Directory -Force -Path "src-tauri\binaries" | Out-Null
-   Copy-Item "$bin\ffmpeg.exe" "src-tauri\binaries\ffmpeg-x86_64-pc-windows-msvc.exe" -Force
-   Copy-Item "$bin\ffprobe.exe" "src-tauri\binaries\ffprobe-x86_64-pc-windows-msvc.exe" -Force
-   Remove-Item $zip, $tmp -Recurse -Force
-   ```
-3. Run:
+2. Place FFmpeg sidecars into `src-tauri/binaries/` (excluded from Git due to GitHub's 100 MiB file limit):
+   - **Windows:** `ffmpeg-x86_64-pc-windows-msvc.exe` and `ffprobe-x86_64-pc-windows-msvc.exe` (downloadable from `https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip`)
+   - **Linux:** static `ffmpeg-x86_64-unknown-linux-gnu` and `ffprobe-x86_64-unknown-linux-gnu` (or symlink system binaries: `ln -sf /usr/bin/ffmpeg src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu && ln -sf /usr/bin/ffprobe src-tauri/binaries/ffprobe-x86_64-unknown-linux-gnu`)
+3. **Linux runtime notes (`linux` branch):**
+   - **Recommended:** install `gpu-screen-recorder` in `PATH` (priority backend for maximum Wayland/X11 performance; falls back automatically to `ashpd` + GStreamer if absent).
+   - **Tray & Wayland Hotkeys:** install `libayatana-appindicator3` for system tray support (the app opens the main window without tray if missing), and optionally add your user to the `input` group for `/dev/input/event*` global hotkeys when the Wayland `GlobalShortcuts` portal is unavailable.
+4. Run:
    ```powershell
    npm install
    npx tauri build
@@ -114,7 +108,7 @@ Inside your clips folder (default `Videos\iKoch\`):
   <img src="docs/screenshots/preview-ru.png" alt="iKoch Русский интерфейс" width="900" />
 </p>
 
-### ✨ Возможности (`v0.3.1`)
+### ✨ Возможности (`v0.3.2`)
 - **Zero-Copy GPU захват:** `Windows.Graphics.Capture` + `DXGI Desktop Duplication` (без жёлтой рамки на Windows 10) с аппаратным кодированием **H.264 / HEVC / AV1** (**NVIDIA NVENC / AMD AMF / Intel QuickSync**, включая **AV1** на **RTX 40 / RX 7000 / Arc**).
 - **Мгновенные откаты (`F9`) и запись сессий (`F10`):** кольцевой `Replay Buffer` в ОЗУ (15с–5м, с опцией **сброса буфера после клипа**), отказоустойчивая запись сессий в `fMP4` с ремуксом в `faststart` MP4 и закладки (`F8`).
 - **Авто-детект игр:** умный Whitelist/Blacklist игр с авто-паузой при сворачивании (Alt+Tab) или ручной выбор цели (**Игра / Окно / Монитор**).
@@ -171,19 +165,13 @@ Inside your clips folder (default `Videos\iKoch\`):
 
 **Сборка из исходников:**
 1. Установите **Rust (1.82+)** и **Node.js (20+)**.
-2. Скачайте и поместите `ffmpeg-x86_64-pc-windows-msvc.exe` и `ffprobe-x86_64-pc-windows-msvc.exe` в `src-tauri/binaries/` (исключены из Git из-за лимита GitHub в 100 МБ) с помощью PowerShell:
-   ```powershell
-   $zip = "$env:TEMP\ffmpeg-release-essentials.zip"
-   $tmp = "$env:TEMP\ffmpeg-extract"
-   Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
-   Expand-Archive -Path $zip -DestinationPath $tmp -Force
-   $bin = (Get-ChildItem -Path $tmp -Directory | Select-Object -First 1).FullName + "\bin"
-   New-Item -ItemType Directory -Force -Path "src-tauri\binaries" | Out-Null
-   Copy-Item "$bin\ffmpeg.exe" "src-tauri\binaries\ffmpeg-x86_64-pc-windows-msvc.exe" -Force
-   Copy-Item "$bin\ffprobe.exe" "src-tauri\binaries\ffprobe-x86_64-pc-windows-msvc.exe" -Force
-   Remove-Item $zip, $tmp -Recurse -Force
-   ```
-3. Выполните:
+2. Поместите бинарники FFmpeg в `src-tauri/binaries/` (исключены из Git из-за лимита GitHub в 100 МБ):
+   - **Windows:** `ffmpeg-x86_64-pc-windows-msvc.exe` и `ffprobe-x86_64-pc-windows-msvc.exe`
+   - **Linux:** статические `ffmpeg-x86_64-unknown-linux-gnu` и `ffprobe-x86_64-unknown-linux-gnu` (или симлинки на системные: `ln -sf /usr/bin/ffmpeg src-tauri/binaries/ffmpeg-x86_64-unknown-linux-gnu && ln -sf /usr/bin/ffprobe src-tauri/binaries/ffprobe-x86_64-unknown-linux-gnu`)
+3. **Примечания для Linux (ветка `linux`):**
+   - **Рекомендуется:** установите `gpu-screen-recorder` в `PATH` (приоритетный бэкенд для максимальной производительности на Wayland/X11; без него автоматически используется встроенный `ashpd` + GStreamer).
+   - **Трей и хоткеи на Wayland:** установите `libayatana-appindicator3` для иконки в трее (если библиотеки нет — приложение откроет окно напрямую без трея), и при необходимости добавьте пользователя в группу `input` для работы глобальных хоткеев через `/dev/input/event*` (`evdev` fallback).
+4. Выполните:
    ```powershell
    npm install
    npx tauri build

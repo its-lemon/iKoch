@@ -67,6 +67,7 @@ export const en: Translations = {
       "Select capture source: Auto (Game), Monitor, or Window",
     autoGame: "Auto (Active Game)",
     monitorPrefix: (name: string) => `Monitor: ${name}`,
+    monitorPrimarySuffix: " (primary)",
     windowPrefix: (proc: string, title: string) =>
       `Window: [${proc}] ${title || "Untitled"}`,
     refreshSources: "Refresh monitors and open windows",
@@ -280,14 +281,20 @@ export const en: Translations = {
     title: "iKoch Settings",
     subtitle:
       "Saved in %APPDATA%\\iKoch\\settings.json and applied live without restart",
+    subtitleWithPath: (path: string) =>
+      `Saved in ${path} and applied live without restart`,
     applied: "Settings applied",
     saving: "Saving...",
     savedTitle: "Settings Saved & Applied",
     savedMsg: "Written to %APPDATA%\\iKoch\\settings.json",
+    savedMsgWithPath: (path: string) => `Written to ${path}`,
     saveErrorTitle: "Failed to save settings",
     savedPill: "Saved",
     advancedSettings: "Advanced settings",
     advancedCaptureHint: "HDR tone mapping, GPU preference, cursor, border, RAM cap & game lists",
+    advancedCaptureHintLinux: "Rate control & cursor capture",
+    gsrKmsHintLinux:
+      "Direct monitor capture uses gsr-kms-server and requires cap_sys_admin. Without it, the system screen-sharing portal opens.",
     advancedAudioHint: "MP4 track separation, Noise Gate, soft limiter & editor volume sync",
     advancedStorageHint: "Cache cleanup mode, temp folder, fMP4 remux & disk quotas",
     qualityPresetLabel: "Clip Quality & Size",
@@ -354,8 +361,10 @@ export const en: Translations = {
     builtinGameList: "Built-in game & engine list",
     altTabDelay: "Grace delay on Alt+Tab before pause",
     whitelistTitle: "Whitelist (.exe)",
+    whitelistTitleLinux: "Whitelist (processes)",
     whitelistHint: "Always treat these executables as games",
     blacklistTitle: "Blacklist (.exe)",
+    blacklistTitleLinux: "Blacklist (processes)",
     blacklistHint: "Never capture automatically",
     exeAddBtn: "Add",
     exeListEmpty: "List is empty",
@@ -390,6 +399,9 @@ export const en: Translations = {
     appAudioSlotNamePlaceholder: "Channel name (e.g. Discord)",
     appAudioProcessesPlaceholder: "Processes comma-separated (e.g. Discord.exe)",
     appAudioRemove: "Remove",
+    appAudioExcludeFromMix: "Keep out of Track 1 (music)",
+    appAudioExcludeFromMixHint:
+      "Track 1 still gets game, voice and other sounds, but not this channel, so music only stays on its own track. Requires separate stem tracks; on Windows also pick 'Game Process Audio Only' above, otherwise the system loopback still carries music.",
     micProcessingTitle: "Microphone Processing: RNNoise & Activation Mode",
     rnnoiseLabel: "Neural Noise Suppression (RNNoise)",
     rnnoiseHint: "Removes keyboard, fan, and static noise from voice",
@@ -487,8 +499,11 @@ export const en: Translations = {
     showCardSpecsHint: "Displays 1920x1080 • 60 fps over card thumbnails",
     systemTitle: "System & Startup",
     autostartLabel: "Launch with Windows (minimized to tray)",
+    autostartLabelLinux: "Launch with system (minimized to tray)",
     autostartHint:
       "Adds iKoch to Windows startup (HKCU\\...\\Run) with --minimized",
+    autostartHintWithTarget: (target: string) =>
+      `Adds iKoch to system startup (${target}) with --minimized`,
 
     hotkeysTitle: "Global Hotkeys",
     hkSaveClip: "Save replay clip",
