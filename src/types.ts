@@ -138,6 +138,8 @@ export interface AppAudioSlotConfig {
   volume: number;
   muted: boolean;
   enabled: boolean;
+  /** Keep this channel out of the first "all sounds" mixed track (music, etc.). */
+  exclude_from_mix?: boolean;
 }
 
 export type MicDeviceConfig =

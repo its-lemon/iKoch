@@ -122,6 +122,7 @@ pub fn run() {
             commands::delete_clip,
             commands::run_storage_cleanup_now,
             commands::prepare_editor_media,
+            commands::ensure_clip_thumbnail,
             commands::capture_frame_png,
             commands::fast_trim_clip,
             commands::replace_clip_fast_trim,

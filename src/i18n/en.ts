@@ -399,6 +399,9 @@ export const en: Translations = {
     appAudioSlotNamePlaceholder: "Channel name (e.g. Discord)",
     appAudioProcessesPlaceholder: "Processes comma-separated (e.g. Discord.exe)",
     appAudioRemove: "Remove",
+    appAudioExcludeFromMix: "Keep out of Track 1 (music)",
+    appAudioExcludeFromMixHint:
+      "Track 1 still gets game, voice and other sounds, but not this channel, so music only stays on its own track. Requires separate stem tracks; on Windows also pick 'Game Process Audio Only' above, otherwise the system loopback still carries music.",
     micProcessingTitle: "Microphone Processing: RNNoise & Activation Mode",
     rnnoiseLabel: "Neural Noise Suppression (RNNoise)",
     rnnoiseHint: "Removes keyboard, fan, and static noise from voice",

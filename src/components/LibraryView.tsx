@@ -281,6 +281,7 @@ export function LibraryView({
   const [generatedThumbs, setGeneratedThumbs] = useState<
     Record<string, string>
   >({});
+  const [thumbQueueTick, setThumbQueueTick] = useState(0);
   const attemptedThumbsRef = useRef<Set<string>>(new Set());
   const thumbQueueRunningRef = useRef(false);
 
@@ -345,12 +346,19 @@ export function LibraryView({
           if (cancelled) break;
           attemptedThumbsRef.current.add(item.file_path);
           try {
-            const prep = await api.prepareEditorMedia(item.file_path, 48);
+            const ts =
+              item.duration_sec > 1
+                ? Math.min(item.duration_sec * 0.25, 1)
+                : 0;
+            const thumbPath = await api.ensureClipThumbnail(
+              item.file_path,
+              ts
+            );
             if (cancelled) break;
-            if (prep.thumbnail_path) {
+            if (thumbPath) {
               setGeneratedThumbs((prev) => ({
                 ...prev,
-                [item.file_path]: prep.thumbnail_path,
+                [item.file_path]: thumbPath,
               }));
             }
           } catch {
@@ -359,13 +367,17 @@ export function LibraryView({
         }
       } finally {
         thumbQueueRunningRef.current = false;
+        if (!cancelled) {
+          // Re-run the effect so the next batch of six is processed too.
+          setThumbQueueTick((tick) => tick + 1);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [clips]);
+  }, [clips, thumbQueueTick]);
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();

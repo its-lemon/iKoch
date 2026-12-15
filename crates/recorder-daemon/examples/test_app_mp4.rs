@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 volume: 1.0,
                 muted: false,
                 enabled: true,
+                exclude_from_mix: Some(false),
             },
             AppAudioSlotConfig {
                 id: "music".to_string(),
@@ -48,6 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 volume: 1.0,
                 muted: false,
                 enabled: true,
+                exclude_from_mix: Some(true),
             },
         ],
         ..AudioSettings::default()

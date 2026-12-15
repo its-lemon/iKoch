@@ -2,9 +2,10 @@
 
 use crate::clipboard::copy_file_to_clipboard_cf_hdrop;
 use crate::ffmpeg_editor::{
-    capture_frame_png as capture_frame_png_impl, prepare_editor_media as prepare_editor_media_impl,
-    replace_clip_with_advanced, replace_clip_with_fast_trim, run_advanced_export,
-    run_discord_compress, run_fast_trim, PreparedEditorMedia,
+    capture_frame_png as capture_frame_png_impl, ensure_clip_thumbnail as ensure_clip_thumbnail_impl,
+    prepare_editor_media as prepare_editor_media_impl, replace_clip_with_advanced,
+    replace_clip_with_fast_trim, run_advanced_export, run_discord_compress, run_fast_trim,
+    PreparedEditorMedia,
 };
 use crate::state::{allow_directory_in_asset_scope, AppState};
 use crate::webhook::send_file_to_discord_webhook;
@@ -136,6 +137,7 @@ pub fn get_media_server_base_url(app: AppHandle) -> Option<String> {
 
 #[tauri::command]
 pub fn list_monitors() -> Result<Vec<MonitorInfo>, String> {
+    #[allow(unused_mut)]
     let mut monitors = enumerate_monitors().map_err(|e| e.to_string())?;
     #[cfg(target_os = "linux")]
     reconcile_gsr_monitor_ids(&mut monitors);
@@ -316,9 +318,42 @@ pub async fn list_clips(
     let dir = state.current_settings().storage.output_dir;
     tauri::async_runtime::spawn_blocking(move || {
         let mut items = list_clip_metadata(&dir);
-        for meta in &mut items {
-            if meta.duration_sec <= 0.0 || meta.width == 0 || meta.height == 0 {
-                if let Ok(probed) = crate::ffmpeg_editor::probe_media_streams(&meta.file_path) {
+        // External/imported clips can lack duration and resolution. Probing them serially
+        // blocked the library for seconds on large folders, so probe up to four at a time.
+        let probe_indices: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, meta)| {
+                meta.duration_sec <= 0.0 || meta.width == 0 || meta.height == 0
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if !probe_indices.is_empty() {
+            let cursor = std::sync::atomic::AtomicUsize::new(0);
+            let probes = std::sync::Mutex::new(Vec::with_capacity(probe_indices.len()));
+            let worker_count = probe_indices.len().min(4);
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| loop {
+                        let next =
+                            cursor.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&idx) = probe_indices.get(next) else {
+                            break;
+                        };
+                        let path = items[idx].file_path.clone();
+                        if let Ok(probed) =
+                            crate::ffmpeg_editor::probe_media_streams(&path)
+                        {
+                            if let Ok(mut guard) = probes.lock() {
+                                guard.push((idx, probed));
+                            }
+                        }
+                    });
+                }
+            });
+            if let Ok(results) = probes.into_inner() {
+                for (idx, probed) in results {
+                    let meta = &mut items[idx];
                     meta.duration_sec = probed.duration_sec;
                     meta.width = probed.width;
                     meta.height = probed.height;
@@ -461,6 +496,19 @@ pub async fn prepare_editor_media(
     tauri::async_runtime::spawn_blocking(move || prepare_editor_media_impl(&path, &cache_dir, b))
         .await
         .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn ensure_clip_thumbnail(
+    video_path: String,
+    timestamp_sec: Option<f64>,
+) -> Result<String, String> {
+    let path = PathBuf::from(video_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_clip_thumbnail_impl(&path, timestamp_sec).map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
 }
 
 #[tauri::command]

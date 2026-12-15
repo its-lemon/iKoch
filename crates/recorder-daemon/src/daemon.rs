@@ -626,7 +626,12 @@ impl DaemonRuntime {
                     Ok(cap) => self.video_capture = Some(cap),
                     Err(err) => {
                         warn!("Capture start deferred: {err}");
+                        #[cfg(target_os = "linux")]
                         if self.gsr.is_none() {
+                            self.active_session = None;
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        {
                             self.active_session = None;
                         }
                         self.publish_state_snapshot();
@@ -1855,6 +1860,16 @@ impl DaemonRuntime {
     }
 }
 
+/// Suppresses the same hotkey action arriving twice within a few milliseconds from
+/// overlapping Linux backends (portal + evdev) and key-repeat devices.
+fn hotkey_should_dispatch(
+    last: &Option<(HotkeyAction, Instant)>,
+    action: HotkeyAction,
+) -> bool {
+    const DEBOUNCE: Duration = Duration::from_millis(500);
+    !matches!(last, Some((prev, at)) if *prev == action && at.elapsed() < DEBOUNCE)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_coordinator_loop(
     initial_settings: AppSettings,
@@ -1949,6 +1964,7 @@ fn run_coordinator_loop(
     let snapshot_interval = Duration::from_millis(250);
     let mut last_snapshot_publish = Instant::now();
     let mut last_cache_prune = Instant::now();
+    let mut last_hotkey_action: Option<(HotkeyAction, Instant)> = None;
 
     while !stop_flag.load(Ordering::Relaxed) {
         // Priority-drain commands and hotkeys so user actions never wait behind media packets.
@@ -1959,6 +1975,10 @@ fn run_coordinator_loop(
             }
         }
         while let Ok(action) = hotkey_rx.try_recv() {
+            if !hotkey_should_dispatch(&last_hotkey_action, action) {
+                debug!("Ignored duplicate hotkey action {:?}", action);
+                continue;
+            }
             let cmd = match action {
                 HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
                 HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
@@ -1970,6 +1990,9 @@ fn run_coordinator_loop(
                 rt.shutdown();
                 return;
             }
+            // Record the timestamp after handling: saving a replay blocks for seconds, and a
+            // duplicate queued behind it must not pass the debounce once the save completes.
+            last_hotkey_action = Some((action, Instant::now()));
         }
 
         select! {
@@ -1985,16 +2008,21 @@ fn run_coordinator_loop(
             }
             recv(hotkey_rx) -> msg => {
                 if let Ok(action) = msg {
-                    let cmd = match action {
-                        HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
-                        HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
-                        HotkeyAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
-                        HotkeyAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
-                        HotkeyAction::TogglePrivacyMode => RecorderCommand::TogglePrivacyMode,
-                    };
-                    if !rt.handle_command(cmd) {
-                        rt.shutdown();
-                        return;
+                    if !hotkey_should_dispatch(&last_hotkey_action, action) {
+                        debug!("Ignored duplicate hotkey action {:?}", action);
+                    } else {
+                        let cmd = match action {
+                            HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
+                            HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
+                            HotkeyAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
+                            HotkeyAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
+                            HotkeyAction::TogglePrivacyMode => RecorderCommand::TogglePrivacyMode,
+                        };
+                        if !rt.handle_command(cmd) {
+                            rt.shutdown();
+                            return;
+                        }
+                        last_hotkey_action = Some((action, Instant::now()));
                     }
                 }
             }

@@ -228,6 +228,9 @@ impl AppSettings {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
+            if slot.exclude_from_mix.is_none() {
+                slot.exclude_from_mix = Some(app_slot_looks_like_music(slot));
+            }
         }
         self.audio.mic_noise_suppression_strength =
             self.audio.mic_noise_suppression_strength.clamp(0.0, 1.0);
@@ -597,6 +600,11 @@ pub struct AppAudioSlotConfig {
     pub volume: f32,
     pub muted: bool,
     pub enabled: bool,
+    /// Keep this channel out of the default Track 1 mixdown. `None` means "not decided yet"
+    /// and [`AppSettings::normalize`] fills it from the channel label/process names, so a
+    /// music channel stops leaking into "all sounds" without the user toggling anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude_from_mix: Option<bool>,
 }
 
 impl Default for AppAudioSlotConfig {
@@ -608,8 +616,45 @@ impl Default for AppAudioSlotConfig {
             volume: 1.0,
             muted: false,
             enabled: true,
+            exclude_from_mix: None,
         }
     }
+}
+
+/// Heuristic used once per settings load to keep recognised music players out of the
+/// mixed Track 1 while leaving voice/game channels (Discord, etc.) in the mix.
+fn app_slot_looks_like_music(slot: &AppAudioSlotConfig) -> bool {
+    const MUSIC_KEYWORDS: &[&str] = &[
+        "music",
+        "музык",
+        "spotify",
+        "soundcloud",
+        "deezer",
+        "tidal",
+        "yandex music",
+        "yandex-music",
+        "yandexmusic",
+        "яндекс музыка",
+        "яндекс-музыка",
+        "я.музыка",
+        "apple music",
+        "itunes",
+        "rhythmbox",
+        "audacious",
+        "clementine",
+        "strawberry",
+        "foobar",
+        "deadbeef",
+        "musicbee",
+        "aimp",
+        "bandcamp",
+        "ytmusic",
+        "youtube music",
+    ];
+    let haystack = format!("{} {}", slot.label, slot.process_names.join(" ")).to_ascii_lowercase();
+    MUSIC_KEYWORDS
+        .iter()
+        .any(|keyword| haystack.contains(keyword))
 }
 
 /// Microphone input selection mode.

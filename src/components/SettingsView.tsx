@@ -2217,6 +2217,28 @@ export function SettingsView({
                             </button>
                           </div>
                         </div>
+                        <div className="mt-2.5">
+                          <ToggleSwitch
+                            checked={slot.exclude_from_mix === true}
+                            onChange={(next) => {
+                              updateImmediate((p) => ({
+                                ...p,
+                                audio: {
+                                  ...p.audio,
+                                  app_audio_slots: (
+                                    p.audio.app_audio_slots ?? []
+                                  ).map((s, i) =>
+                                    i === idx
+                                      ? { ...s, exclude_from_mix: next }
+                                      : s
+                                  ),
+                                },
+                              }));
+                            }}
+                            label={t.settings.appAudioExcludeFromMix}
+                            hint={t.settings.appAudioExcludeFromMixHint}
+                          />
+                        </div>
                       </div>
                     ))}
                   </div>

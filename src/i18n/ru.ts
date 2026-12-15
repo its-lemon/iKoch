@@ -412,6 +412,9 @@ export const ru = {
     appAudioSlotNamePlaceholder: "Название канала (напр. Discord)",
     appAudioProcessesPlaceholder: "Процессы через запятую (напр. Discord.exe)",
     appAudioRemove: "Удалить",
+    appAudioExcludeFromMix: "Не микшировать в дорожку 1 (музыка)",
+    appAudioExcludeFromMixHint:
+      "В дорожку 1 по-прежнему попадут игра, голос и остальные звуки, но не этот канал — музыка останется только на отдельной дорожке. Нужны раздельные дорожки; в Windows также выберите «Только звук процесса игры», иначе общий loopback всё равно захватит музыку.",
     micProcessingTitle: "Обработка микрофона: RNNoise и режим передачи",
     rnnoiseLabel: "Нейросетевое шумоподавление (RNNoise)",
     rnnoiseHint: "Очищает голос от шума клавиатуры и кулеров",

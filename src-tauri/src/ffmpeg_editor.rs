@@ -350,6 +350,34 @@ pub fn extract_waveform_peaks(
     Ok(peaks)
 }
 
+/// Ensures a library thumbnail exists without extracting editor waveforms or stems.
+///
+/// The library calls this for every clip; running the full [`prepare_editor_media`]
+/// pipeline there spawned 2×N FFmpeg processes per card and made large libraries crawl.
+pub fn ensure_clip_thumbnail(
+    video_path: &Path,
+    timestamp_sec: Option<f64>,
+) -> Result<PathBuf, String> {
+    let sidecar = ClipMetadata::sidecar_path_for(video_path);
+    if let Ok(meta) = load_clip_metadata(&sidecar) {
+        if let Some(path) = meta.thumbnail_path.as_ref().filter(|p| p.exists()) {
+            return Ok(path.clone());
+        }
+    }
+
+    let thumb_path = ClipMetadata::thumbnail_path_for(video_path);
+    if !thumb_path.exists() {
+        generate_thumbnail_jpg(video_path, &thumb_path, timestamp_sec.unwrap_or(0.0).max(0.0))?;
+    }
+    if let Ok(mut meta) = load_clip_metadata(&sidecar) {
+        if meta.thumbnail_path.as_ref() != Some(&thumb_path) {
+            meta.thumbnail_path = Some(thumb_path.clone());
+            let _ = save_clip_metadata(&meta);
+        }
+    }
+    Ok(thumb_path)
+}
+
 /// Prepares thumbnail JPEG, per-track waveform peaks, and copy-muxed `.m4a` stems inside `cache_dir`
 /// for instant Stage 6 multi-track editor timelines.
 pub fn prepare_editor_media(
@@ -379,10 +407,20 @@ pub fn prepare_editor_media(
             }
         }
     }
-    let stem = video_path
+    let file_stem = video_path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("clip");
+    // Include size + mtime so a trimmed/replaced clip never reuses stale stems or peaks.
+    let (file_len, file_mtime_ms) = video_path.metadata().map_or((0, 0), |meta| {
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        (meta.len(), mtime_ms)
+    });
+    let cache_key = format!("{file_stem}_{file_len}_{file_mtime_ms}");
 
     let thumb_path = ClipMetadata::thumbnail_path_for(video_path);
     let thumb_ts = if probed.duration_sec > 1.0 {
@@ -390,7 +428,11 @@ pub fn prepare_editor_media(
     } else {
         0.0
     };
-    generate_thumbnail_jpg(video_path, &thumb_path, thumb_ts)?;
+    // Reuse the cached library thumbnail; regenerating it on every editor open was an
+    // extra FFmpeg decode on top of all per-track stems.
+    if !thumb_path.exists() {
+        generate_thumbnail_jpg(video_path, &thumb_path, thumb_ts)?;
+    }
     if let Ok(mut meta) = load_clip_metadata(&sidecar) {
         if meta.thumbnail_path.as_ref().is_none_or(|p| !p.exists())
             || meta.thumbnail_path.as_ref() != Some(&thumb_path)
@@ -401,43 +443,102 @@ pub fn prepare_editor_media(
     }
 
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
+    let target_buckets = buckets.clamp(16, 2000);
     let mut waveforms = Vec::with_capacity(probed.audio_streams.len());
     for st in &probed.audio_streams {
-        debug!(
-            "prepare_editor_media extracting waveform for stream {}",
-            st.ordinal
-        );
-        let peaks = extract_waveform_peaks(video_path, st.ordinal, buckets)?;
-        let stem_audio_path = cache_dir.join(format!("{stem}_track{}.m4a", st.ordinal));
+        let stem_audio_path = cache_dir.join(format!("{cache_key}_track{}.m4a", st.ordinal));
         let map_arg = format!("0:a:{}", st.ordinal);
-        debug!(
-            "prepare_editor_media extracting stem '{}' -> {}",
-            map_arg,
-            stem_audio_path.display()
-        );
-        let can_copy_to_m4a =
-            st.codec_name.eq_ignore_ascii_case("aac") || st.codec_name.eq_ignore_ascii_case("alac");
-        let codec_args: &[&str] = if can_copy_to_m4a {
-            &["-c:a", "copy"]
-        } else {
-            &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
-        };
-        let status = hidden_cmd(&ffmpeg)
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-            .arg(video_path)
-            .args(["-map", &map_arg, "-vn"])
-            .args(codec_args)
-            .args(["-movflags", "+faststart"])
-            .arg(&stem_audio_path)
-            .output()
-            .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))?;
-        if !status.status.success() {
-            warn!(
-                "Stem audio extract warning for '{}': {}",
-                map_arg,
-                String::from_utf8_lossy(&status.stderr)
+        let stem_cached = stem_audio_path
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 1024);
+        if stem_cached {
+            debug!(
+                "prepare_editor_media reusing cached stem '{}'",
+                stem_audio_path.display()
             );
+        } else {
+            debug!(
+                "prepare_editor_media extracting stem '{}' -> {}",
+                map_arg,
+                stem_audio_path.display()
+            );
+            let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
+                || st.codec_name.eq_ignore_ascii_case("alac");
+            let codec_args: &[&str] = if can_copy_to_m4a {
+                &["-c:a", "copy"]
+            } else {
+                &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+            };
+            let extract = |args: &[&str]| {
+                hidden_cmd(&ffmpeg)
+                    .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                    .arg(video_path)
+                    .args(["-map", &map_arg, "-vn"])
+                    .args(args)
+                    .args(["-movflags", "+faststart"])
+                    .arg(&stem_audio_path)
+                    .output()
+                    .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))
+            };
+            let mut status = extract(codec_args)?;
+            if !status.status.success() && can_copy_to_m4a {
+                // Some encoders produce AAC streams that cannot be copied into MP4;
+                // transcode instead of dropping the channel from the editor.
+                let _ = fs::remove_file(&stem_audio_path);
+                status = extract(&["-c:a", "aac", "-b:a", "160k", "-ar", "48000"])?;
+            }
+            if !status.status.success()
+                || !stem_audio_path
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() > 1024)
+            {
+                warn!(
+                    "Skipping unplayable stem '{}': {}",
+                    map_arg,
+                    String::from_utf8_lossy(&status.stderr)
+                );
+                let _ = fs::remove_file(&stem_audio_path);
+                continue;
+            }
         }
+
+        let peaks_path = cache_dir.join(format!(
+            "{cache_key}_peaks{target_buckets}_track{}.json",
+            st.ordinal
+        ));
+        let cached_peaks = fs::read(&peaks_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok())
+            .filter(|peaks| peaks.len() == target_buckets);
+        let peaks = if let Some(peaks) = cached_peaks {
+            debug!(
+                "prepare_editor_media reusing cached waveform for stream {}",
+                st.ordinal
+            );
+            peaks
+        } else {
+            debug!(
+                "prepare_editor_media extracting waveform for stream {}",
+                st.ordinal
+            );
+            match extract_waveform_peaks(video_path, st.ordinal, target_buckets) {
+                Ok(peaks) => {
+                    if let Ok(bytes) = serde_json::to_vec(&peaks) {
+                        let _ = fs::write(&peaks_path, bytes);
+                    }
+                    peaks
+                }
+                Err(err) => {
+                    // A single unreadable track must not abort the whole editor: keep the
+                    // stem playable and draw a flat waveform instead of opening silent.
+                    warn!(
+                        "prepare_editor_media waveform extraction failed for stream {}: {err}",
+                        st.ordinal
+                    );
+                    vec![0.0; target_buckets]
+                }
+            }
+        };
         waveforms.push(TrackWaveform {
             stream_ordinal: st.ordinal,
             kind: st.track_kind,

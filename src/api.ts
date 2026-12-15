@@ -34,10 +34,17 @@ export function initMediaServerBaseUrl(): Promise<string | null> {
       .then((url) => {
         if (url) {
           cachedMediaServerBaseUrl = url;
+        } else {
+          // Do not cache a failed lookup forever: WebKitGTK cannot play asset://
+          // media, so allow the next caller to retry once the server is ready.
+          mediaServerInitPromise = null;
         }
         return cachedMediaServerBaseUrl;
       })
-      .catch(() => null);
+      .catch(() => {
+        mediaServerInitPromise = null;
+        return null;
+      });
   }
   return mediaServerInitPromise;
 }
@@ -138,6 +145,12 @@ export const api = {
     invoke<PreparedEditorMedia>("prepare_editor_media", {
       videoPath,
       buckets: buckets ?? 180,
+    }),
+
+  ensureClipThumbnail: (videoPath: string, timestampSec?: number) =>
+    invoke<string>("ensure_clip_thumbnail", {
+      videoPath,
+      timestampSec: timestampSec ?? null,
     }),
 
   captureFramePng: (req: FrameScreenshotRequest) =>

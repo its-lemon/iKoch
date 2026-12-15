@@ -324,10 +324,12 @@ export function EditorView({
     let cancelled = false;
     setLoadingMedia(true);
 
-    void initMediaServerBaseUrl();
+    const mediaServerReady = initMediaServerBaseUrl();
     api
       .prepareEditorMedia(clip.file_path, 180)
       .then(async (res) => {
+        if (cancelled) return;
+        await mediaServerReady;
         if (cancelled) return;
         setPrepared(res);
         const exactDur = Math.max(
