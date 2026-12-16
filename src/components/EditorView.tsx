@@ -1,4 +1,3 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -168,7 +167,6 @@ export function EditorView({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const isFullscreenRef = useRef(false);
   const [masterVolume, setMasterVolume] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [durationSec, setDurationSec] = useState(1);
@@ -202,63 +200,25 @@ export function EditorView({
 
   useEffect(() => {
     const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
-      isFullscreenRef.current = active;
-      setIsFullscreen(active);
+      setIsFullscreen(Boolean(document.fullscreenElement));
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // WebKitGTK often rejects the DOM Fullscreen API inside the webview, so the
-  // button used to do nothing on Linux. Fall back to making the Tauri window
-  // fullscreen and lifting the player over the app chrome.
-  const setWindowFullscreen = useCallback(async (on: boolean) => {
+  const toggleFullscreen = useCallback(async () => {
+    const el = playerWrapperRef.current;
+    if (!el) return;
     try {
-      await getCurrentWindow().setFullscreen(on);
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await el.requestFullscreen();
+      }
     } catch {
-      // Permission denied / unsupported: the CSS overlay still fills the window.
+      // Ignore fullscreen denial
     }
   }, []);
-
-  const toggleFullscreen = useCallback(async () => {
-    const next = !isFullscreenRef.current;
-    isFullscreenRef.current = next;
-    setIsFullscreen(next);
-    const el = playerWrapperRef.current;
-    if (next) {
-      if (!document.fullscreenElement && el?.requestFullscreen) {
-        try {
-          await el.requestFullscreen();
-        } catch {
-          // Fall through to window fullscreen below.
-        }
-      }
-      if (!document.fullscreenElement) {
-        await setWindowFullscreen(true);
-      }
-    } else {
-      if (document.fullscreenElement) {
-        try {
-          await document.exitFullscreen();
-        } catch {
-          // Ignore fullscreen exit failure.
-        }
-      }
-      await setWindowFullscreen(false);
-    }
-  }, [setWindowFullscreen]);
-
-  // Leaving the editor must not strand the window in fullscreen.
-  useEffect(() => {
-    if (!isFullscreen) return;
-    return () => {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
-      }
-      void setWindowFullscreen(false);
-    };
-  }, [isFullscreen, setWindowFullscreen]);
 
   const currentSnapshot = useCallback(
     (): EditHistoryState => ({
@@ -684,11 +644,18 @@ export function EditorView({
     guard.since = performance.now();
     guard.stalled = false;
     let rafId = 0;
+    let lastUiPush = 0;
     const tick = () => {
       const vid = videoRef.current;
       if (vid && !vid.paused) {
-        setCurrentTime(vid.currentTime);
         const now = performance.now();
+        // The whole editor is one large component; pushing the playhead into
+        // React state at 60 Hz made playback stutter on slower GPUs. 20 Hz is
+        // still smooth for the timeline scrubber.
+        if (now - lastUiPush >= 48) {
+          lastUiPush = now;
+          setCurrentTime(vid.currentTime);
+        }
         if (Math.abs(vid.currentTime - guard.lastTime) > 0.02) {
           guard.lastTime = vid.currentTime;
           guard.since = now;
@@ -851,10 +818,7 @@ export function EditorView({
 
       if (e.altKey) return;
 
-      if (e.code === "Escape" && isFullscreenRef.current) {
-        e.preventDefault();
-        void toggleFullscreen();
-      } else if (e.code === "Space") {
+      if (e.code === "Space") {
         e.preventDefault();
         void togglePlay();
       } else if (e.code === "KeyF") {
@@ -1327,10 +1291,10 @@ export function EditorView({
           {/* Borderless Cinema Player Wrapper + Single Unified Bottom HUD Bar */}
           <div
             ref={playerWrapperRef}
-            className={`group flex min-h-0 flex-1 flex-col overflow-hidden bg-black ${
+            className={`group relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black ${
               isFullscreen
-                ? "fixed inset-0 z-50 h-screen w-screen rounded-none"
-                : "relative rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.06]"
+                ? "h-screen w-screen rounded-none"
+                : "rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.06]"
             }`}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">

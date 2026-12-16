@@ -58,6 +58,21 @@ function tabFromHash(): AppTab {
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>(() => tabFromHash());
   const [daemon, setDaemon] = useState<DaemonStateSnapshot>(INITIAL_DAEMON);
+  // Snapshots arrive ~1/s (events + poll) with identical content. Re-rendering the
+  // whole app for them made the library stutter on slower machines, so only push
+  // a snapshot into React state when something actually changed.
+  const daemonKeyRef = useRef("");
+  const applyDaemonSnapshot = useCallback((snap: DaemonStateSnapshot) => {
+    let key: string;
+    try {
+      key = JSON.stringify(snap);
+    } catch {
+      key = "";
+    }
+    if (key && key === daemonKeyRef.current) return;
+    daemonKeyRef.current = key;
+    startTransition(() => setDaemon(snap));
+  }, []);
   const [settings, setSettings] = useState<AppSettings | null>(null);
 
   useEffect(() => {
@@ -204,7 +219,7 @@ export function App() {
           api.getDaemonState(),
           api.getSettings(),
         ]);
-        setDaemon(st);
+        applyDaemonSnapshot(st);
         setSettings(cfg);
         if (cfg.check_updates_on_startup) {
           void api
@@ -234,26 +249,26 @@ export function App() {
     const pollTimer = window.setInterval(() => {
       api
         .getDaemonState()
-        .then((snap) => setDaemon(snap))
+        .then((snap) => applyDaemonSnapshot(snap))
         .catch(() => {});
     }, 1500);
 
     return () => window.clearInterval(pollTimer);
-  }, [notify, refreshClips, refreshSources]);
+  }, [applyDaemonSnapshot, notify, refreshClips, refreshSources]);
 
   // Refresh state and clips when window regains focus (e.g. reopened from tray).
   useEffect(() => {
     const onFocus = () => {
       api
         .getDaemonState()
-        .then((snap) => setDaemon(snap))
+        .then((snap) => applyDaemonSnapshot(snap))
         .catch(() => {});
       void refreshClips();
       void refreshSources();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refreshClips, refreshSources]);
+  }, [applyDaemonSnapshot, refreshClips, refreshSources]);
 
   // Hash navigation listener for tray shortcuts (#gallery / #settings).
   useEffect(() => {
@@ -299,7 +314,7 @@ export function App() {
           const { event: _ev, ...snap } = payload;
           // Buffer/status snapshots arrive about once a second; keeping them out of the
           // urgent render path stops the library grid from stuttering while scrolling.
-          startTransition(() => setDaemon(snap));
+          applyDaemonSnapshot(snap);
           break;
         }
         case "clip_saved": {
@@ -361,7 +376,7 @@ export function App() {
       disposed = true;
       if (unlisten) unlisten();
     };
-  }, [notify, refreshClips, t]);
+  }, [applyDaemonSnapshot, notify, refreshClips, t]);
 
   const selectTab = (tab: AppTab) => {
     setActiveTab(tab);
@@ -411,7 +426,7 @@ export function App() {
       setPreviewUi(null);
       setPreviewLang(null);
       const snap = await api.getDaemonState();
-      setDaemon(snap);
+      applyDaemonSnapshot(snap);
       await refreshClips();
     },
     [refreshClips]
