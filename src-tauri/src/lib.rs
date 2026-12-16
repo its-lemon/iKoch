@@ -57,6 +57,47 @@ impl std::io::Write for TeeLogWriter {
     }
 }
 
+/// Action requested by a one-shot CLI flag (used by Wayland compositor keybinds).
+#[derive(Debug, Clone, Copy)]
+enum CliAction {
+    SaveClip,
+    ToggleSession,
+    AddBookmark,
+    ToggleMicMute,
+    TogglePrivacy,
+}
+
+fn cli_action_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<CliAction> {
+    for arg in args {
+        match arg.as_str() {
+            "--save-clip" | "--save-replay" => return Some(CliAction::SaveClip),
+            "--toggle-session" => return Some(CliAction::ToggleSession),
+            "--add-bookmark" => return Some(CliAction::AddBookmark),
+            "--toggle-mic-mute" | "--toggle-mic" => return Some(CliAction::ToggleMicMute),
+            "--toggle-privacy" => return Some(CliAction::TogglePrivacy),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn cli_action_command(action: CliAction) -> RecorderCommand {
+    match action {
+        CliAction::SaveClip => RecorderCommand::SaveReplayClip,
+        CliAction::ToggleSession => RecorderCommand::ToggleSession,
+        CliAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
+        CliAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
+        CliAction::TogglePrivacy => RecorderCommand::TogglePrivacyMode,
+    }
+}
+
+fn dispatch_cli_action(app: &AppHandle, action: CliAction) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
+    state.send_command(cli_action_command(action)).is_ok()
+}
+
 /// Starts the Tauri v2 desktop application with background recording daemon and system tray.
 pub fn run() {
     let logs_dir = core_types::ikoch_logs_dir();
@@ -93,7 +134,14 @@ pub fn run() {
         .register_uri_scheme_protocol("ikochmedia", |ctx, request| {
             serve_ikoch_media(ctx.app_handle(), &request)
         })
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A compositor/Wayland keybind can launch `ikoch --save-clip`; forward the
+            // command to the already running daemon instead of opening a second window.
+            if let Some(action) = cli_action_from_args(args.iter().cloned()) {
+                if dispatch_cli_action(app, action) {
+                    return;
+                }
+            }
             open_or_focus_main_window(app, None);
         }))
         .invoke_handler(tauri::generate_handler![
@@ -193,6 +241,10 @@ pub fn run() {
                 let _ = state.send_command(RecorderCommand::StartBuffering);
             }
             app.manage(state);
+
+            if let Some(action) = cli_action_from_args(std::env::args()) {
+                let _ = dispatch_cli_action(app.handle(), action);
+            }
 
             let tray = match TrayController::setup(app.handle()) {
                 Ok(t) => {

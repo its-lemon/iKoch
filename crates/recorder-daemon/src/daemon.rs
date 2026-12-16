@@ -4,7 +4,7 @@
 //! global hotkeys, `rodio` sound notifications, JSON sidecars, and storage quota eviction.
 
 use crate::game_detector::{GameDetectionTransition, GameDetector};
-use crate::hotkeys::{GlobalHotkeyService, HotkeyAction};
+use crate::hotkeys::{GlobalHotkeyService, HotkeyAction, HotkeyPress};
 use crate::sounds::SoundCuePlayer;
 use crate::storage::{
     apply_temp_cache_policy, migrate_legacy_files_in_output_dir, prune_temp_cache_to_limit,
@@ -63,6 +63,10 @@ enum PipelineMsg {
     },
     AudioHeader(core_types::AudioStreamHeader),
     AudioPacket(MediaPacket),
+    /// The capture worker re-resolved a stale window handle to a live game instance.
+    TargetResolved(CaptureTarget),
+    /// The captured window/process disappeared; the replay buffer must not be saved.
+    TargetLost(String),
     Warning(PipelineComponent, String),
 }
 
@@ -298,15 +302,16 @@ fn run_video_encode_loop(
         match evt {
             CaptureOutputEvent::SourceChanged {
                 epoch,
+                target,
                 display_label,
                 width,
                 height,
-                ..
             } => {
                 let global_epoch = epoch_base.saturating_add(epoch);
                 debug!(
                     "Daemon capture source changed [epoch={global_epoch}]: '{display_label}' ({width}x{height})"
                 );
+                let _ = pipe_tx.try_send(PipelineMsg::TargetResolved(target));
                 if let Some(mut old) = encoder.take() {
                     let _ = old.flush();
                 }
@@ -334,6 +339,9 @@ fn run_video_encode_loop(
             }
             CaptureOutputEvent::RecoverableWarning(msg) => {
                 let _ = pipe_tx.try_send(PipelineMsg::Warning(PipelineComponent::Capture, msg));
+            }
+            CaptureOutputEvent::TargetLost { reason } => {
+                let _ = pipe_tx.try_send(PipelineMsg::TargetLost(reason));
             }
             CaptureOutputEvent::Nv12Frame(frame) => {
                 if epoch_base.saturating_add(frame.source_epoch) != active_epoch {
@@ -416,6 +424,8 @@ struct DaemonRuntime {
     next_video_epoch_base: u64,
     min_accepted_video_epoch: u64,
     pending_video_restart: bool,
+    replay_target_lost: bool,
+    last_replay_save_completed_at: Option<Instant>,
     current_width: u32,
     current_height: u32,
     audio_mixed_present: bool,
@@ -825,6 +835,37 @@ impl DaemonRuntime {
             warn!("Ignored SaveReplayClip while Privacy Mode is active");
             return;
         }
+        // Two triggers (hotkey + tray, or a duplicate key press queued behind a long save)
+        // must not create two nearly identical multi-gigabyte files.
+        const SAVE_COOLDOWN: Duration = Duration::from_secs(5);
+        if self
+            .last_replay_save_completed_at
+            .is_some_and(|at| at.elapsed() < SAVE_COOLDOWN)
+        {
+            info!("Ignored duplicate replay save request inside the 5s cooldown");
+            return;
+        }
+        if self.replay_target_lost {
+            warn!("Ignored SaveReplayClip: capture target disappeared and buffer was cleared");
+            let is_en = self.settings.language == AppLanguage::En;
+            let _ = self.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
+                kind: ToastKind::Warning,
+                title: if is_en {
+                    "Clip Not Saved"
+                } else {
+                    "Клип не сохранён"
+                }
+                .to_string(),
+                message: if is_en {
+                    "The game window is gone. Start the game again and wait for the replay buffer to fill."
+                        .to_string()
+                } else {
+                    "Окно игры закрыто. Запустите игру снова и дождитесь заполнения буфера."
+                        .to_string()
+                },
+            });
+            return;
+        }
         let (game_name, title_base, exe_name) = self.current_game_labels();
         let path = build_output_mp4_path(&self.settings.storage.output_dir, &game_name, "clip");
 
@@ -875,6 +916,7 @@ impl DaemonRuntime {
                         let _ = self
                             .evt_tx
                             .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
+                        self.last_replay_save_completed_at = Some(Instant::now());
                         self.enforce_storage_quota();
                         if self.settings.replay_buffer.reset_buffer_on_clip {
                             if let Some(gsr) = self.gsr.as_mut() {
@@ -991,6 +1033,7 @@ impl DaemonRuntime {
                 let _ = self
                     .evt_tx
                     .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
+                self.last_replay_save_completed_at = Some(Instant::now());
                 if self.settings.replay_buffer.reset_buffer_on_clip {
                     self.router.clear_replay_buffer();
                     if let Some(cap) = self.video_capture.as_ref() {
@@ -1870,6 +1913,16 @@ fn hotkey_should_dispatch(
     !matches!(last, Some((prev, at)) if *prev == action && at.elapsed() < DEBOUNCE)
 }
 
+fn hotkey_command(action: HotkeyAction) -> RecorderCommand {
+    match action {
+        HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
+        HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
+        HotkeyAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
+        HotkeyAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
+        HotkeyAction::TogglePrivacyMode => RecorderCommand::TogglePrivacyMode,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_coordinator_loop(
     initial_settings: AppSettings,
@@ -1893,7 +1946,7 @@ fn run_coordinator_loop(
     };
 
     let (pipe_tx, pipe_rx) = bounded::<PipelineMsg>(ENCODED_PACKET_CHANNEL_CAPACITY * 4);
-    let (hotkey_tx, hotkey_rx) = bounded::<HotkeyAction>(32);
+    let (hotkey_tx, hotkey_rx) = bounded::<HotkeyPress>(32);
 
     let sound_player = SoundCuePlayer::start()
         .map_err(|e| warn!("SoundCuePlayer start failed: {e}"))
@@ -1926,6 +1979,8 @@ fn run_coordinator_loop(
         next_video_epoch_base: 0,
         min_accepted_video_epoch: 0,
         pending_video_restart: false,
+        replay_target_lost: false,
+        last_replay_save_completed_at: None,
         current_width: 1920,
         current_height: 1080,
         audio_mixed_present: false,
@@ -1974,24 +2029,21 @@ fn run_coordinator_loop(
                 return;
             }
         }
-        while let Ok(action) = hotkey_rx.try_recv() {
+        while let Ok(press) = hotkey_rx.try_recv() {
+            // Drop presses that waited behind a long replay save instead of saving twice.
+            if press.at.elapsed() > Duration::from_millis(1500) {
+                debug!("Dropped stale hotkey press {:?}", press.action);
+                continue;
+            }
+            let action = press.action;
             if !hotkey_should_dispatch(&last_hotkey_action, action) {
                 debug!("Ignored duplicate hotkey action {:?}", action);
                 continue;
             }
-            let cmd = match action {
-                HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
-                HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
-                HotkeyAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
-                HotkeyAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
-                HotkeyAction::TogglePrivacyMode => RecorderCommand::TogglePrivacyMode,
-            };
-            if !rt.handle_command(cmd) {
+            if !rt.handle_command(hotkey_command(action)) {
                 rt.shutdown();
                 return;
             }
-            // Record the timestamp after handling: saving a replay blocks for seconds, and a
-            // duplicate queued behind it must not pass the debounce once the save completes.
             last_hotkey_action = Some((action, Instant::now()));
         }
 
@@ -2007,18 +2059,14 @@ fn run_coordinator_loop(
                 }
             }
             recv(hotkey_rx) -> msg => {
-                if let Ok(action) = msg {
-                    if !hotkey_should_dispatch(&last_hotkey_action, action) {
-                        debug!("Ignored duplicate hotkey action {:?}", action);
+                if let Ok(press) = msg {
+                    if press.at.elapsed() > Duration::from_millis(1500) {
+                        debug!("Dropped stale hotkey press {:?}", press.action);
+                    } else if !hotkey_should_dispatch(&last_hotkey_action, press.action) {
+                        debug!("Ignored duplicate hotkey action {:?}", press.action);
                     } else {
-                        let cmd = match action {
-                            HotkeyAction::SaveClip => RecorderCommand::SaveReplayClip,
-                            HotkeyAction::ToggleSession => RecorderCommand::ToggleSession,
-                            HotkeyAction::AddBookmark => RecorderCommand::AddBookmark { label: None },
-                            HotkeyAction::ToggleMicMute => RecorderCommand::ToggleMicMuted,
-                            HotkeyAction::TogglePrivacyMode => RecorderCommand::TogglePrivacyMode,
-                        };
-                        if !rt.handle_command(cmd) {
+                        let action = press.action;
+                        if !rt.handle_command(hotkey_command(action)) {
                             rt.shutdown();
                             return;
                         }
@@ -2130,6 +2178,7 @@ fn process_pipeline_msg(rt: &mut DaemonRuntime, msg: PipelineMsg) {
             rt.current_video_epoch = epoch;
             rt.current_width = width;
             rt.current_height = height;
+            rt.replay_target_lost = false;
             rt.router.on_source_reset();
             rt.router_has_headers = false;
         }
@@ -2180,6 +2229,48 @@ fn process_pipeline_msg(rt: &mut DaemonRuntime, msg: PipelineMsg) {
             if !rt.privacy_mode && rt.router_has_headers {
                 rt.router.push_packet(packet);
             }
+        }
+        PipelineMsg::TargetResolved(target) => {
+            if matches!(rt.settings.capture.target, CaptureTarget::SpecificWindow { .. })
+                && rt.settings.capture.target != target
+            {
+                info!("Capture target re-resolved to live window: {target:?}");
+                rt.settings.capture.target = target.clone();
+                *rt.settings_lock.write() = rt.settings.clone();
+                let _ = rt
+                    .evt_tx
+                    .try_send(RecorderEvent::CaptureTargetChanged { target });
+                rt.publish_state_snapshot();
+            }
+        }
+        PipelineMsg::TargetLost(reason) => {
+            warn!("Capture target lost: {reason}");
+            rt.replay_target_lost = true;
+            // The router still holds the last static frames. Never let a dead window turn
+            // them into a multi-gigabyte replay clip.
+            rt.router.on_source_reset();
+            rt.router_has_headers = false;
+            rt.recent_replay_markers.clear();
+            if rt.active_session.is_some() {
+                info!("Stopping active session because the capture target disappeared");
+                rt.stop_session_internal();
+            }
+            let is_en = rt.settings.language == AppLanguage::En;
+            let _ = rt.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
+                kind: ToastKind::Warning,
+                title: if is_en {
+                    "Capture Paused"
+                } else {
+                    "Захват приостановлен"
+                }
+                .to_string(),
+                message: if is_en {
+                    format!("The game window closed ({reason}). The replay buffer was cleared; capture resumes when the game returns.")
+                } else {
+                    format!("Окно игры закрылось ({reason}). Буфер повтора очищен; захват возобновится, когда игра вернётся.")
+                },
+            });
+            rt.publish_state_snapshot();
         }
         PipelineMsg::Warning(component, reason) => {
             let _ = rt

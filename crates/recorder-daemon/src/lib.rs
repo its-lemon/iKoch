@@ -18,7 +18,7 @@ pub use core_types::{
 };
 pub use daemon::{DaemonError, RecorderDaemon};
 pub use game_detector::{classify_executable, GameDetectionTransition, GameDetector};
-pub use hotkeys::{parse_hotkey_binding, GlobalHotkeyService, HotkeyAction};
+pub use hotkeys::{parse_hotkey_binding, GlobalHotkeyService, HotkeyAction, HotkeyPress};
 pub use sounds::{verify_embedded_presets_decode, SoundCuePlayer};
 pub use storage::{
     apply_temp_cache_policy, cleanup_temp_dir, list_clip_metadata, load_clip_metadata,

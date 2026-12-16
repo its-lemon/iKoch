@@ -2,7 +2,10 @@
 //! handling, `DXGI_ERROR_DEVICE_REMOVED` recovery, and bounded channel backpressure.
 
 use crate::d3d_context::D3d11SharedContext;
-use crate::targets::{create_capture_item, ResolvedCaptureItem};
+use crate::targets::{
+    create_capture_item, is_window_cloaked, is_window_hung, query_process_exe_name,
+    ResolvedCaptureItem,
+};
 use crate::video_processor::{GpuTextureFrame, GpuVideoProcessor};
 use core_types::{
     CaptureError, CaptureTarget, HdrMode, MonotonicClock, ResolutionPreset,
@@ -20,11 +23,13 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
+use windows::Win32::Foundation::{HWND, RECT, RPC_E_CHANGED_MODE};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+};
 
 /// Interval at which the most recent GPU NV12 texture is re-emitted without copies when WGC
 /// produces no new frame (e.g. a static desktop or paused game), preserving fixed GOP cadence.
@@ -64,6 +69,8 @@ pub enum CaptureOutputEvent {
     },
     /// Emitted if the D3D11 device was lost (`DXGI_ERROR_DEVICE_REMOVED`) and recreated.
     DeviceRecreated(D3d11SharedContext),
+    /// The specific window or its process disappeared; capture is paused/retried.
+    TargetLost { reason: String },
     /// Zero-copy NV12 VRAM frame ready for hardware encoding.
     Nv12Frame(GpuTextureFrame),
     /// Non-fatal diagnostic notice (e.g., window minimized or transient device recovery).
@@ -148,7 +155,10 @@ struct ActiveWgcSession {
     session: GraphicsCaptureSession,
     pool_size: SizeInt32,
     window_hwnd: Option<HWND>,
+    window_process: Option<String>,
     display_label: String,
+    /// Set when the saved handle was re-resolved to another live instance.
+    resolved_target: Option<CaptureTarget>,
 }
 
 impl ActiveWgcSession {
@@ -205,6 +215,8 @@ fn run_capture_loop(
         Duration::from_nanos(1_000_000_000 / u64::from(config.fps.clamp(15, 240)));
     let mut next_frame_deadline = Instant::now();
     let mut last_minimized_notice = Instant::now() - Duration::from_secs(10);
+    let mut target_lost_notified = false;
+    let mut hung_since: Option<Instant> = None;
 
     while !stop_flag.load(Ordering::Relaxed) {
         // 1. Drain any pending control commands for hot target / resolution switching.
@@ -246,7 +258,17 @@ fn run_capture_loop(
         // 2. Ensure WGC session exists for `current_target`.
         if active.is_none() {
             match open_wgc_session(&winrt_device, &current_target, &config) {
-                Ok(sess) => {
+                Ok(mut sess) => {
+                    // Follow a restarted game: replace the stale handle before the daemon
+                    // sees SourceChanged so the UI/tray also switch to the live window.
+                    if let Some(resolved) = sess.resolved_target.take() {
+                        info!(
+                            "Capture target re-resolved from stale window to {resolved:?}"
+                        );
+                        current_target = resolved;
+                    }
+                    target_lost_notified = false;
+                    hung_since = None;
                     let (out_w, out_h) = config.resolution.resolve(
                         sess.pool_size.Width.max(2) as u32,
                         sess.pool_size.Height.max(2) as u32,
@@ -276,30 +298,85 @@ fn run_capture_loop(
             }
         }
 
-        // 3. Verify SpecificWindow health (handle minimize without crashing; handle close cleanly).
+        // 3. Verify SpecificWindow health. A closed, hidden or recycled handle must never
+        //    keep repeating the last frame for hours: that produced multi-gigabyte stale clips.
         if let Some(sess) = active.as_ref() {
             if let Some(hwnd) = sess.window_hwnd {
+                let mut lost_reason: Option<String> = None;
                 if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-                    let _ = out_tx.try_send(CaptureOutputEvent::RecoverableWarning(
-                        "Captured window closed; waiting for target or switch".to_string(),
-                    ));
+                    lost_reason = Some("the captured window was closed".to_string());
+                } else if let Some(expected_process) = sess.window_process.as_deref() {
+                    let mut pid: u32 = 0;
+                    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+                    if pid == 0 {
+                        lost_reason = Some("the captured game process exited".to_string());
+                    } else if let Some(actual_process) = query_process_exe_name(pid) {
+                        if !actual_process.eq_ignore_ascii_case(expected_process) {
+                            lost_reason = Some(format!(
+                                "the window handle was reused by '{actual_process}'"
+                            ));
+                        }
+                    }
+                }
+
+                if lost_reason.is_none() {
+                    let minimized = unsafe { IsIconic(hwnd) }.as_bool();
+                    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+                    let cloaked = is_window_cloaked(hwnd);
+                    let mut rect = RECT::default();
+                    let empty_area = unsafe { GetClientRect(hwnd, &mut rect) }
+                        .is_ok_and(|()| rect.right <= rect.left || rect.bottom <= rect.top);
+                    if minimized || !visible || cloaked || empty_area {
+                        // Do not repeat the last frame while the window is hidden: a window
+                        // moved to another virtual desktop or minimized can stay that way
+                        // for hours and must not inflate the replay buffer.
+                        last_nv12_frame = None;
+                        if last_minimized_notice.elapsed() > Duration::from_secs(5) {
+                            let reason = if cloaked {
+                                "is on another virtual desktop"
+                            } else if minimized {
+                                "is minimized"
+                            } else if !visible {
+                                "is hidden"
+                            } else {
+                                "has an empty client area"
+                            };
+                            let _ = out_tx.try_send(CaptureOutputEvent::RecoverableWarning(
+                                format!(
+                                    "Window '{}' {reason}; pausing frame acquisition until restored",
+                                    sess.display_label
+                                ),
+                            ));
+                            last_minimized_notice = Instant::now();
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                        continue;
+                    }
+                    if is_window_hung(hwnd) {
+                        let since = *hung_since.get_or_insert_with(Instant::now);
+                        if since.elapsed() > Duration::from_secs(10) {
+                            lost_reason = Some(
+                                "the captured window stopped responding".to_string(),
+                            );
+                        }
+                    } else {
+                        hung_since = None;
+                    }
+                }
+
+                if let Some(reason) = lost_reason {
+                    if !target_lost_notified {
+                        target_lost_notified = true;
+                        let _ = out_tx.try_send(CaptureOutputEvent::TargetLost {
+                            reason: reason.clone(),
+                        });
+                    }
                     last_nv12_frame = None;
+                    hung_since = None;
                     if let Some(old) = active.take() {
                         old.close();
                     }
                     thread::sleep(Duration::from_millis(150));
-                    continue;
-                }
-                if unsafe { IsIconic(hwnd) }.as_bool() {
-                    last_nv12_frame = None;
-                    if last_minimized_notice.elapsed() > Duration::from_secs(5) {
-                        let _ = out_tx.try_send(CaptureOutputEvent::RecoverableWarning(format!(
-                            "Window '{}' is minimized; pausing frame acquisition until restored",
-                            sess.display_label
-                        )));
-                        last_minimized_notice = Instant::now();
-                    }
-                    thread::sleep(Duration::from_millis(100));
                     continue;
                 }
             }
@@ -483,6 +560,7 @@ fn open_wgc_session(
         item,
         display_label,
         window_hwnd,
+        resolved_target,
     } = create_capture_item(target, config.autogame_fallback_to_monitor)?;
 
     let size = item
@@ -518,13 +596,20 @@ fn open_wgc_session(
         .StartCapture()
         .map_err(|err| CaptureError::InitFailed(format!("StartCapture failed: {err}")))?;
 
+    let window_process = match target {
+        CaptureTarget::SpecificWindow { process_name, .. } => Some(process_name.clone()),
+        _ => None,
+    };
+
     Ok(ActiveWgcSession {
         item,
         frame_pool,
         session,
         pool_size: safe_size,
         window_hwnd,
+        window_process,
         display_label,
+        resolved_target,
     })
 }
 

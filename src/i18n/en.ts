@@ -506,6 +506,9 @@ export const en: Translations = {
       `Adds iKoch to system startup (${target}) with --minimized`,
 
     hotkeysTitle: "Global Hotkeys",
+    hotkeysLinuxTitle: "Hotkeys on Wayland",
+    hotkeysLinuxHint:
+      "If the GlobalShortcuts portal is unavailable (niri, Hyprland, Sway) and F9 does nothing, bind the CLI command in your compositor config. For the evdev fallback add your user to the input group: sudo usermod -aG input $USER (re-login required).",
     hkSaveClip: "Save replay clip",
     hkToggleSession: "Start / stop full session recording",
     hkAddBookmark: "Add bookmark marker",

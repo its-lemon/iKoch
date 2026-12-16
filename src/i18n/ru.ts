@@ -523,6 +523,9 @@ export const ru = {
 
     // Hotkeys & Cache tab
     hotkeysTitle: "Глобальные горячие клавиши",
+    hotkeysLinuxTitle: "Горячие клавиши на Wayland",
+    hotkeysLinuxHint:
+      "Если портал GlobalShortcuts не поддерживается (niri, Hyprland, Sway) и F9 не срабатывает, привяжите CLI-команду в конфиге композитора. Для evdev-фолбэка добавьте пользователя в группу input: sudo usermod -aG input $USER (нужен перелогин).",
     hkSaveClip: "Сохранить реплей-клип",
     hkToggleSession: "Начать / остановить полную запись сессии",
     hkAddBookmark: "Поставить закладку (маркер)",

@@ -19,8 +19,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetForegroundWindow, GetShellWindow, GetWindowLongW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow,
+    IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
 };
 
 /// Enumerates all currently attached display monitors.
@@ -153,6 +153,22 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+/// Returns true when DWM reports the window as cloaked (another virtual desktop,
+/// suspended UWP app, or a window that is being torn down).
+#[must_use]
+pub fn is_window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    let dwm_res = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    dwm_res.is_ok() && cloaked != 0
+}
+
 /// Checks whether an `HWND` is visible, uncloaked, non-shell, and not a tool window.
 #[must_use]
 pub fn is_capturable_window(hwnd: HWND) -> bool {
@@ -169,16 +185,54 @@ pub fn is_capturable_window(hwnd: HWND) -> bool {
     if (ex_style & WS_EX_TOOLWINDOW.0) != 0 {
         return false;
     }
-    let mut cloaked: u32 = 0;
-    let dwm_res = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAKED,
-            (&mut cloaked as *mut u32).cast(),
-            size_of::<u32>() as u32,
-        )
-    };
-    !(dwm_res.is_ok() && cloaked != 0)
+    !is_window_cloaked(hwnd)
+}
+
+/// Checks whether a window handle still belongs to the expected executable.
+///
+/// Windows reuses `HWND` values, so `IsWindow` alone is not enough: a stale target
+/// can silently point at an unrelated window after a game restart. When
+/// `process_name` is empty only the handle liveness is checked.
+#[must_use]
+pub fn window_matches_process(hwnd: HWND, process_name: &str) -> bool {
+    if hwnd.0.is_null() || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return false;
+    }
+    if process_name.trim().is_empty() {
+        return true;
+    }
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
+    query_process_exe_name(pid)
+        .is_some_and(|name| name.eq_ignore_ascii_case(process_name.trim()))
+}
+
+/// Finds the largest live top-level window owned by `process_name`.
+///
+/// Used to follow a game that was restarted with a new window handle while the
+/// saved `SpecificWindow` target still points at the previous instance.
+#[must_use]
+pub fn find_window_for_process(process_name: &str) -> Option<WindowInfo> {
+    let wanted = process_name.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    enumerate_windows()
+        .ok()?
+        .into_iter()
+        .filter(|window| window.process_name.eq_ignore_ascii_case(wanted))
+        .max_by_key(|window| {
+            u64::from(window.width).saturating_mul(u64::from(window.height))
+        })
+}
+
+/// Returns true when Windows reports the target as not responding.
+#[must_use]
+pub fn is_window_hung(hwnd: HWND) -> bool {
+    unsafe { IsHungAppWindow(hwnd) }.as_bool()
 }
 
 /// Reads the window title string for an `HWND`.
@@ -231,6 +285,8 @@ pub struct ResolvedCaptureItem {
     pub item: GraphicsCaptureItem,
     pub display_label: String,
     pub window_hwnd: Option<HWND>,
+    /// Replacement target when a saved window handle was re-resolved by process name.
+    pub resolved_target: Option<CaptureTarget>,
 }
 
 /// Creates a WinRT `GraphicsCaptureItem` for any `CaptureTarget` variant.
@@ -273,6 +329,7 @@ pub fn create_capture_item(
                 item,
                 display_label: label,
                 window_hwnd: None,
+                resolved_target: None,
             })
         }
         CaptureTarget::SpecificWindow {
@@ -280,25 +337,56 @@ pub fn create_capture_item(
             process_name,
             title,
         } => {
-            let hwnd_handle = HWND(*hwnd as *mut _);
-            if !unsafe { IsWindow(Some(hwnd_handle)) }.as_bool() {
-                return Err(CaptureError::TargetClosed);
-            }
+            let stored_handle = HWND(*hwnd as *mut _);
+            // Follow a restarted game: the saved HWND belongs to the previous instance and
+            // Windows may have already recycled it for an unrelated window.
+            let (hwnd_handle, resolved_title) =
+                if window_matches_process(stored_handle, process_name) {
+                    (
+                        stored_handle,
+                        if title.is_empty() {
+                            read_window_title(stored_handle)
+                        } else {
+                            title.clone()
+                        },
+                    )
+                } else {
+                    let Some(found) = find_window_for_process(process_name) else {
+                        return Err(CaptureError::TargetClosed);
+                    };
+                    let replacement = HWND(found.hwnd as *mut _);
+                    tracing::info!(
+                        "Saved window {hwnd:#x} for '{process_name}' is gone; \
+                         re-resolved to {:#x} ('{}')",
+                        found.hwnd,
+                        found.title
+                    );
+                    (replacement, found.title)
+                };
             let item: GraphicsCaptureItem = unsafe { interop.CreateForWindow(hwnd_handle) }
                 .map_err(|err| {
                     CaptureError::InitFailed(format!(
-                        "CreateForWindow({hwnd:#x}, {process_name}) failed: {err}"
+                        "CreateForWindow({:#x}, {process_name}) failed: {err}",
+                        hwnd_handle.0 as isize
                     ))
                 })?;
-            let label = if !title.is_empty() {
-                title.clone()
+            let label = if !resolved_title.is_empty() {
+                resolved_title.clone()
             } else {
                 read_window_title(hwnd_handle)
             };
+            let resolved_target = (hwnd_handle != stored_handle).then(|| {
+                CaptureTarget::SpecificWindow {
+                    hwnd: hwnd_handle.0 as isize,
+                    process_name: process_name.clone(),
+                    title: label.clone(),
+                }
+            });
             Ok(ResolvedCaptureItem {
                 item,
                 display_label: label,
                 window_hwnd: Some(hwnd_handle),
+                resolved_target,
             })
         }
         CaptureTarget::AutoGame => {
@@ -318,6 +406,7 @@ pub fn create_capture_item(
                                 title
                             },
                             window_hwnd: Some(fg),
+                            resolved_target: None,
                         });
                     }
                 }
@@ -341,6 +430,7 @@ pub fn create_capture_item(
                     item,
                     display_label: label,
                     window_hwnd: None,
+                    resolved_target: None,
                 });
             }
 

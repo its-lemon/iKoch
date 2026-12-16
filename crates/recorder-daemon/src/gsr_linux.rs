@@ -460,9 +460,15 @@ fn build_gsr_audio_plan(
         inverse_source(&mix_excluded_names)
     };
 
-    if want_game && want_mic {
+    if want_game {
+        // Track 1 is the complete mix (music excluded when the user asked for it); the mic is
+        // folded in only when it is enabled, matching the Windows mixed stem.
+        let mut mix_track_source = mix_source;
+        if want_mic {
+            mix_track_source.push_str("|default_input");
+        }
         tracks.push((
-            format!("{mix_source}|default_input"),
+            mix_track_source,
             TrackKind::AudioMixed,
             "Mixed Audio".to_string(),
             1.0,
@@ -474,20 +480,15 @@ fn build_gsr_audio_plan(
                 "Game Audio".to_string(),
                 settings.audio.game_volume,
             ));
-            tracks.push((
-                "default_input".to_string(),
-                TrackKind::AudioMic,
-                "Microphone".to_string(),
-                settings.audio.mic_volume,
-            ));
+            if want_mic {
+                tracks.push((
+                    "default_input".to_string(),
+                    TrackKind::AudioMic,
+                    "Microphone".to_string(),
+                    settings.audio.mic_volume,
+                ));
+            }
         }
-    } else if want_game {
-        tracks.push((
-            game_source,
-            TrackKind::AudioGame,
-            "Game Audio".to_string(),
-            settings.audio.game_volume,
-        ));
     } else if want_mic {
         tracks.push((
             "default_input".to_string(),
@@ -495,6 +496,12 @@ fn build_gsr_audio_plan(
             "Microphone".to_string(),
             settings.audio.mic_volume,
         ));
+    }
+
+    if !separate_tracks {
+        // Without stem tracks everything already lives in Track 1; extra `app:` tracks would
+        // duplicate audio and desynchronise the saved track metadata.
+        return tracks;
     }
 
     for (slot_idx, slot) in settings.audio.app_audio_slots.iter().enumerate() {
@@ -1449,7 +1456,21 @@ mod tests {
 
         let plan = build_gsr_audio_plan(&settings, true, true);
         assert_eq!(plan[0].0, "default_output|default_input");
-        assert_eq!(plan[1].0, "app:mpv");
+        assert_eq!(plan.len(), 1, "app stems require separate tracks");
+    }
+
+    #[test]
+    fn audio_plan_keeps_mix_first_when_mic_disabled() {
+        let mut settings = AppSettings::default();
+        settings.audio.game_enabled = true;
+        settings.audio.mic_enabled = false;
+        settings.audio.separate_tracks = true;
+
+        let plan = build_gsr_audio_plan(&settings, true, true);
+        assert_eq!(plan[0].0, "default_output");
+        assert_eq!(plan[0].1, TrackKind::AudioMixed);
+        assert_eq!(plan[1].0, "default_output");
+        assert_eq!(plan[1].1, TrackKind::AudioGame);
     }
 
     #[test]

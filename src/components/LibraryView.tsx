@@ -334,9 +334,13 @@ export function LibraryView({
   useEffect(() => {
     if (thumbQueueRunningRef.current) return;
     let cancelled = false;
-    const missing = clips.filter(
-      (c) => !c.thumbnail_path && !attemptedThumbsRef.current.has(c.file_path)
-    );
+    // Only queue clips that are actually mounted; generating thumbnails for an entire
+    // large library on open was causing the Linux UI lag.
+    const missing = clips
+      .slice(0, visibleCount)
+      .filter(
+        (c) => !c.thumbnail_path && !attemptedThumbsRef.current.has(c.file_path)
+      );
     if (missing.length === 0) return;
 
     thumbQueueRunningRef.current = true;
@@ -377,7 +381,7 @@ export function LibraryView({
     return () => {
       cancelled = true;
     };
-  }, [clips, thumbQueueTick]);
+  }, [clips, thumbQueueTick, visibleCount]);
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();

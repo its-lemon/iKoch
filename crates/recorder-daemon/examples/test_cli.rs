@@ -272,6 +272,9 @@ fn run_encode_loop(
             CaptureOutputEvent::RecoverableWarning(msg) => {
                 warn!("Capture warning: {msg}");
             }
+            CaptureOutputEvent::TargetLost { reason } => {
+                warn!("Capture target lost: {reason}");
+            }
             CaptureOutputEvent::Nv12Frame(frame) => {
                 if frame.source_epoch != active_epoch {
                     continue;

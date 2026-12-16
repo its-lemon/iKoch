@@ -12,7 +12,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, info, warn};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -27,6 +27,25 @@ pub enum HotkeyAction {
     AddBookmark,
     ToggleMicMute,
     TogglePrivacyMode,
+}
+
+/// A hotkey press stamped when the backend received it.
+///
+/// The daemon can block for minutes while writing a large replay clip; presses that
+/// were queued during that time must not fire afterwards as duplicate saves.
+#[derive(Debug, Clone, Copy)]
+pub struct HotkeyPress {
+    pub action: HotkeyAction,
+    pub at: Instant,
+}
+
+impl HotkeyPress {
+    fn now(action: HotkeyAction) -> Self {
+        Self {
+            action,
+            at: Instant::now(),
+        }
+    }
 }
 
 enum HotkeyControl {
@@ -64,7 +83,7 @@ impl GlobalHotkeyService {
     /// Starts the global hotkey Win32 message-pump thread and registers `initial` bindings.
     pub fn start(
         initial: HotkeySettings,
-        action_tx: Sender<HotkeyAction>,
+        action_tx: Sender<HotkeyPress>,
     ) -> Result<Self, String> {
         let (cmd_tx, cmd_rx) = bounded::<HotkeyControl>(16);
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -110,7 +129,7 @@ impl Drop for GlobalHotkeyService {
 fn run_hotkey_loop(
     initial: HotkeySettings,
     cmd_rx: Receiver<HotkeyControl>,
-    action_tx: Sender<HotkeyAction>,
+    action_tx: Sender<HotkeyPress>,
     stop_flag: Arc<AtomicBool>,
 ) {
     #[cfg(target_os = "linux")]
@@ -188,7 +207,7 @@ fn run_hotkey_loop(
             if evt.state == HotKeyState::Pressed {
                 if let Some((_, action)) = registered.get(&evt.id) {
                     debug!("Global hotkey triggered: {:?}", action);
-                    let _ = action_tx.try_send(*action);
+                    let _ = action_tx.try_send(HotkeyPress::now(*action));
                 }
             }
         }
@@ -220,7 +239,7 @@ fn run_hotkey_loop(
 #[cfg(target_os = "linux")]
 fn spawn_linux_portal_shortcuts(
     initial: &HotkeySettings,
-    action_tx: Sender<HotkeyAction>,
+    action_tx: Sender<HotkeyPress>,
     stop_flag: Arc<AtomicBool>,
     portal_active: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
@@ -290,7 +309,7 @@ fn spawn_linux_portal_shortcuts(
                                 _ => None,
                             };
                             if let Some(act) = action {
-                                let _ = action_tx.try_send(act);
+                                let _ = action_tx.try_send(HotkeyPress::now(act));
                             }
                         }
                         _ = tokio::time::sleep(Duration::from_millis(100)) => {}
@@ -357,7 +376,7 @@ fn parse_evdev_binding(raw: &str) -> Option<EvdevBinding> {
 #[cfg(target_os = "linux")]
 fn spawn_linux_evdev_fallback(
     initial: &HotkeySettings,
-    action_tx: Sender<HotkeyAction>,
+    action_tx: Sender<HotkeyPress>,
     stop_flag: Arc<AtomicBool>,
     portal_active: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
@@ -468,7 +487,7 @@ fn spawn_linux_evdev_fallback(
                                         && b.shift == shift
                                         && b.alt == alt
                                     {
-                                        let _ = action_tx.try_send(*act);
+                                        let _ = action_tx.try_send(HotkeyPress::now(*act));
                                     }
                                 }
                             }

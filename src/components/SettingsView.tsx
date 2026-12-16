@@ -3557,6 +3557,17 @@ export function SettingsView({
                       }))
                   )}
                 </div>
+                {isLinux && (
+                  <div className="rounded-xl bg-white/[0.03] p-3 text-[11px] leading-relaxed text-slate-400 ring-1 ring-white/[0.06]">
+                    <div className="mb-1 font-semibold text-slate-300">
+                      {t.settings.hotkeysLinuxTitle}
+                    </div>
+                    <p>{t.settings.hotkeysLinuxHint}</p>
+                    <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-2 font-mono text-[10px] text-slate-300">{`niri: Mod+Shift+S { spawn "ikoch" "--save-clip"; }
+Hyprland: bind = SUPER SHIFT, S, exec, ikoch --save-clip
+Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
+                  </div>
+                )}
               </section>
 
               {/* Editor Heavy Cache Control Section */}
