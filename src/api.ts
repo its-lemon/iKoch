@@ -51,6 +51,10 @@ export function initMediaServerBaseUrl(): Promise<string | null> {
 
 void initMediaServerBaseUrl();
 
+export function hasMediaServerBaseUrl(): boolean {
+  return cachedMediaServerBaseUrl !== null;
+}
+
 export function toAssetUrl(
   filePath: string,
   cacheBuster?: string | number

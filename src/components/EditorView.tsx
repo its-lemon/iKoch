@@ -15,7 +15,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { api, initMediaServerBaseUrl, toMediaUrl } from "../api";
+import {
+  api,
+  hasMediaServerBaseUrl,
+  initMediaServerBaseUrl,
+  toMediaUrl,
+} from "../api";
 
 const IS_LINUX =
   typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
@@ -150,12 +155,15 @@ export function EditorView({
 
   const [prepared, setPrepared] = useState<PreparedEditorMedia | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
-  const [mediaUrlReady, setMediaUrlReady] = useState(!IS_LINUX);
+  const [mediaUrlReady, setMediaUrlReady] = useState(
+    !IS_LINUX || hasMediaServerBaseUrl()
+  );
   const [stemsReady, setStemsReady] = useState(false);
   const stemsReadyRef = useRef(false);
   stemsReadyRef.current = stemsReady;
   const videoAudioFallbackRef = useRef(false);
   const stallGuardRef = useRef({ lastTime: 0, since: 0, stalled: false });
+  const recoverAttemptsRef = useRef(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -300,6 +308,7 @@ export function EditorView({
   useEffect(() => {
     cleanupStemAudio();
     videoAudioFallbackRef.current = false;
+    recoverAttemptsRef.current = 0;
     setPrepared(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -513,42 +522,7 @@ export function EditorView({
     }
   }, [clip?.id, clip?.file_path, mediaReloadNonce, isReplacing]);
 
-  // Smoothly update timeline playhead via requestAnimationFrame while playing.
-  // Also acts as an A/V stall watchdog: if the video frame stops advancing
-  // while the element reports "playing" (decoder/buffer stall), pause the
-  // stem audio so sound never runs ahead of a frozen picture.
-  useEffect(() => {
-    if (!isPlaying) return;
-    const guard = stallGuardRef.current;
-    guard.lastTime = videoRef.current?.currentTime ?? 0;
-    guard.since = performance.now();
-    guard.stalled = false;
-    let rafId = 0;
-    const tick = () => {
-      const vid = videoRef.current;
-      if (vid && !vid.paused) {
-        setCurrentTime(vid.currentTime);
-        const now = performance.now();
-        if (Math.abs(vid.currentTime - guard.lastTime) > 0.02) {
-          guard.lastTime = vid.currentTime;
-          guard.since = now;
-          if (guard.stalled) {
-            guard.stalled = false;
-            void syncPlayAllStems(vid.currentTime, vid.playbackRate);
-          }
-        } else if (!guard.stalled && now - guard.since > 1200) {
-          guard.stalled = true;
-          pauseAllStems();
-        }
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [isPlaying, mediaReloadNonce]);
-
+  // Seek the video and every stem to the same position.
   const seekAll = useCallback(
     (sec: number) => {
       const clamped = Math.min(Math.max(0, sec), durationSec);
@@ -557,7 +531,13 @@ export function EditorView({
         videoRef.current.currentTime = clamped;
       }
       for (const node of stemNodesRef.current.values()) {
-        node.audio.currentTime = clamped;
+        if (node.audio.readyState < HTMLMediaElement.HAVE_METADATA) continue;
+        try {
+          node.audio.currentTime = clamped;
+        } catch {
+          // Seek on a still-loading stem throws InvalidStateError; ignore it,
+          // the next timeupdate re-syncs the audio.
+        }
       }
     },
     [durationSec]
@@ -615,6 +595,85 @@ export function EditorView({
     []
   );
 
+  // Reload the <video> element at the current position. WebKitGTK can wedge the
+  // loopback HTTP pipeline mid-playback (frozen frame, later `play()` rejecting
+  // with AbortError); a reload is the only reliable way to revive it.
+  const kickVideoPipeline = useCallback(async () => {
+    const vid = videoRef.current;
+    if (!vid || !vid.getAttribute("src")) return;
+    const lastPos =
+      Number.isFinite(vid.duration) && vid.duration > 0
+        ? Math.max(0, vid.duration - 0.2)
+        : Number.POSITIVE_INFINITY;
+    const pos = Math.min(Math.max(0, vid.currentTime), lastPos);
+    try {
+      vid.load();
+    } catch {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        vid.removeEventListener("loadedmetadata", done);
+        vid.removeEventListener("canplay", done);
+        resolve();
+      };
+      vid.addEventListener("loadedmetadata", done);
+      vid.addEventListener("canplay", done);
+      window.setTimeout(done, 2500);
+    });
+    try {
+      vid.currentTime = pos;
+      await vid.play();
+    } catch {
+      return;
+    }
+    await syncPlayAllStems(vid.currentTime, vid.playbackRate);
+    setIsPlaying(true);
+  }, [syncPlayAllStems]);
+
+  // Playhead RAF loop + A/V stall watchdog: if the picture stops advancing while
+  // the element reports "playing" (decoder/buffer stall), pause the stem audio so
+  // sound never runs ahead of a frozen frame, then try to revive the pipeline.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const guard = stallGuardRef.current;
+    guard.lastTime = videoRef.current?.currentTime ?? 0;
+    guard.since = performance.now();
+    guard.stalled = false;
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        setCurrentTime(vid.currentTime);
+        const now = performance.now();
+        if (Math.abs(vid.currentTime - guard.lastTime) > 0.02) {
+          guard.lastTime = vid.currentTime;
+          guard.since = now;
+          if (guard.stalled) {
+            guard.stalled = false;
+            void syncPlayAllStems(vid.currentTime, vid.playbackRate);
+          }
+        } else if (!guard.stalled && now - guard.since > 1200) {
+          guard.stalled = true;
+          guard.since = now;
+          pauseAllStems();
+          if (recoverAttemptsRef.current < 6) {
+            recoverAttemptsRef.current += 1;
+            void kickVideoPipeline();
+          }
+        }
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, mediaReloadNonce, kickVideoPipeline, pauseAllStems, syncPlayAllStems]);
+
   const togglePlay = useCallback(async () => {
     const vid = videoRef.current;
     if (!vid) return;
@@ -643,6 +702,13 @@ export function EditorView({
         await syncPlayAllStems(vid.currentTime, playbackSpeed);
         setIsPlaying(true);
       } catch (err) {
+        // WebKitGTK aborts play() while the pipeline is settling after a
+        // seek/load, or after it wedged on the loopback HTTP stream. Recover
+        // quietly instead of showing a scary playback error.
+        if ((err as DOMException)?.name === "AbortError") {
+          void kickVideoPipeline();
+          return;
+        }
         onNotify(t.editor.playErrorTitle, String(err), "error");
       }
     } else {
@@ -651,6 +717,7 @@ export function EditorView({
       setIsPlaying(false);
     }
   }, [
+    kickVideoPipeline,
     onNotify,
     pauseAllStems,
     playbackSpeed,
@@ -793,11 +860,16 @@ export function EditorView({
     ) {
       vid.muted = true;
       for (const node of stemNodesRef.current.values()) {
-        if (
-          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-          Math.abs(node.audio.currentTime - t) > 0.45
-        ) {
-          node.audio.currentTime = t;
+        const stem = node.audio;
+        if (stem.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) continue;
+        if (Math.abs(stem.currentTime - t) > 0.45) {
+          stem.currentTime = t;
+        }
+        // `waiting`/`stalled` pause the stems and no later `playing` event is
+        // guaranteed, which used to leave the editor silent. While the picture
+        // keeps advancing, make sure every stem is actually running.
+        if (stem.paused) {
+          void stem.play().catch(() => {});
         }
       }
     }
@@ -1315,6 +1387,25 @@ export function EditorView({
                       return;
                     }
                     const err = e.currentTarget.error;
+                    // Aborted/network failures come from the loopback HTTP
+                    // server dropping the stream; revive instead of dying.
+                    if (
+                      (err?.code === 1 || err?.code === 2) &&
+                      recoverAttemptsRef.current < 6
+                    ) {
+                      recoverAttemptsRef.current += 1;
+                      setIsPlaying(false);
+                      pauseAllStems();
+                      console.warn(
+                        "Editor <video> stream dropped, reloading:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      window.setTimeout(() => {
+                        void kickVideoPipeline();
+                      }, 400);
+                      return;
+                    }
                     const codec =
                       prepared?.probed.video_codec?.trim() || "";
                     const msg = err
