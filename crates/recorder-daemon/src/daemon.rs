@@ -340,6 +340,7 @@ fn run_video_encode_loop(
             CaptureOutputEvent::RecoverableWarning(msg) => {
                 let _ = pipe_tx.try_send(PipelineMsg::Warning(PipelineComponent::Capture, msg));
             }
+            #[cfg(windows)]
             CaptureOutputEvent::TargetLost { reason } => {
                 let _ = pipe_tx.try_send(PipelineMsg::TargetLost(reason));
             }
