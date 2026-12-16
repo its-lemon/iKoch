@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
@@ -297,7 +297,9 @@ export function App() {
       switch (payload.event) {
         case "state_changed": {
           const { event: _ev, ...snap } = payload;
-          setDaemon(snap);
+          // Buffer/status snapshots arrive about once a second; keeping them out of the
+          // urgent render path stops the library grid from stuttering while scrolling.
+          startTransition(() => setDaemon(snap));
           break;
         }
         case "clip_saved": {

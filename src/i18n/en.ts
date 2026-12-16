@@ -248,6 +248,8 @@ export const en: Translations = {
     copiedCtrlVTitle: "Copied to clipboard (Ctrl+V)",
     copyErrorTitle: "Clipboard Copy Error",
     playErrorTitle: "Playback Error",
+    playErrorCodecHint:
+      "WebKitGTK cannot decode this codec. Install GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav), then restart iKoch.",
     cannotSplitTitle: "Cannot split here",
     cannotSplitMsg:
       "Move playhead inside an active segment (at least 0.15s from edges).",

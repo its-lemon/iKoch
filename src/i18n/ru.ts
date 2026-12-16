@@ -254,6 +254,8 @@ export const ru = {
     copiedCtrlVTitle: "Файл скопирован в буфер (Ctrl+V)",
     copyErrorTitle: "Ошибка копирования",
     playErrorTitle: "Ошибка воспроизведения",
+    playErrorCodecHint:
+      "WebKitGTK не может декодировать этот кодек. Установите GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav) и перезапустите iKoch.",
     cannotSplitTitle: "Нельзя разрезать здесь",
     cannotSplitMsg:
       "Переместите курсор внутрь активного сегмента (минимум 0.15с от краёв).",

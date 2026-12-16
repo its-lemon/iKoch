@@ -171,16 +171,12 @@ fn run_hotkey_loop(
         }
     };
 
-    // The evdev listener is a fallback only: it must never run alongside the portal,
-    // otherwise a single physical key press delivers two SaveClip actions.
+    // The evdev listener runs alongside the portal: some portals accept `BindShortcuts`
+    // but never deliver `Activated`, which left Wayland sessions without working hotkeys.
+    // Duplicate deliveries are dropped by the 500 ms debounce and the replay-save cooldown.
     #[cfg(target_os = "linux")]
     let _evdev_guard = if is_wayland || manager.is_none() {
-        spawn_linux_evdev_fallback(
-            &initial,
-            action_tx.clone(),
-            Arc::clone(&stop_flag),
-            Arc::clone(&portal_active),
-        )
+        spawn_linux_evdev_fallback(&initial, action_tx.clone(), Arc::clone(&stop_flag))
     } else {
         None
     };
@@ -378,7 +374,6 @@ fn spawn_linux_evdev_fallback(
     initial: &HotkeySettings,
     action_tx: Sender<HotkeyPress>,
     stop_flag: Arc<AtomicBool>,
-    portal_active: Arc<AtomicBool>,
 ) -> Option<JoinHandle<()>> {
     use std::fs::{self, OpenOptions};
     use std::io::Read;
@@ -411,18 +406,9 @@ fn spawn_linux_evdev_fallback(
     thread::Builder::new()
         .name("ikoch-linux-evdev-hotkeys".to_string())
         .spawn(move || {
-            // Let the GlobalShortcuts portal bind first. When it becomes active the evdev
-            // listener stays idle, so one physical key press can never be delivered twice.
-            let grace_deadline = std::time::Instant::now() + Duration::from_millis(2500);
-            while !stop_flag.load(Ordering::Relaxed)
-                && !portal_active.load(Ordering::SeqCst)
-                && std::time::Instant::now() < grace_deadline
-            {
-                thread::sleep(Duration::from_millis(50));
-            }
-            if portal_active.load(Ordering::SeqCst) {
-                info!("Linux evdev hotkey fallback idle (GlobalShortcuts portal is active)");
-            }
+            // Give the portal a moment to register; evdev still listens afterwards because
+            // a portal that never emits `Activated` must not disable the fallback.
+            thread::sleep(Duration::from_millis(500));
             let Ok(entries) = fs::read_dir("/dev/input") else {
                 return;
             };
@@ -478,9 +464,6 @@ fn spawn_linux_evdev_fallback(
                             KEY_LEFTSHIFT | KEY_RIGHTSHIFT => shift = pressed,
                             KEY_LEFTALT | KEY_RIGHTALT => alt = pressed,
                             _ if value == 1 => {
-                                if portal_active.load(Ordering::SeqCst) {
-                                    continue;
-                                }
                                 for (b, act) in &bindings {
                                     if b.code == code
                                         && b.ctrl == ctrl

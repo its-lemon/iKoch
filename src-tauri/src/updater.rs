@@ -28,7 +28,21 @@ fn curl_command() -> Command {
     }
     #[cfg(not(windows))]
     {
-        Command::new("curl")
+        let mut cmd = Command::new("curl");
+        // The AppImage exports LD_LIBRARY_PATH with bundled libraries. A system `curl`
+        // inheriting it loads the bundled libcurl/nghttp2 and dies with a symbol lookup
+        // error, so the update check must run with the system loader paths only.
+        for var in [
+            "LD_LIBRARY_PATH",
+            "LD_PRELOAD",
+            "LD_AUDIT",
+            "GDK_PIXBUF_MODULE_FILE",
+            "GSETTINGS_SCHEMA_DIR",
+            "GIO_MODULE_DIR",
+        ] {
+            cmd.env_remove(var);
+        }
+        cmd
     }
 }
 const GITHUB_LATEST_RELEASE_URL: &str =

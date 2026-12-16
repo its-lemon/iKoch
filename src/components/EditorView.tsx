@@ -1299,9 +1299,18 @@ export function EditorView({
                       msg,
                       e.currentTarget.src
                     );
+                    const codecHint =
+                      err?.code === 4 &&
+                      navigator.userAgent.includes("Linux")
+                        ? ` — ${t.editor.playErrorCodecHint}`
+                        : "";
                     setIsPlaying(false);
                     pauseAllStems();
-                    onNotify(t.editor.playErrorTitle, msg, "error");
+                    onNotify(
+                      t.editor.playErrorTitle,
+                      `${msg}${codecHint}`,
+                      "error"
+                    );
                   }}
                   onEnded={() => {
                     setIsPlaying(false);

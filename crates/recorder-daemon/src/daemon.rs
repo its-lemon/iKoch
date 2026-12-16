@@ -2015,7 +2015,7 @@ fn run_coordinator_loop(
 
     let detector_tick = tick(Duration::from_millis(250));
     #[cfg(target_os = "linux")]
-    let snapshot_interval = Duration::from_millis(750);
+    let snapshot_interval = Duration::from_millis(1500);
     #[cfg(not(target_os = "linux"))]
     let snapshot_interval = Duration::from_millis(250);
     let mut last_snapshot_publish = Instant::now();
