@@ -12,6 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -109,6 +110,11 @@ fn handle_connection(
         return;
     };
     let mut reader = BufReader::new(cloned);
+    // A seek abandons the previous response mid-body. Without a timeout the
+    // writer thread would sit blocked in `write_all` forever holding the file
+    // open; a stalled connection must not accumulate.
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -263,6 +269,8 @@ fn handle_connection(
                         ErrorKind::BrokenPipe
                             | ErrorKind::ConnectionReset
                             | ErrorKind::ConnectionAborted
+                            | ErrorKind::WouldBlock
+                            | ErrorKind::TimedOut
                     ) {
                         warn!("Linux media server write error: {err}");
                     }

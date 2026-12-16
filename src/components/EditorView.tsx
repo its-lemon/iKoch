@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -167,6 +168,7 @@ export function EditorView({
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const isFullscreenRef = useRef(false);
   const [masterVolume, setMasterVolume] = useState(1);
   const [currentTime, setCurrentTime] = useState(0);
   const [durationSec, setDurationSec] = useState(1);
@@ -200,25 +202,63 @@ export function EditorView({
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      isFullscreenRef.current = active;
+      setIsFullscreen(active);
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  const toggleFullscreen = useCallback(async () => {
-    const el = playerWrapperRef.current;
-    if (!el) return;
+  // WebKitGTK often rejects the DOM Fullscreen API inside the webview, so the
+  // button used to do nothing on Linux. Fall back to making the Tauri window
+  // fullscreen and lifting the player over the app chrome.
+  const setWindowFullscreen = useCallback(async (on: boolean) => {
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await el.requestFullscreen();
-      }
+      await getCurrentWindow().setFullscreen(on);
     } catch {
-      // Ignore fullscreen denial
+      // Permission denied / unsupported: the CSS overlay still fills the window.
     }
   }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const next = !isFullscreenRef.current;
+    isFullscreenRef.current = next;
+    setIsFullscreen(next);
+    const el = playerWrapperRef.current;
+    if (next) {
+      if (!document.fullscreenElement && el?.requestFullscreen) {
+        try {
+          await el.requestFullscreen();
+        } catch {
+          // Fall through to window fullscreen below.
+        }
+      }
+      if (!document.fullscreenElement) {
+        await setWindowFullscreen(true);
+      }
+    } else {
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          // Ignore fullscreen exit failure.
+        }
+      }
+      await setWindowFullscreen(false);
+    }
+  }, [setWindowFullscreen]);
+
+  // Leaving the editor must not strand the window in fullscreen.
+  useEffect(() => {
+    if (!isFullscreen) return;
+    return () => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      void setWindowFullscreen(false);
+    };
+  }, [isFullscreen, setWindowFullscreen]);
 
   const currentSnapshot = useCallback(
     (): EditHistoryState => ({
@@ -811,7 +851,10 @@ export function EditorView({
 
       if (e.altKey) return;
 
-      if (e.code === "Space") {
+      if (e.code === "Escape" && isFullscreenRef.current) {
+        e.preventDefault();
+        void toggleFullscreen();
+      } else if (e.code === "Space") {
         e.preventDefault();
         void togglePlay();
       } else if (e.code === "KeyF") {
@@ -1284,10 +1327,10 @@ export function EditorView({
           {/* Borderless Cinema Player Wrapper + Single Unified Bottom HUD Bar */}
           <div
             ref={playerWrapperRef}
-            className={`group relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black ${
+            className={`group flex min-h-0 flex-1 flex-col overflow-hidden bg-black ${
               isFullscreen
-                ? "h-screen w-screen rounded-none"
-                : "rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.06]"
+                ? "fixed inset-0 z-50 h-screen w-screen rounded-none"
+                : "relative rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] ring-1 ring-white/[0.06]"
             }`}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
