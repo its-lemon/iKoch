@@ -1230,7 +1230,7 @@ export function EditorView({
                       ? undefined
                       : toMediaUrl(clip.file_path)
                   }
-                  muted={stemsReady}
+                  muted={stemsReady && !videoAudioFallbackRef.current}
                   onPlay={() => {
                     setIsPlaying(true);
                     if (videoRef.current) {
@@ -1259,16 +1259,30 @@ export function EditorView({
                     }
                   }}
                   onSeeked={() => {
-                    if (videoRef.current) {
-                      const tPos = videoRef.current.currentTime;
-                      for (const node of stemNodesRef.current.values()) {
-                        if (
-                          node.audio.readyState >=
-                          HTMLMediaElement.HAVE_CURRENT_DATA
-                        ) {
-                          node.audio.currentTime = tPos;
-                        }
+                    const vid = videoRef.current;
+                    if (!vid) return;
+                    const tPos = vid.currentTime;
+                    for (const node of stemNodesRef.current.values()) {
+                      if (
+                        node.audio.readyState >=
+                        HTMLMediaElement.HAVE_CURRENT_DATA
+                      ) {
+                        node.audio.currentTime = tPos;
                       }
+                    }
+                    // Seeking fires `waiting` (which pauses the stems) but not always
+                    // `playing`, so a scrub could leave the picture running silently.
+                    if (!vid.paused) {
+                      void syncPlayAllStems(tPos, vid.playbackRate);
+                    }
+                  }}
+                  onCanPlay={() => {
+                    const vid = videoRef.current;
+                    if (vid && !vid.paused) {
+                      void syncPlayAllStems(
+                        vid.currentTime,
+                        vid.playbackRate
+                      );
                     }
                   }}
                   onRateChange={() => {
