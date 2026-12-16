@@ -150,6 +150,7 @@ export function EditorView({
 
   const [prepared, setPrepared] = useState<PreparedEditorMedia | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
+  const [mediaUrlReady, setMediaUrlReady] = useState(!IS_LINUX);
   const [stemsReady, setStemsReady] = useState(false);
   const stemsReadyRef = useRef(false);
   stemsReadyRef.current = stemsReady;
@@ -325,6 +326,11 @@ export function EditorView({
     setLoadingMedia(true);
 
     const mediaServerReady = initMediaServerBaseUrl();
+    mediaServerReady.then((url) => {
+      // Linux plays through the loopback server; rendering <video> with asset:// first
+      // makes WebKitGTK raise code=4/NotSupportedError before the URL is known.
+      if (url && !cancelled) setMediaUrlReady(true);
+    });
     api
       .prepareEditorMedia(clip.file_path, 180)
       .then(async (res) => {
@@ -1219,7 +1225,11 @@ export function EditorView({
                   ref={videoRef}
                   preload={IS_LINUX ? "metadata" : "auto"}
                   playsInline
-                  src={toMediaUrl(clip.file_path)}
+                  src={
+                    IS_LINUX && !mediaUrlReady
+                      ? undefined
+                      : toMediaUrl(clip.file_path)
+                  }
                   muted={stemsReady}
                   onPlay={() => {
                     setIsPlaying(true);
@@ -1291,8 +1301,12 @@ export function EditorView({
                       return;
                     }
                     const err = e.currentTarget.error;
+                    const codec =
+                      prepared?.probed.video_codec?.trim() || "";
                     const msg = err
-                      ? `code=${err.code}${err.message ? `: ${err.message}` : ""}`
+                      ? `code=${err.code}${codec ? ` (${codec})` : ""}${
+                          err.message ? `: ${err.message}` : ""
+                        }`
                       : "Unknown media error";
                     console.error(
                       "Editor <video> error:",
