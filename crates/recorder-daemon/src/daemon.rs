@@ -427,6 +427,9 @@ struct DaemonRuntime {
     pending_video_restart: bool,
     replay_target_lost: bool,
     last_replay_save_completed_at: Option<Instant>,
+    /// Set when F9 arrived before the replay buffer had a keyframe/headers; the
+    /// daemon keeps retrying on its 250 ms tick instead of asking for a re-press.
+    pending_replay_save: Option<Instant>,
     current_width: u32,
     current_height: u32,
     audio_mixed_present: bool,
@@ -831,10 +834,10 @@ impl DaemonRuntime {
         info!("Added bookmark '{}' at {:.2}s", clean_label, timestamp_sec);
     }
 
-    fn save_replay_clip_internal(&mut self) {
+    fn save_replay_clip_internal(&mut self) -> bool {
         if self.privacy_mode {
             warn!("Ignored SaveReplayClip while Privacy Mode is active");
-            return;
+            return false;
         }
         // Two triggers (hotkey + tray, or a duplicate key press queued behind a long save)
         // must not create two nearly identical multi-gigabyte files.
@@ -844,7 +847,7 @@ impl DaemonRuntime {
             .is_some_and(|at| at.elapsed() < SAVE_COOLDOWN)
         {
             info!("Ignored duplicate replay save request inside the 5s cooldown");
-            return;
+            return false;
         }
         if self.replay_target_lost {
             warn!("Ignored SaveReplayClip: capture target disappeared and buffer was cleared");
@@ -865,7 +868,7 @@ impl DaemonRuntime {
                         .to_string()
                 },
             });
-            return;
+            return false;
         }
         let (game_name, title_base, exe_name) = self.current_game_labels();
         let path = build_output_mp4_path(&self.settings.storage.output_dir, &game_name, "clip");
@@ -918,6 +921,7 @@ impl DaemonRuntime {
                             .evt_tx
                             .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
                         self.last_replay_save_completed_at = Some(Instant::now());
+                        self.pending_replay_save = None;
                         self.enforce_storage_quota();
                         if self.settings.replay_buffer.reset_buffer_on_clip {
                             if let Some(gsr) = self.gsr.as_mut() {
@@ -925,13 +929,16 @@ impl DaemonRuntime {
                             }
                             self.publish_state_snapshot();
                         }
+                        return true;
                     }
                     Err(err) => {
                         warn!("gpu-screen-recorder SaveReplayClip failed: {err}");
+                        self.defer_replay_save();
+                        return false;
                     }
                 }
             }
-            return;
+            return false;
         }
 
         match self.router.save_replay_clip(&path) {
@@ -1035,6 +1042,7 @@ impl DaemonRuntime {
                     .evt_tx
                     .try_send(RecorderEvent::ClipSaved(Box::new(meta)));
                 self.last_replay_save_completed_at = Some(Instant::now());
+                self.pending_replay_save = None;
                 if self.settings.replay_buffer.reset_buffer_on_clip {
                     self.router.clear_replay_buffer();
                     if let Some(cap) = self.video_capture.as_ref() {
@@ -1044,12 +1052,13 @@ impl DaemonRuntime {
                     info!("Replay RAM buffer cleared after clip save (reset_buffer_on_clip=true)");
                 }
                 self.enforce_storage_quota();
+                true
             }
             Err(err) => {
                 warn!("SaveReplayClip failed: {err}");
                 let is_en = self.settings.language == AppLanguage::En;
-                let (title, message) = if self.video_capture.is_none() {
-                    if is_en {
+                if self.video_capture.is_none() {
+                    let (title, message) = if is_en {
                         (
                             "Buffer Is Empty".to_string(),
                             "Launch a game or pick a monitor from the top bar".to_string(),
@@ -1059,24 +1068,67 @@ impl DaemonRuntime {
                             "Буфер ещё пуст".to_string(),
                             "Запустите игру или выберите экран в списке сверху".to_string(),
                         )
-                    }
-                } else if is_en {
-                    (
-                        "Buffer Priming".to_string(),
-                        "Wait 1–2 seconds and press F9 again".to_string(),
-                    )
-                } else {
-                    (
-                        "Буфер ещё наполняется".to_string(),
-                        "Подождите 1–2 секунды и нажмите F9 снова".to_string(),
-                    )
-                };
-                let _ = self.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
-                    kind: ToastKind::Warning,
-                    title,
-                    message,
-                });
+                    };
+                    let _ = self.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
+                        kind: ToastKind::Warning,
+                        title,
+                        message,
+                    });
+                    return false;
+                }
+                // Capture is running but the ring buffer has no keyframe/headers yet
+                // (the first seconds after start, or right after a buffer reset). Keep
+                // the request queued so one F9 press still saves the clip.
+                self.defer_replay_save();
+                false
             }
+        }
+    }
+
+    /// Keeps a clip-save request alive while the replay buffer is still priming.
+    fn defer_replay_save(&mut self) {
+        if self.pending_replay_save.is_none() {
+            self.pending_replay_save = Some(Instant::now());
+            info!("Replay buffer is still priming, keeping the clip save request queued");
+        }
+    }
+
+    /// Called from the 250 ms daemon tick: retries a queued clip save until the
+    /// buffer is ready, and gives up with a toast after a few seconds.
+    fn service_pending_replay_save(&mut self) {
+        let Some(requested_at) = self.pending_replay_save else {
+            return;
+        };
+        if self.privacy_mode {
+            self.pending_replay_save = None;
+            return;
+        }
+        if requested_at.elapsed() > Duration::from_secs(5) {
+            self.pending_replay_save = None;
+            warn!("Replay buffer did not fill within 5s, dropping the queued clip save");
+            let is_en = self.settings.language == AppLanguage::En;
+            let (title, message) = if is_en {
+                (
+                    "Clip Not Saved".to_string(),
+                    "The replay buffer is still empty. Check the capture target and that replay buffering is enabled."
+                        .to_string(),
+                )
+            } else {
+                (
+                    "Клип не сохранён".to_string(),
+                    "Буфер повтора всё ещё пуст. Проверьте цель захвата и что буферизация включена."
+                        .to_string(),
+                )
+            };
+            let _ = self.evt_tx.try_send(RecorderEvent::ShowOverlayToast {
+                kind: ToastKind::Warning,
+                title,
+                message,
+            });
+            return;
+        }
+        if self.save_replay_clip_internal() {
+            info!("Queued replay save finished after the buffer primed");
         }
     }
 
@@ -1667,7 +1719,9 @@ impl DaemonRuntime {
                 self.buffering_requested = false;
                 self.reconcile_capture_state();
             }
-            RecorderCommand::SaveReplayClip => self.save_replay_clip_internal(),
+            RecorderCommand::SaveReplayClip => {
+                self.save_replay_clip_internal();
+            }
             RecorderCommand::StartSession => self.start_session_internal(),
             RecorderCommand::StopSession => self.stop_session_internal(),
             RecorderCommand::ToggleSession => {
@@ -1982,6 +2036,7 @@ fn run_coordinator_loop(
         pending_video_restart: false,
         replay_target_lost: false,
         last_replay_save_completed_at: None,
+        pending_replay_save: None,
         current_width: 1920,
         current_height: 1080,
         audio_mixed_present: false,
@@ -2084,6 +2139,7 @@ fn run_coordinator_loop(
                 if let Some(a) = &rt.audio {
                     a.poll_idle_app_slots();
                 }
+                rt.service_pending_replay_save();
                 #[cfg(target_os = "linux")]
                 {
                     let (crash_msg, portal_fallback) = if let Some(gsr) = rt.gsr.as_mut() {
