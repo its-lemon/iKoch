@@ -4,7 +4,9 @@
 //! (`SIGUSR1` to save replay) and session recording (`SIGINT` to finalize), while `iKoch` manages
 //! `Clips/` / `Sessions/` output paths, `.json` sidecar metadata, hotkeys, and storage quotas.
 
-use core_types::{AudioTrackMetadata, CaptureTarget, RateControlMode, TrackKind, VideoCodec};
+use core_types::{
+    AudioTrackMetadata, CaptureTarget, RateControlMode, ResolutionPreset, TrackKind, VideoCodec,
+};
 use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::fs;
@@ -590,13 +592,25 @@ fn build_gsr_common_args_full(
         18_001..=35_000 => "very_high",
         _ => "ultra",
     };
+    // gpu-screen-recorder only accepts a numeric bitrate in CBR mode; its VBR mode picks from
+    // fixed quality presets and ignores the requested kbps (e.g. 8 Mbps -> "high" ~20 Mbps).
+    // Use CBR with the exact target bitrate for both CBR and VBR so the selected bitrate in
+    // settings matches the saved clip's bitrate. CQP keeps its quality-preset mapping.
     let (bm, q) = match settings.video.rate_control {
-        RateControlMode::Cbr => (
+        RateControlMode::Cbr | RateControlMode::Vbr => (
             "cbr",
             settings.video.bitrate_kbps.clamp(1000, 150_000).to_string(),
         ),
         RateControlMode::Cqp => ("qp", quality.to_string()),
-        RateControlMode::Vbr => ("vbr", quality.to_string()),
+    };
+    // `-s` is an output resolution limit (no upscaling, aspect preserved); 0x0 = native.
+    let resolution_arg = match settings.video.resolution {
+        ResolutionPreset::Native => "0x0".to_string(),
+        ResolutionPreset::P1080 => "1920x1080".to_string(),
+        ResolutionPreset::P720 => "1280x720".to_string(),
+        ResolutionPreset::Custom { width, height } => {
+            format!("{}x{}", width.max(2) & !1, height.max(2) & !1)
+        }
     };
 
     let window_arg = if force_portal {
@@ -610,6 +624,8 @@ fn build_gsr_common_args_full(
         window_arg.clone(),
         "-f".to_string(),
         settings.video.fps.clamp(15, 240).to_string(),
+        "-s".to_string(),
+        resolution_arg,
         "-c".to_string(),
         "mp4".to_string(),
         "-k".to_string(),
@@ -1213,15 +1229,16 @@ mod tests {
         assert!(cbr_args.windows(2).any(|w| w == ["-a", "default_output"]));
         assert!(!cbr_args.iter().any(|a| a.contains("default_input")));
 
+        // VBR maps to CBR with the exact bitrate: gsr's VBR ignores numeric kbps.
         settings.video.rate_control = RateControlMode::Vbr;
         let vbr_med = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
-        assert!(vbr_med.windows(2).any(|w| w == ["-bm", "vbr"]));
-        assert!(vbr_med.windows(2).any(|w| w == ["-q", "medium"]));
+        assert!(vbr_med.windows(2).any(|w| w == ["-bm", "cbr"]));
+        assert!(vbr_med.windows(2).any(|w| w == ["-q", "5000"]));
 
         settings.video.bitrate_kbps = 15_000;
         let vbr_high = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
-        assert!(vbr_high.windows(2).any(|w| w == ["-bm", "vbr"]));
-        assert!(vbr_high.windows(2).any(|w| w == ["-q", "high"]));
+        assert!(vbr_high.windows(2).any(|w| w == ["-bm", "cbr"]));
+        assert!(vbr_high.windows(2).any(|w| w == ["-q", "15000"]));
 
         settings.video.rate_control = RateControlMode::Cqp;
         let cqp_high = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
@@ -1258,6 +1275,29 @@ mod tests {
                 "-a",
                 "app-inverse:discord|app-inverse:spotify|app-inverse:vesktop"
             ]));
+    }
+
+    #[test]
+    fn gsr_args_apply_selected_resolution_limit() {
+        let mut settings = AppSettings::default();
+        let target = monitor_target("DP-1");
+        let resolution_arg = |s: &AppSettings| {
+            let args = build_gsr_common_args_with_audio(false, &target, s, false, false);
+            args.windows(2)
+                .find(|w| w[0] == "-s")
+                .map(|w| w[1].clone())
+        };
+        // Default is 1080p -> explicitly limited so 2K/4K monitors are downscaled.
+        assert_eq!(resolution_arg(&settings).as_deref(), Some("1920x1080"));
+        settings.video.resolution = ResolutionPreset::P720;
+        assert_eq!(resolution_arg(&settings).as_deref(), Some("1280x720"));
+        settings.video.resolution = ResolutionPreset::Native;
+        assert_eq!(resolution_arg(&settings).as_deref(), Some("0x0"));
+        settings.video.resolution = ResolutionPreset::Custom {
+            width: 2561,
+            height: 1439,
+        };
+        assert_eq!(resolution_arg(&settings).as_deref(), Some("2560x1438"));
     }
 
     fn monitor_target(id: &str) -> CaptureTarget {

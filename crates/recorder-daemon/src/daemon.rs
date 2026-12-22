@@ -1590,6 +1590,7 @@ impl DaemonRuntime {
                 || new_settings.video.codec != self.settings.video.codec
                 || new_settings.video.bitrate_kbps != self.settings.video.bitrate_kbps
                 || new_settings.video.rate_control != self.settings.video.rate_control
+                || new_settings.video.resolution != self.settings.video.resolution
                 || new_settings.replay_buffer.duration_secs
                     != self.settings.replay_buffer.duration_secs
                 || new_settings.replay_buffer.reset_buffer_on_clip
