@@ -48,6 +48,16 @@ pub fn cleanup_temp_dir(temp_dir: &Path) -> (usize, u64) {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.to_ascii_lowercase().ends_with(".json.tmp"))
             {
+                // Only remove stale staging files: a fresh `.json.tmp` may belong to a
+                // concurrent `save_clip_metadata` write that is about to rename it.
+                let is_stale = fs::metadata(&p)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+                    .is_some_and(|age| age >= std::time::Duration::from_secs(300));
+                if !is_stale {
+                    continue;
+                }
                 let sz = file_len_or_zero(&p);
                 if fs::remove_file(&p).is_ok() {
                     removed_files += 1;
@@ -1026,10 +1036,14 @@ mod tests {
         assert!(ClipMetadata::sidecar_path_for(&mp4).exists());
         assert!(ClipMetadata::thumbnail_path_for(&mp4).exists());
 
+        let fresh_tmp = ikoch_sidecars_dir().join(format!("fresh_{}.json.tmp", Uuid::new_v4()));
+        fs::write(&fresh_tmp, b"{}").map_err(|e| e.to_string())?;
         let (removed, freed) = cleanup_temp_dir(&sys_tmp);
         assert!(removed >= 1 && freed >= 6);
         assert!(sys_tmp.exists());
         assert_eq!(fs::read_dir(&sys_tmp).map_err(|e| e.to_string())?.count(), 0);
+        assert!(fresh_tmp.exists(), "fresh .json.tmp staging file must survive cleanup");
+        let _ = fs::remove_file(&fresh_tmp);
 
         let _ = fs::remove_file(ClipMetadata::sidecar_path_for(&mp4));
         let _ = fs::remove_file(ClipMetadata::thumbnail_path_for(&mp4));
