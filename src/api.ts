@@ -8,7 +8,9 @@ import type {
   ClipMetadata,
   DaemonStateSnapshot,
   DiscordCompressRequest,
+  DiscordPreset,
   EditorCacheStats,
+  ExportSizeEstimate,
   FrameScreenshotRequest,
   GalleryFilter,
   MonitorInfo,
@@ -168,6 +170,14 @@ export const api = {
 
   compressClipForDiscord: (req: DiscordCompressRequest, durationSec: number) =>
     invoke<string>("compress_clip_for_discord", { req, durationSec }),
+
+  estimateDiscordExportSize: (args: {
+    preset: DiscordPreset;
+    durationSec: number;
+    width: number;
+    height: number;
+    hasAudio: boolean;
+  }) => invoke<ExportSizeEstimate>("estimate_discord_export_size", args),
 
   exportAdvancedClip: (req: AdvancedExportRequest) =>
     invoke<string>("export_advanced_clip", { req }),

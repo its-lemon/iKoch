@@ -29,6 +29,7 @@ import type {
   AppSettings,
   ClipMetadata,
   DiscordPreset,
+  ExportSizeEstimate,
   PreparedEditorMedia,
   SegmentRange,
   TrackKind,
@@ -193,6 +194,8 @@ export function EditorView({
     "mb10" | "mb50" | "custom_mb"
   >("mb10");
   const [customDiscordMb, setCustomDiscordMb] = useState(25);
+  const [exportEstimate, setExportEstimate] =
+    useState<ExportSizeEstimate | null>(null);
 
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [busyElapsedSec, setBusyElapsedSec] = useState(0);
@@ -922,17 +925,60 @@ export function EditorView({
     return { preset: "custom_mb", size_mb: Math.max(1, customDiscordMb) };
   }, [discordPresetKind, customDiscordMb]);
 
-  const estimatedDiscordBitrateKbps = useMemo(() => {
-    const mb =
-      discordPresetKind === "mb10"
-        ? 10
-        : discordPresetKind === "mb50"
-          ? 50
-          : Math.max(1, customDiscordMb);
-    const safeBytes = mb * 1024 * 1024 * 0.97;
-    const totalKbps = (safeBytes * 8) / totalKeptDurationSec / 1000;
-    return Math.max(100, Math.floor(totalKbps - 128));
-  }, [discordPresetKind, customDiscordMb, totalKeptDurationSec]);
+  const hasAudioForExport = useMemo(() => {
+    if (!prepared || prepared.probed.audio_streams.length === 0) return false;
+    if (trackMix.length === 0) return true;
+    return trackMix.some(
+      (tr) =>
+        !tr.muted &&
+        Math.min(5, Math.max(0, tr.volume * masterVolume)) > 0.001
+    );
+  }, [prepared, trackMix, masterVolume]);
+
+  useEffect(() => {
+    if (!clip) {
+      setExportEstimate(null);
+      return;
+    }
+    const width = prepared?.probed.width || clip.width || 0;
+    const height = prepared?.probed.height || clip.height || 0;
+    if (width <= 0 || height <= 0) {
+      setExportEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api
+        .estimateDiscordExportSize({
+          preset: activeDiscordPreset,
+          durationSec: totalKeptDurationSec,
+          width,
+          height,
+          hasAudio: hasAudioForExport,
+        })
+        .then((est) => {
+          if (!cancelled) setExportEstimate(est);
+        })
+        .catch(() => {
+          if (!cancelled) setExportEstimate(null);
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    clip?.id,
+    clip?.width,
+    clip?.height,
+    prepared?.probed.width,
+    prepared?.probed.height,
+    prepared?.probed.audio_streams.length,
+    activeDiscordPreset,
+    totalKeptDurationSec,
+    hasAudioForExport,
+  ]);
 
   const liveLevelForTrack = (kind: TrackKind, volume: number, muted: boolean) => {
     if (muted || !prepared) return 0;
@@ -1754,7 +1800,9 @@ export function EditorView({
                   {t.editor.forDiscord}
                 </span>
                 <span className="font-mono text-[10px] text-slate-400">
-                  ~{estimatedDiscordBitrateKbps} kbps
+                  {exportEstimate
+                    ? `≈ ${formatBytes(exportEstimate.estimated_bytes, lang)} · ${exportEstimate.width}×${exportEstimate.height}`
+                    : "—"}
                 </span>
               </div>
 
@@ -1798,6 +1846,14 @@ export function EditorView({
                   <span className="text-xs text-slate-400">
                     {t.editor.mbLimit}
                   </span>
+                </div>
+              )}
+
+              {exportEstimate?.downscaled && (
+                <div className="rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[10px] leading-snug text-slate-400">
+                  {t.editor.autoDownscaleNote(
+                    `${exportEstimate.width}×${exportEstimate.height}`
+                  )}
                 </div>
               )}
 

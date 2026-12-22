@@ -176,6 +176,7 @@ pub fn run() {
             commands::replace_clip_fast_trim,
             commands::compress_clip_for_discord,
             commands::export_advanced_clip,
+            commands::estimate_discord_export_size,
             commands::replace_clip_advanced,
             commands::copy_clip_to_clipboard,
             commands::send_to_discord_webhook,

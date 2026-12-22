@@ -21,12 +21,12 @@ pub use events::{
     RecorderEvent, SoundNotificationKind, ToastKind, TrayIndicatorState,
 };
 pub use metadata::{
-    ikoch_cache_root_dir, ikoch_logs_dir, ikoch_sidecars_dir, ikoch_temp_dir,
-    ikoch_thumbnails_dir,
-    AdvancedExportRequest, AspectRatioPreset, AudioTrackMetadata, ClipMetadata,
-    DiscordCompressRequest, DiscordPreset, EditorCacheStats, FrameScreenshotRequest,
-    GalleryFilter, MarkerSource, RecordingKind, SegmentRange, SessionMarker, TextOverlaySpec,
-    TrackMixSpec, TrimAudioExportMode, TrimRequest,
+    choose_scaled_resolution, estimate_limited_export, ikoch_cache_root_dir, ikoch_logs_dir,
+    ikoch_sidecars_dir, ikoch_temp_dir, ikoch_thumbnails_dir, AdvancedExportRequest,
+    AspectRatioPreset, AudioTrackMetadata, ClipMetadata, DiscordCompressRequest, DiscordPreset,
+    EditorCacheStats, ExportSizeEstimate, FrameScreenshotRequest, GalleryFilter, MarkerSource,
+    RecordingKind, SegmentRange, SessionMarker, TextOverlaySpec, TrackMixSpec,
+    TrimAudioExportMode, TrimRequest, EXPORT_RESOLUTION_LADDER, MIN_VIDEO_BITRATE_KBPS,
 };
 pub use packet::{
     AudioStreamHeader, GpuFrameDescriptor, MediaPacket, PixelFormat, StreamHeaders, TrackKind,
@@ -86,6 +86,38 @@ mod tests {
         let impossible =
             DiscordCompressRequest::calculate_target_video_bitrate_kbps(target_bytes, 3600.0, 192);
         assert!(impossible.is_none());
+    }
+
+    #[test]
+    fn size_budget_lowers_resolution_without_upscaling() {
+        // 1080p source: plenty of bitrate keeps the original frame size.
+        assert_eq!(choose_scaled_resolution(1920, 1080, 4_000), (1920, 1080));
+        // 1.8 Mbps cannot carry 1080p -> 720p.
+        assert_eq!(choose_scaled_resolution(1920, 1080, 1_800), (1280, 720));
+        // 500 kbps -> 360p (480p needs 900).
+        assert_eq!(choose_scaled_resolution(1920, 1080, 500), (640, 360));
+        // Portrait keeps its orientation; 720p source is never upscaled.
+        assert_eq!(choose_scaled_resolution(1080, 1920, 1_800), (720, 1280));
+        assert_eq!(choose_scaled_resolution(1280, 720, 2_500), (1280, 720));
+        // Tiny budgets fall back to the lowest tier with even dimensions.
+        let (w, h) = choose_scaled_resolution(1920, 1080, 120);
+        assert_eq!((w, h), (428, 240));
+    }
+
+    #[test]
+    fn limited_export_estimate_stays_within_budget_and_reports_downscale() {
+        let target_bytes = DiscordPreset::Mb10.target_bytes();
+        let est = estimate_limited_export(target_bytes, 120.0, 1920, 1080, 128);
+        assert!(est.downscaled, "10 MiB over 2 minutes must lower resolution");
+        assert_eq!((est.width, est.height), (640, 360));
+        assert_eq!(est.estimated_bytes, est.estimated_bytes.min(target_bytes));
+        assert!(est.estimated_bytes > target_bytes * 9 / 10);
+
+        // Short 30 s clip at 10 MiB keeps 1080p and fits the target budget.
+        let short = estimate_limited_export(target_bytes, 30.0, 1920, 1080, 128);
+        assert!(!short.downscaled);
+        assert_eq!((short.width, short.height), (1920, 1080));
+        assert!(short.estimated_bytes <= target_bytes);
     }
 
     #[test]

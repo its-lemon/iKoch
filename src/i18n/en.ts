@@ -217,6 +217,8 @@ export const en: Translations = {
     preset50Mb: "50 MB",
     presetCustom: "Custom",
     mbLimit: "MB limit",
+    autoDownscaleNote: (res: string) =>
+      `Resolution lowered to ${res} to fit the size limit`,
     compressDiscordBtn: "Compress for Discord",
     copySourceCtrlV: "Copy source file (Ctrl+V)",
     renderAndFormats: "Render & Formats",

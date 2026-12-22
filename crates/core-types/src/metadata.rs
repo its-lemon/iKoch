@@ -301,6 +301,112 @@ impl DiscordCompressRequest {
     }
 }
 
+/// Floor used when a size budget is too small for the regular formula; keeps the encode
+/// bounded instead of falling back to an unbounded quality-mode encode.
+pub const MIN_VIDEO_BITRATE_KBPS: u32 = 100;
+
+/// Resolution tiers used when a size budget cannot afford the source resolution:
+/// `(short side height, minimum comfortable video kbps)` for H.264.
+pub const EXPORT_RESOLUTION_LADDER: [(u32, u32); 5] = [
+    (1080, 2_500),
+    (720, 1_200),
+    (480, 600),
+    (360, 350),
+    (240, 200),
+];
+
+fn even_round(value: f64) -> u32 {
+    let rounded = value.round().max(2.0) as u32;
+    if rounded % 2 == 0 {
+        rounded
+    } else {
+        rounded + 1
+    }
+}
+
+/// Picks the output frame size for a bitrate-limited export.
+///
+/// Returns the source size when `video_kbps` can comfortably carry it, otherwise the largest
+/// ladder tier that fits the bitrate while preserving orientation and aspect ratio. Never
+/// upscales.
+#[must_use]
+pub fn choose_scaled_resolution(src_width: u32, src_height: u32, video_kbps: u32) -> (u32, u32) {
+    if src_width == 0 || src_height == 0 {
+        return (src_width, src_height);
+    }
+    let short_side = src_width.min(src_height);
+    let mut target_short = None;
+    for (tier_short, min_kbps) in EXPORT_RESOLUTION_LADDER {
+        if tier_short > short_side {
+            continue;
+        }
+        if video_kbps >= min_kbps {
+            target_short = Some(tier_short);
+            break;
+        }
+    }
+    let target_short = target_short.unwrap_or(240);
+    if target_short >= short_side {
+        return (src_width, src_height);
+    }
+    let scale = f64::from(target_short) / f64::from(short_side);
+    if src_width >= src_height {
+        let long = even_round(f64::from(src_width) * scale);
+        (long.max(2), target_short)
+    } else {
+        let long = even_round(f64::from(src_height) * scale);
+        (target_short, long.max(2))
+    }
+}
+
+/// Preview of what a size-limited export will produce (shown before exporting).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportSizeEstimate {
+    /// Configured size budget in bytes (already includes the container-overhead margin).
+    pub target_bytes: u64,
+    /// Estimated final file size in bytes.
+    pub estimated_bytes: u64,
+    pub video_kbps: u32,
+    pub audio_kbps: u32,
+    pub width: u32,
+    pub height: u32,
+    /// True when the resolution had to be lowered to stay within the size budget.
+    pub downscaled: bool,
+}
+
+/// Estimates bitrates, frame size and final byte size for a size-limited export.
+#[must_use]
+pub fn estimate_limited_export(
+    target_bytes: u64,
+    duration_sec: f64,
+    src_width: u32,
+    src_height: u32,
+    audio_kbps: u32,
+) -> ExportSizeEstimate {
+    let video_kbps = DiscordCompressRequest::calculate_target_video_bitrate_kbps(
+        target_bytes,
+        duration_sec,
+        audio_kbps,
+    )
+    .unwrap_or(MIN_VIDEO_BITRATE_KBPS);
+    let (width, height) = choose_scaled_resolution(src_width, src_height, video_kbps);
+    let estimated_bytes = if duration_sec.is_finite() && duration_sec > 0.0 {
+        let total_kbps = f64::from(video_kbps) + f64::from(audio_kbps);
+        (total_kbps * 1_000.0 / 8.0 * duration_sec) as u64
+    } else {
+        0
+    };
+    ExportSizeEstimate {
+        target_bytes,
+        estimated_bytes,
+        video_kbps,
+        audio_kbps,
+        width,
+        height,
+        downscaled: src_width > 0 && src_height > 0 && (width, height) != (src_width, src_height),
+    }
+}
+
 /// Inclusive `[start_sec, end_sec]` time span used for multi-segment Split & Cut editing.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SegmentRange {

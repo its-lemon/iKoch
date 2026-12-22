@@ -5,9 +5,10 @@
 use crate::webhook::send_file_to_discord_webhook;
 use chrono::Utc;
 use core_types::{
-    AdvancedExportRequest, AspectRatioPreset, AudioTrackMetadata, ClipMetadata,
-    DiscordCompressRequest, FrameScreenshotRequest, RecordingKind, SegmentRange, TextOverlaySpec,
-    TrackKind, TrackMixSpec, TrimAudioExportMode, TrimRequest, VideoCodec,
+    choose_scaled_resolution, AdvancedExportRequest, AspectRatioPreset, AudioTrackMetadata,
+    ClipMetadata, DiscordCompressRequest, FrameScreenshotRequest, RecordingKind, SegmentRange,
+    TextOverlaySpec, TrackKind, TrackMixSpec, TrimAudioExportMode, TrimRequest, VideoCodec,
+    MIN_VIDEO_BITRATE_KBPS,
 };
 use recorder_daemon::{load_clip_metadata, save_clip_metadata};
 use serde::{Deserialize, Serialize};
@@ -1159,6 +1160,28 @@ pub fn build_advanced_filter_graph(
         resolve_active_audio_mix(&req.track_mix, &probed.audio_streams);
     let has_audio = !req.export_gif && !active_audio.is_empty();
 
+    // Size-limited exports (Discord presets / custom MB cap): when the target bitrate cannot
+    // carry the source resolution, drop to a lower resolution tier instead of encoding mush.
+    let downscale_target: Option<(u32, u32)> = if req.export_gif {
+        None
+    } else {
+        req.discord_preset.and_then(|preset| {
+            let audio_kbps = if has_audio { 128 } else { 0 };
+            let kbps = DiscordCompressRequest::calculate_target_video_bitrate_kbps(
+                preset.target_bytes(),
+                out_duration_sec,
+                audio_kbps,
+            )
+            .unwrap_or(MIN_VIDEO_BITRATE_KBPS);
+            let (w, h) = choose_scaled_resolution(probed.width, probed.height, kbps);
+            if probed.width > 0 && probed.height > 0 && (w, h) != (probed.width, probed.height) {
+                Some((w, h))
+            } else {
+                None
+            }
+        })
+    };
+
     let mut parts: Vec<String> = Vec::new();
 
     // 1. Mix source audio channels if present & not exporting GIF.
@@ -1289,6 +1312,13 @@ pub fn build_advanced_filter_graph(
         ));
     }
 
+    let video_src = if let Some((sw, sh)) = downscale_target {
+        parts.push(format!("[vaspect]scale={sw}:{sh}:flags=bicubic[vscaled]"));
+        "[vscaled]"
+    } else {
+        "[vaspect]"
+    };
+
     if req.export_gif {
         let pre = if v_post_ops.is_empty() {
             String::new()
@@ -1296,13 +1326,13 @@ pub fn build_advanced_filter_graph(
             format!("{},", v_post_ops.join(","))
         };
         parts.push(format!(
-            "[vaspect]{pre}fps=15,scale=640:-2:flags=lanczos,split[gs0][gs1];\
+            "{video_src}{pre}fps=15,scale=640:-2:flags=lanczos,split[gs0][gs1];\
              [gs0]palettegen[gp];[gs1][gp]paletteuse[vout]"
         ));
     } else if v_post_ops.is_empty() {
-        parts.push("[vaspect]null[vout]".to_string());
+        parts.push(format!("{video_src}null[vout]"));
     } else {
-        parts.push(format!("[vaspect]{}[vout]", v_post_ops.join(",")));
+        parts.push(format!("{video_src}{}[vout]", v_post_ops.join(",")));
     }
 
     // 5. Audio speed (`atempo` chain) + Audio Fade In / Fade Out.
@@ -1490,12 +1520,13 @@ pub fn run_advanced_export(req: &AdvancedExportRequest) -> Result<PathBuf, Strin
             ));
         }
     } else {
-        let discord_video_kbps = req.discord_preset.and_then(|preset| {
+        let discord_video_kbps = req.discord_preset.map(|preset| {
             DiscordCompressRequest::calculate_target_video_bitrate_kbps(
                 preset.target_bytes(),
                 graph.output_duration_sec,
                 if graph.has_audio { 128 } else { 0 },
             )
+            .unwrap_or(MIN_VIDEO_BITRATE_KBPS)
         });
         let audio_bitrate = if req.discord_preset.is_some() {
             "128k"

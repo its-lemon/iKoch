@@ -223,6 +223,8 @@ export const ru = {
     preset50Mb: "50 МБ",
     presetCustom: "Свой",
     mbLimit: "МБ лимит",
+    autoDownscaleNote: (res: string) =>
+      `Разрешение снижено до ${res}, чтобы уложиться в лимит`,
     compressDiscordBtn: "Сжать для Discord",
     copySourceCtrlV: "Копировать исходник (Ctrl+V)",
     renderAndFormats: "Рендер и форматы",

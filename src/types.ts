@@ -448,6 +448,17 @@ export interface DiscordCompressRequest {
   track_mix?: TrackMixSpec[];
 }
 
+/** Preview of a size-limited export: estimated file size, bitrate and resulting resolution. */
+export interface ExportSizeEstimate {
+  target_bytes: number;
+  estimated_bytes: number;
+  video_kbps: number;
+  audio_kbps: number;
+  width: number;
+  height: number;
+  downscaled: boolean;
+}
+
 export interface SegmentRange {
   start_sec: number;
   end_sec: number;

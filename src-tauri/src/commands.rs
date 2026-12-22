@@ -15,10 +15,10 @@ use core_audio::{
 };
 use core_capture::{enumerate_monitors, enumerate_windows};
 use core_types::{
-    ActiveAudioAppInfo, AdvancedExportRequest, AppSettings, AudioDeviceInfo, CaptureTarget,
-    ClipMetadata, DaemonStateSnapshot, DiscordCompressRequest, EditorCacheStats,
-    FrameScreenshotRequest, GalleryFilter, MonitorInfo, RecorderCommand, SoundNotificationKind,
-    TrimRequest, WindowInfo,
+    estimate_limited_export, ActiveAudioAppInfo, AdvancedExportRequest, AppSettings,
+    AudioDeviceInfo, CaptureTarget, ClipMetadata, DaemonStateSnapshot, DiscordCompressRequest,
+    DiscordPreset, EditorCacheStats, ExportSizeEstimate, FrameScreenshotRequest, GalleryFilter,
+    MonitorInfo, RecorderCommand, SoundNotificationKind, TrimRequest, WindowInfo,
 };
 use recorder_daemon::{
     cleanup_temp_dir, list_clip_metadata, load_clip_metadata, measure_editor_cache,
@@ -540,6 +540,26 @@ pub async fn export_advanced_clip(req: AdvancedExportRequest) -> Result<PathBuf,
     tauri::async_runtime::spawn_blocking(move || run_advanced_export(&req))
         .await
         .map_err(|e| format!("Join error: {e}"))?
+}
+
+/// Preview of a size-limited (Discord/custom MB) export: estimated file size, bitrate and the
+/// resolution that will actually be encoded after automatic downscaling.
+#[tauri::command]
+pub fn estimate_discord_export_size(
+    preset: DiscordPreset,
+    duration_sec: f64,
+    width: u32,
+    height: u32,
+    has_audio: bool,
+) -> ExportSizeEstimate {
+    let audio_kbps = if has_audio { 128 } else { 0 };
+    estimate_limited_export(
+        preset.target_bytes(),
+        duration_sec,
+        width,
+        height,
+        audio_kbps,
+    )
 }
 
 #[tauri::command]
