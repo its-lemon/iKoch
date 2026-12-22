@@ -6,7 +6,11 @@ import { EditorView } from "./components/EditorView";
 import { LibraryView, type LibraryPersistedState } from "./components/LibraryView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type AppTab } from "./components/Sidebar";
-import { ToastBanner, type UiToast } from "./components/ToastBanner";
+import {
+  ToastBanner,
+  type UiToast,
+  type UiToastAction,
+} from "./components/ToastBanner";
 import { TopStatusBar } from "./components/TopStatusBar";
 import { getTranslations, I18nProvider } from "./i18n";
 import type {
@@ -146,13 +150,20 @@ export function App() {
     (
       title: string,
       message = "",
-      variant: "success" | "error" | "info" = "info"
+      variant: "success" | "error" | "info" = "info",
+      action?: UiToastAction
     ) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, message, variant }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 4200);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { id, title, message, variant, action },
+      ]);
+      window.setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+        },
+        action ? 9000 : 4200
+      );
     },
     []
   );

@@ -102,7 +102,8 @@ interface LibraryViewProps {
   onNotify: (
     title: string,
     message: string,
-    variant?: "success" | "error" | "info"
+    variant?: "success" | "error" | "info",
+    action?: { label: string; onClick: () => void }
   ) => void;
 }
 
@@ -586,11 +587,24 @@ export function LibraryView({
 
   const handleDelete = async (clip: ClipMetadata) => {
     try {
-      await api.deleteClip(clip.file_path);
+      const trashId = await api.deleteClip(clip.file_path);
       onClipDeleted(clip.file_path);
       setConfirmDeletePath(null);
       setContextMenu(null);
-      onNotify(t.library.deletedTitle, clip.title, "info");
+      onNotify(t.library.deletedTitle, clip.title, "info", {
+        label: t.library.undoDelete,
+        onClick: () => {
+          void (async () => {
+            try {
+              await api.restoreTrashEntry(trashId);
+              await onRefresh();
+              onNotify(t.library.restoredTitle, clip.title, "success");
+            } catch (err) {
+              onNotify(t.library.restoreError, String(err), "error");
+            }
+          })();
+        },
+      });
     } catch (err) {
       onNotify(t.library.deleteError, String(err), "error");
     }

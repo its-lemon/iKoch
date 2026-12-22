@@ -443,33 +443,231 @@ pub fn rename_clip(video_path: String, new_title: String) -> Result<ClipMetadata
     Ok(meta)
 }
 
-#[tauri::command]
-pub fn delete_clip(video_path: String) -> Result<(), String> {
-    let mp4 = PathBuf::from(&video_path);
-    let sidecar = ClipMetadata::sidecar_path_for(&mp4);
-    let legacy_sidecar = ClipMetadata::legacy_sidecar_path_for(&mp4);
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TrashFileEntry {
+    stored_name: String,
+    original_path: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct TrashManifest {
+    created_at_unix: u64,
+    files: Vec<TrashFileEntry>,
+}
+
+const TRASH_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn move_file_with_retry(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create '{}': {e}", parent.display()))?;
+    }
+    let mut last_err = String::new();
+    for attempt in 0..8 {
+        match fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = err.to_string();
+                if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < 7 {
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+    // Cross-device moves (e.g. /tmp tmpfs <-> home disk) fail rename with EXDEV; copy + unlink.
+    fs::copy(src, dst).map_err(|e| {
+        format!(
+            "Failed to move '{}' to '{}': {last_err}; copy fallback: {e}",
+            src.display(),
+            dst.display()
+        )
+    })?;
+    if let Err(e) = fs::remove_file(src) {
+        let _ = fs::remove_file(dst);
+        return Err(format!("Failed to remove '{}': {e}", src.display()));
+    }
+    Ok(())
+}
+
+fn clip_delete_candidates(mp4: &Path) -> Vec<PathBuf> {
+    let sidecar = ClipMetadata::sidecar_path_for(mp4);
+    let legacy_sidecar = ClipMetadata::legacy_sidecar_path_for(mp4);
+    let mut candidates = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !candidates.iter().any(|existing| existing == &p) {
+            candidates.push(p);
+        }
+    };
+    push_unique(mp4.to_path_buf());
+    push_unique(sidecar.clone());
+    push_unique(legacy_sidecar.clone());
+    push_unique(ClipMetadata::thumbnail_path_for(mp4));
+    push_unique(ClipMetadata::legacy_thumbnail_path_for(mp4));
     if let Ok(meta) = load_clip_metadata(&sidecar).or_else(|_| load_clip_metadata(&legacy_sidecar))
     {
         if let Some(t) = meta.thumbnail_path {
-            let _ = fs::remove_file(t);
+            push_unique(t);
         }
         if let Some(w) = meta.waveform_path {
-            let _ = fs::remove_file(w);
+            push_unique(w);
         }
     }
-    for path in [
-        sidecar,
-        legacy_sidecar,
-        ClipMetadata::thumbnail_path_for(&mp4),
-        ClipMetadata::legacy_thumbnail_path_for(&mp4),
-    ] {
-        if path.exists() {
-            let _ = fs::remove_file(path);
+    candidates.retain(|p| p.is_file());
+    candidates
+}
+
+fn cleanup_expired_trash_entries(trash_root: &Path, max_age_secs: u64) {
+    let Ok(entries) = fs::read_dir(trash_root) else {
+        return;
+    };
+    let now = now_unix_secs();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let manifest_path = dir.join("manifest.json");
+        let created = fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<TrashManifest>(&raw).ok())
+            .map(|m| m.created_at_unix);
+        let Some(created) = created else {
+            continue;
+        };
+        if now.saturating_sub(created) > max_age_secs {
+            let _ = fs::remove_dir_all(&dir);
         }
     }
-    if mp4.exists() {
-        fs::remove_file(&mp4).map_err(|e| format!("Failed to delete '{}': {e}", mp4.display()))?;
+}
+
+/// Moves a clip (video, sidecars, thumbnail, waveform) into the app trash folder.
+/// Returns the trash entry id that can later be passed to `restore_clip_files_from_trash`.
+fn move_clip_files_to_trash(video_path: &Path, trash_root: &Path) -> Result<String, String> {
+    let files = clip_delete_candidates(video_path);
+    if files.is_empty() {
+        return Err(format!("Clip file not found: '{}'", video_path.display()));
     }
+    let trash_id = uuid::Uuid::new_v4().to_string();
+    let entry_dir = trash_root.join(&trash_id);
+    fs::create_dir_all(&entry_dir)
+        .map_err(|e| format!("Failed to create trash folder '{}': {e}", entry_dir.display()))?;
+
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files.len());
+    for (idx, src) in files.iter().enumerate() {
+        let dst = entry_dir.join(format!("file_{idx}"));
+        if let Err(err) = move_file_with_retry(src, &dst) {
+            for (orig, stored) in moved.iter().rev() {
+                let _ = move_file_with_retry(stored, orig);
+            }
+            let _ = fs::remove_dir_all(&entry_dir);
+            return Err(err);
+        }
+        moved.push((src.clone(), dst));
+    }
+
+    let manifest = TrashManifest {
+        created_at_unix: now_unix_secs(),
+        files: files
+            .iter()
+            .enumerate()
+            .map(|(idx, original)| TrashFileEntry {
+                stored_name: format!("file_{idx}"),
+                original_path: original.to_string_lossy().into_owned(),
+            })
+            .collect(),
+    };
+    let manifest_json = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize trash manifest: {e}"))?;
+    if let Err(err) = fs::write(entry_dir.join("manifest.json"), manifest_json) {
+        for (orig, stored) in moved.iter().rev() {
+            let _ = move_file_with_retry(stored, orig);
+        }
+        let _ = fs::remove_dir_all(&entry_dir);
+        return Err(format!("Failed to write trash manifest: {err}"));
+    }
+
+    cleanup_expired_trash_entries(trash_root, TRASH_RETENTION_SECS);
+    Ok(trash_id)
+}
+
+fn restore_clip_files_from_trash(trash_root: &Path, trash_id: &str) -> Result<Vec<PathBuf>, String> {
+    if trash_id.is_empty()
+        || !trash_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("Invalid trash entry id".to_string());
+    }
+    let entry_dir = trash_root.join(trash_id);
+    let manifest_path = entry_dir.join("manifest.json");
+    let raw = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Trash entry not found: {e}"))?;
+    let manifest: TrashManifest =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid trash manifest: {e}"))?;
+
+    let mut moves: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(manifest.files.len());
+    for file in &manifest.files {
+        let original = PathBuf::from(&file.original_path);
+        if original.exists() {
+            return Err(format!(
+                "Cannot restore: '{}' already exists",
+                original.display()
+            ));
+        }
+        let stored = entry_dir.join(&file.stored_name);
+        if !stored.is_file() {
+            return Err(format!(
+                "Trash entry is missing '{}'",
+                stored.display()
+            ));
+        }
+        moves.push((stored, original));
+    }
+
+    let mut restored: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(moves.len());
+    for (stored, original) in &moves {
+        if let Err(err) = move_file_with_retry(stored, original) {
+            for (was_stored, was_original) in restored.iter().rev() {
+                let _ = move_file_with_retry(was_original, was_stored);
+            }
+            return Err(err);
+        }
+        restored.push((stored.clone(), original.clone()));
+    }
+    let _ = fs::remove_file(&manifest_path);
+    let _ = fs::remove_dir_all(&entry_dir);
+    Ok(moves.into_iter().map(|(_, original)| original).collect())
+}
+
+/// Moves a clip to the app trash folder instead of deleting it permanently.
+/// Returns a trash id that can be restored via `restore_trash_entry`.
+#[tauri::command]
+pub fn delete_clip(state: State<'_, AppState>, video_path: String) -> Result<String, String> {
+    let trash_root = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("clip_trash");
+    move_clip_files_to_trash(Path::new(&video_path), &trash_root)
+}
+
+/// Restores a clip previously moved to trash by `delete_clip` back to its original paths.
+#[tauri::command]
+pub fn restore_trash_entry(state: State<'_, AppState>, trash_id: String) -> Result<(), String> {
+    let trash_root = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("clip_trash");
+    restore_clip_files_from_trash(&trash_root, &trash_id)?;
     Ok(())
 }
 
@@ -887,4 +1085,51 @@ pub async fn download_and_install_update(
     })
     .await
     .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_move_and_restore_roundtrip() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!(
+            "ikoch_trash_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let clips = base.join("clips");
+        let trash = base.join("trash");
+        fs::create_dir_all(&clips).map_err(|e| e.to_string())?;
+        let mp4 = clips.join("Clip.mp4");
+        let sidecar = ClipMetadata::sidecar_path_for(&mp4);
+        let thumb = ClipMetadata::thumbnail_path_for(&mp4);
+        fs::write(&mp4, b"video").map_err(|e| e.to_string())?;
+        fs::write(&sidecar, b"{}").map_err(|e| e.to_string())?;
+        fs::write(&thumb, b"jpg").map_err(|e| e.to_string())?;
+
+        let id = move_clip_files_to_trash(&mp4, &trash)?;
+        assert!(!mp4.exists());
+        assert!(!sidecar.exists());
+        assert!(!thumb.exists());
+        assert!(trash.join(&id).join("manifest.json").is_file());
+
+        let restored = restore_clip_files_from_trash(&trash, &id)?;
+        assert!(restored.contains(&mp4));
+        assert_eq!(fs::read(&mp4).map_err(|e| e.to_string())?, b"video");
+        assert_eq!(fs::read(&sidecar).map_err(|e| e.to_string())?, b"{}");
+        assert_eq!(fs::read(&thumb).map_err(|e| e.to_string())?, b"jpg");
+        assert!(!trash.join(&id).exists());
+
+        // Path traversal / invalid ids are rejected.
+        assert!(restore_clip_files_from_trash(&trash, "../evil").is_err());
+
+        // Restoring into an occupied path fails without dropping the trash entry.
+        let id2 = move_clip_files_to_trash(&mp4, &trash)?;
+        fs::write(&mp4, b"new").map_err(|e| e.to_string())?;
+        assert!(restore_clip_files_from_trash(&trash, &id2).is_err());
+        assert!(trash.join(&id2).join("manifest.json").is_file());
+
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
 }

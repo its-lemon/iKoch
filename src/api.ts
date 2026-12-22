@@ -142,7 +142,10 @@ export const api = {
     invoke<ClipMetadata>("rename_clip", { videoPath, newTitle }),
 
   deleteClip: (videoPath: string) =>
-    invoke<void>("delete_clip", { videoPath }),
+    invoke<string>("delete_clip", { videoPath }),
+
+  restoreTrashEntry: (trashId: string) =>
+    invoke<void>("restore_trash_entry", { trashId }),
 
   runStorageCleanupNow: () =>
     invoke<[number, number]>("run_storage_cleanup_now"),
