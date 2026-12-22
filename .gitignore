@@ -6,6 +6,3 @@ src-tauri/binaries/*.exe
 *.log
 .DS_Store
 Thumbs.db
-
-.agents/
-skills-lock.json
