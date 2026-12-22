@@ -165,6 +165,9 @@ export const api = {
   fastTrimClip: (req: TrimRequest) =>
     invoke<string>("fast_trim_clip", { req }),
 
+  fastTrimClipCopy: (req: TrimRequest) =>
+    invoke<string>("fast_trim_clip_copy", { req }),
+
   replaceClipFastTrim: (req: TrimRequest) =>
     invoke<ClipMetadata>("replace_clip_fast_trim", { req }),
 
@@ -181,6 +184,9 @@ export const api = {
 
   exportAdvancedClip: (req: AdvancedExportRequest) =>
     invoke<string>("export_advanced_clip", { req }),
+
+  exportAdvancedClipCopy: (req: AdvancedExportRequest) =>
+    invoke<string>("export_advanced_clip_copy", { req }),
 
   replaceClipAdvanced: (req: AdvancedExportRequest) =>
     invoke<ClipMetadata>("replace_clip_advanced", { req }),

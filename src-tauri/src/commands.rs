@@ -4,8 +4,8 @@ use crate::clipboard::copy_file_to_clipboard_cf_hdrop;
 use crate::ffmpeg_editor::{
     capture_frame_png as capture_frame_png_impl, ensure_clip_thumbnail as ensure_clip_thumbnail_impl,
     prepare_editor_media as prepare_editor_media_impl, replace_clip_with_advanced,
-    replace_clip_with_fast_trim, run_advanced_export, run_discord_compress, run_fast_trim,
-    PreparedEditorMedia,
+    replace_clip_with_fast_trim, run_advanced_export, run_advanced_export_copy,
+    run_discord_compress, run_fast_trim, run_fast_trim_copy, PreparedEditorMedia,
 };
 use crate::state::{allow_directory_in_asset_scope, AppState};
 use crate::webhook::send_file_to_discord_webhook;
@@ -525,6 +525,14 @@ pub async fn fast_trim_clip(req: TrimRequest) -> Result<PathBuf, String> {
         .map_err(|e| format!("Join error: {e}"))?
 }
 
+/// Lossless trim saved as `<name>_copy.mp4` next to the original; the source stays untouched.
+#[tauri::command]
+pub async fn fast_trim_clip_copy(req: TrimRequest) -> Result<PathBuf, String> {
+    tauri::async_runtime::spawn_blocking(move || run_fast_trim_copy(&req))
+        .await
+        .map_err(|e| format!("Join error: {e}"))?
+}
+
 #[tauri::command]
 pub async fn compress_clip_for_discord(
     req: DiscordCompressRequest,
@@ -538,6 +546,13 @@ pub async fn compress_clip_for_discord(
 #[tauri::command]
 pub async fn export_advanced_clip(req: AdvancedExportRequest) -> Result<PathBuf, String> {
     tauri::async_runtime::spawn_blocking(move || run_advanced_export(&req))
+        .await
+        .map_err(|e| format!("Join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn export_advanced_clip_copy(req: AdvancedExportRequest) -> Result<PathBuf, String> {
+    tauri::async_runtime::spawn_blocking(move || run_advanced_export_copy(&req))
         .await
         .map_err(|e| format!("Join error: {e}"))?
 }

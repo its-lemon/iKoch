@@ -1860,6 +1860,80 @@ pub fn replace_clip_with_fast_trim(
     finalize_replaced_clip(&req.source_path, &new_path, editor_cache_dir)
 }
 
+/// Strips trailing `_copy` / `_copy_N` markers so repeated copies do not stack suffixes.
+fn strip_copy_suffix(stem: &str) -> &str {
+    let Some(idx) = stem.rfind("_copy") else {
+        return stem;
+    };
+    let tail = &stem[idx + 5..];
+    let is_copy_suffix = tail.is_empty()
+        || tail
+            .strip_prefix('_')
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if is_copy_suffix && idx > 0 {
+        &stem[..idx]
+    } else {
+        stem
+    }
+}
+
+fn next_copy_clip_path(source_mp4: &Path) -> PathBuf {
+    let parent = source_mp4.parent().unwrap_or_else(|| Path::new("."));
+    let raw_stem = source_mp4
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    let base_stem = strip_copy_suffix(raw_stem);
+    let mut candidate = parent.join(format!("{base_stem}_copy.mp4"));
+    let mut counter = 2u32;
+    while candidate.exists() {
+        candidate = parent.join(format!("{base_stem}_copy_{counter}.mp4"));
+        counter += 1;
+    }
+    candidate
+}
+
+/// `mark_edited_sidecar` flags the source clip as edited; for copy exports restore that flag so
+/// the original clip stays marked exactly as before.
+fn restore_source_is_edited(source_mp4: &Path, prev: Option<bool>) {
+    if prev != Some(false) {
+        return;
+    }
+    let src_json = ClipMetadata::sidecar_path_for(source_mp4);
+    if let Ok(mut meta) = load_clip_metadata(&src_json) {
+        meta.is_edited = false;
+        let _ = save_clip_metadata(&meta);
+    }
+}
+
+fn source_is_edited(source_mp4: &Path) -> Option<bool> {
+    let src_json = ClipMetadata::sidecar_path_for(source_mp4);
+    load_clip_metadata(&src_json).ok().map(|m| m.is_edited)
+}
+
+/// Lossless trims `req.source_path` into a sibling `<name>_copy.mp4` next to the original,
+/// keeping the source file untouched. The copy gets its own sidecar and appears in Library.
+pub fn run_fast_trim_copy(req: &TrimRequest) -> Result<PathBuf, String> {
+    let new_path = next_copy_clip_path(&req.source_path);
+    let prev_edited = source_is_edited(&req.source_path);
+    let mut new_req = req.clone();
+    new_req.output_path = new_path;
+    let out = run_fast_trim(&new_req)?;
+    restore_source_is_edited(&req.source_path, prev_edited);
+    Ok(out)
+}
+
+/// Renders `req` into a sibling `<name>_copy.mp4` next to the original, keeping the source intact.
+pub fn run_advanced_export_copy(req: &AdvancedExportRequest) -> Result<PathBuf, String> {
+    let new_path = next_copy_clip_path(&req.source_path);
+    let prev_edited = source_is_edited(&req.source_path);
+    let mut new_req = req.clone();
+    new_req.output_path = new_path;
+    let out = run_advanced_export(&new_req)?;
+    restore_source_is_edited(&req.source_path, prev_edited);
+    Ok(out)
+}
+
 /// Renders `req` into a new unique file and removes `req.source_path`.
 pub fn replace_clip_with_advanced(
     req: &AdvancedExportRequest,
@@ -1889,6 +1963,34 @@ mod tests {
             track_mix: Vec::new(),
             segments,
         }
+    }
+
+    #[test]
+    fn copy_path_stays_next_to_source_and_does_not_stack_suffixes() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("ikoch_copy_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let source = dir.join("Screen_2026-12-22_16-45-12.mp4");
+        assert_eq!(
+            next_copy_clip_path(&source),
+            dir.join("Screen_2026-12-22_16-45-12_copy.mp4")
+        );
+        fs::write(dir.join("Screen_2026-12-22_16-45-12_copy.mp4"), b"x")
+            .map_err(|e| e.to_string())?;
+        assert_eq!(
+            next_copy_clip_path(&source),
+            dir.join("Screen_2026-12-22_16-45-12_copy_2.mp4")
+        );
+        fs::write(dir.join("Screen_2026-12-22_16-45-12_copy_2.mp4"), b"x")
+            .map_err(|e| e.to_string())?;
+        // Copying an existing copy reuses the original base name instead of `_copy_copy`.
+        assert_eq!(
+            next_copy_clip_path(&dir.join("Screen_2026-12-22_16-45-12_copy.mp4")),
+            dir.join("Screen_2026-12-22_16-45-12_copy_3.mp4")
+        );
+        assert_eq!(strip_copy_suffix("clip_copy_3"), "clip");
+        assert_eq!(strip_copy_suffix("clip_copycat"), "clip_copycat");
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

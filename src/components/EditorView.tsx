@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ClipboardCopy,
+  Copy,
   Download,
   Film,
   Loader2,
@@ -1054,7 +1055,8 @@ export function EditorView({
     await new Promise((r) => window.setTimeout(r, 120));
   };
 
-  const handleFastTrim = async (replaceOriginal = false) => {
+  const handleFastTrim = async (mode: "replace" | "new" | "copy") => {
+    const replaceOriginal = mode === "replace";
     const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
     const first = sorted[0];
     const last = sorted[sorted.length - 1];
@@ -1115,13 +1117,20 @@ export function EditorView({
         setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
         setIsReplacing(false);
+      } else if (mode === "copy") {
+        outPath = await api.fastTrimClipCopy(req);
+        await onClipCreatedOrUpdated();
       } else {
         outPath = await api.fastTrimClip(req);
         await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
       onNotify(
-        replaceOriginal ? t.editor.replaceDoneTitle : t.editor.trimDoneTitle,
+        replaceOriginal
+          ? t.editor.replaceDoneTitle
+          : mode === "copy"
+            ? t.editor.copySavedTitle
+            : t.editor.trimDoneTitle,
         outPath,
         "success"
       );
@@ -1188,10 +1197,13 @@ export function EditorView({
     subclip?: boolean;
     withDiscordLimit?: boolean;
     replaceOriginal?: boolean;
+    copyNextToOriginal?: boolean;
   }) => {
     const isGif = Boolean(opts.gif);
     const isSubclip = Boolean(opts.subclip);
     const replaceOriginal = Boolean(opts.replaceOriginal) && !isGif && !isSubclip;
+    const copyNextToOriginal =
+      Boolean(opts.copyNextToOriginal) && !isGif && !isSubclip && !replaceOriginal;
     const suffix = isGif ? "gif" : isSubclip ? "subclip" : "edited";
     const ext = isGif ? "gif" : "mp4";
 
@@ -1246,6 +1258,12 @@ export function EditorView({
         setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
         setIsReplacing(false);
+      } else if (copyNextToOriginal) {
+        outPath = await api.exportAdvancedClipCopy({
+          ...req,
+          output_path: req.output_path,
+        });
+        await onClipCreatedOrUpdated();
       } else {
         outPath = await api.exportAdvancedClip(req);
         await onClipCreatedOrUpdated();
@@ -1258,7 +1276,9 @@ export function EditorView({
             ? t.editor.gifDoneTitle
             : isSubclip
               ? t.editor.subclipDoneTitle
-              : t.editor.exportDoneTitle,
+              : copyNextToOriginal
+                ? t.editor.copySavedTitle
+                : t.editor.exportDoneTitle,
         outPath,
         "success"
       );
@@ -1913,7 +1933,7 @@ export function EditorView({
                 type="button"
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
-                    void handleFastTrim(true);
+                    void handleFastTrim("replace");
                   } else {
                     void handleAdvancedExport({ replaceOriginal: true });
                   }
@@ -1935,7 +1955,7 @@ export function EditorView({
                 type="button"
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
-                    void handleFastTrim(false);
+                    void handleFastTrim("new");
                   } else {
                     void handleAdvancedExport({ replaceOriginal: false });
                   }
@@ -1949,6 +1969,28 @@ export function EditorView({
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-300">
                     {t.editor.saveAsNewDesc}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (saveChoiceModal === "trim") {
+                    void handleFastTrim("copy");
+                  } else {
+                    void handleAdvancedExport({ copyNextToOriginal: true });
+                  }
+                }}
+                className="flex w-full items-start gap-3 rounded-xl bg-white/[0.05] p-3 text-left ring-1 ring-white/[0.1] transition hover:bg-white/[0.1]"
+              >
+                <Copy className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                <div>
+                  <div className="text-xs font-bold text-white">
+                    {t.editor.saveCopyBtn}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    {t.editor.saveCopyDesc}
                   </div>
                 </div>
               </button>
