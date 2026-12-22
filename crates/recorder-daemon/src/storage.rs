@@ -442,7 +442,7 @@ impl StorageQuotaManager {
                     deleted_recordings += 1;
                     deleted_files += files_removed;
                     freed_bytes = freed_bytes.saturating_add(bytes_freed);
-                    total_bytes = total_bytes.saturating_sub(item.total_bytes);
+                    total_bytes = total_bytes.saturating_sub(bytes_freed);
                 }
             } else {
                 kept.push(item);
@@ -463,7 +463,7 @@ impl StorageQuotaManager {
                     deleted_recordings += 1;
                     deleted_files += files_removed;
                     freed_bytes = freed_bytes.saturating_add(bytes_freed);
-                    total_bytes = total_bytes.saturating_sub(item.total_bytes);
+                    total_bytes = total_bytes.saturating_sub(bytes_freed);
                 }
             }
         }
@@ -804,7 +804,7 @@ fn delete_recording_bundle(item: &ManagedRecording) -> (usize, u64) {
     for path in targets {
         if path.exists() {
             let sz = file_len_or_zero(&path);
-            match fs::remove_file(&path) {
+            match remove_file_with_retry(&path) {
                 Ok(()) => {
                     deleted_files += 1;
                     freed = freed.saturating_add(sz);
@@ -814,6 +814,28 @@ fn delete_recording_bundle(item: &ManagedRecording) -> (usize, u64) {
         }
     }
     (deleted_files, freed)
+}
+
+/// Removes a file, retrying briefly: on Windows an antivirus scanner or the search
+/// indexer can hold a short-lived handle right after the file was written, and a single
+/// `remove_file` would then leave the recording on disk while quota accounting already
+/// assumed it was gone.
+fn remove_file_with_retry(path: &Path) -> std::io::Result<()> {
+    let mut last_err = match fs::remove_file(path) {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+    for attempt in 1..=4u64 {
+        if !path.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(attempt * 15));
+        match fs::remove_file(path) {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
 }
 
 #[cfg(test)]
@@ -888,10 +910,22 @@ mod tests {
         let mid_regular = make_dummy_clip(&temp_dir, "mid_regular", 10_000, 5, false, false);
         let newest_regular = make_dummy_clip(&temp_dir, "newest_regular", 10_000, 1, false, false);
 
-        // Enforce 30-day max age AND 35 KB byte limit (~32 KB for protected fav+edited + newest_regular).
+        // Enforce a 30-day max age AND a byte cap that fits exactly the two protected clips
+        // plus the newest regular one, so the only recording that may be evicted for size is
+        // `mid_regular`. Deriving the cap from the real bundle sizes keeps the test independent
+        // of sidecar JSON sizes and of the temp directory path length.
+        let bundle_bytes = |meta: &ClipMetadata| {
+            file_len_or_zero(&ClipMetadata::sidecar_path_for(&meta.file_path))
+                .saturating_add(file_len_or_zero(&meta.file_path))
+        };
+        let limit_bytes = bundle_bytes(&old_fav)
+            .saturating_add(bundle_bytes(&old_edited))
+            .saturating_add(bundle_bytes(&newest_regular))
+            .saturating_add(1);
+
         let report = StorageQuotaManager::enforce_quota_bytes(
             &temp_dir,
-            Some(35_000),
+            Some(limit_bytes),
             Some(30),
             Utc::now(),
         )?;
