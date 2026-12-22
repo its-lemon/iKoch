@@ -585,6 +585,15 @@ export const ru = {
     diskCleanedMsg: (n: number, size: string) =>
       `Удалено файлов: ${n}, освобождено ${size}`,
     diskCleanError: "Ошибка очистки диска",
+    trashRetentionLabel: "Хранить удалённые клипы в корзине (дней, пусто = хранить всегда)",
+    noTrashRetentionPlaceholder: "Хранить всегда",
+    emptyTrashBtn: "Очистить корзину",
+    trashEmptiedTitle: "Корзина очищена",
+    trashEmptiedMsg: (n: number, size: string) =>
+      n > 0
+        ? `Удалено файлов: ${n}, освобождено ${size}`
+        : "Корзина уже пуста",
+    trashEmptyError: "Ошибка очистки корзины",
 
     tips: {
       captureSource:

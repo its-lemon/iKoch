@@ -375,6 +375,7 @@ export function SettingsView({
     metadata_file_count: 0,
   });
   const [clearingCache, setClearingCache] = useState(false);
+  const [emptyingTrash, setEmptyingTrash] = useState(false);
 
   // Live microphone level tester state
   const [micTesting, setMicTesting] = useState(false);
@@ -779,6 +780,22 @@ export function SettingsView({
       );
     } catch (err) {
       onNotify(t.settings.diskCleanError, String(err), "error");
+    }
+  };
+
+  const handleEmptyTrashNow = async () => {
+    setEmptyingTrash(true);
+    try {
+      const [deleted, freed] = await api.emptyClipTrashNow();
+      onNotify(
+        t.settings.trashEmptiedTitle,
+        t.settings.trashEmptiedMsg(deleted, formatBytes(freed, lang)),
+        deleted > 0 ? "success" : "info"
+      );
+    } catch (err) {
+      onNotify(t.settings.trashEmptyError, String(err), "error");
+    } finally {
+      setEmptyingTrash(false);
     }
   };
 
@@ -3913,6 +3930,26 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                         className={fieldCls}
                       />
                     </label>
+
+                    <label className="block text-xs text-slate-300">
+                      {t.settings.trashRetentionLabel}
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder={t.settings.noTrashRetentionPlaceholder}
+                        value={draft.storage.trash_retention_days ?? ""}
+                        onChange={(e) => {
+                          const val = e.target.value
+                            ? Math.max(1, Number(e.target.value))
+                            : null;
+                          updateDebounced((p) => ({
+                            ...p,
+                            storage: { ...p.storage, trash_retention_days: val },
+                          }));
+                        }}
+                        className={fieldCls}
+                      />
+                    </label>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.06] pt-3">
@@ -3929,14 +3966,25 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                       />
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleCleanupNow()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/35 transition hover:bg-amber-500 hover:text-slate-950"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      {t.settings.cleanupDiskBtn}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={emptyingTrash}
+                        onClick={() => void handleEmptyTrashNow()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3.5 py-2 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/35 transition hover:bg-rose-500 hover:text-white disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {t.settings.emptyTrashBtn}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCleanupNow()}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/35 transition hover:bg-amber-500 hover:text-slate-950"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        {t.settings.cleanupDiskBtn}
+                      </button>
+                    </div>
                   </div>
                 </AdvancedAccordion>
               </section>

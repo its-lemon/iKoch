@@ -920,6 +920,8 @@ pub struct StorageSettings {
     pub auto_remux_fmp4: bool,
     pub max_storage_gb: Option<u64>,
     pub max_age_days: Option<u32>,
+    /// Days deleted clips stay in the app trash before being purged (`None` = keep forever).
+    pub trash_retention_days: Option<u32>,
     #[serde(default)]
     pub discord_webhook_url: Option<String>,
     pub editor_cache: EditorCacheSettings,
@@ -933,6 +935,7 @@ impl Default for StorageSettings {
             auto_remux_fmp4: true,
             max_storage_gb: None,
             max_age_days: Some(30),
+            trash_retention_days: Some(7),
             discord_webhook_url: None,
             editor_cache: EditorCacheSettings::default(),
         }

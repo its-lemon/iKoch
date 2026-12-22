@@ -455,7 +455,9 @@ struct TrashManifest {
     files: Vec<TrashFileEntry>,
 }
 
-const TRASH_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
+fn trash_retention_secs(days: u32) -> u64 {
+    u64::from(days) * 24 * 60 * 60
+}
 
 fn now_unix_secs() -> u64 {
     std::time::SystemTime::now()
@@ -524,11 +526,41 @@ fn clip_delete_candidates(mp4: &Path) -> Vec<PathBuf> {
     candidates
 }
 
-fn cleanup_expired_trash_entries(trash_root: &Path, max_age_secs: u64) {
+fn path_stats(path: &Path) -> (usize, u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    if meta.is_file() {
+        return (1, meta.len());
+    }
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let (n, b) = path_stats(&entry.path());
+            files += n;
+            bytes = bytes.saturating_add(b);
+        }
+    }
+    (files, bytes)
+}
+
+/// Purges trash entries older than `retention_days` (`None` keeps them forever).
+/// Returns `(deleted_file_count, freed_bytes)`.
+fn cleanup_expired_trash_entries(
+    trash_root: &Path,
+    retention_days: Option<u32>,
+) -> (usize, u64) {
+    let Some(days) = retention_days else {
+        return (0, 0);
+    };
+    let max_age_secs = trash_retention_secs(days);
     let Ok(entries) = fs::read_dir(trash_root) else {
-        return;
+        return (0, 0);
     };
     let now = now_unix_secs();
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
     for entry in entries.flatten() {
         let dir = entry.path();
         if !dir.is_dir() {
@@ -543,14 +575,57 @@ fn cleanup_expired_trash_entries(trash_root: &Path, max_age_secs: u64) {
             continue;
         };
         if now.saturating_sub(created) > max_age_secs {
-            let _ = fs::remove_dir_all(&dir);
+            let (files, bytes) = path_stats(&dir);
+            if fs::remove_dir_all(&dir).is_ok() {
+                removed_files += files;
+                freed_bytes = freed_bytes.saturating_add(bytes);
+            }
         }
     }
+    (removed_files, freed_bytes)
+}
+
+/// Permanently removes every entry inside the app trash folder.
+/// Returns `(deleted_file_count, freed_bytes)`.
+fn clear_trash_entries(trash_root: &Path) -> (usize, u64) {
+    let Ok(entries) = fs::read_dir(trash_root) else {
+        return (0, 0);
+    };
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let (files, bytes) = path_stats(&path);
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(&path).is_ok()
+        } else {
+            fs::remove_file(&path).is_ok()
+        };
+        if removed {
+            removed_files += files;
+            freed_bytes = freed_bytes.saturating_add(bytes);
+        }
+    }
+    (removed_files, freed_bytes)
+}
+
+/// Permanently deletes expired trash entries according to the user's retention setting.
+pub(crate) fn cleanup_expired_clip_trash(
+    storage: &core_types::StorageSettings,
+) -> (usize, u64) {
+    cleanup_expired_trash_entries(
+        &core_types::ikoch_clip_trash_dir(),
+        storage.trash_retention_days,
+    )
 }
 
 /// Moves a clip (video, sidecars, thumbnail, waveform) into the app trash folder.
 /// Returns the trash entry id that can later be passed to `restore_clip_files_from_trash`.
-fn move_clip_files_to_trash(video_path: &Path, trash_root: &Path) -> Result<String, String> {
+fn move_clip_files_to_trash(
+    video_path: &Path,
+    trash_root: &Path,
+    retention_days: Option<u32>,
+) -> Result<String, String> {
     let files = clip_delete_candidates(video_path);
     if files.is_empty() {
         return Err(format!("Clip file not found: '{}'", video_path.display()));
@@ -594,7 +669,7 @@ fn move_clip_files_to_trash(video_path: &Path, trash_root: &Path) -> Result<Stri
         return Err(format!("Failed to write trash manifest: {err}"));
     }
 
-    cleanup_expired_trash_entries(trash_root, TRASH_RETENTION_SECS);
+    let _ = cleanup_expired_trash_entries(trash_root, retention_days);
     Ok(trash_id)
 }
 
@@ -651,24 +726,23 @@ fn restore_clip_files_from_trash(trash_root: &Path, trash_id: &str) -> Result<Ve
 /// Returns a trash id that can be restored via `restore_trash_entry`.
 #[tauri::command]
 pub fn delete_clip(state: State<'_, AppState>, video_path: String) -> Result<String, String> {
-    let trash_root = state
-        .current_settings()
-        .storage
-        .temp_dir
-        .join("clip_trash");
-    move_clip_files_to_trash(Path::new(&video_path), &trash_root)
+    let retention = state.current_settings().storage.trash_retention_days;
+    let trash_root = core_types::ikoch_clip_trash_dir();
+    move_clip_files_to_trash(Path::new(&video_path), &trash_root, retention)
 }
 
 /// Restores a clip previously moved to trash by `delete_clip` back to its original paths.
 #[tauri::command]
-pub fn restore_trash_entry(state: State<'_, AppState>, trash_id: String) -> Result<(), String> {
-    let trash_root = state
-        .current_settings()
-        .storage
-        .temp_dir
-        .join("clip_trash");
+pub fn restore_trash_entry(trash_id: String) -> Result<(), String> {
+    let trash_root = core_types::ikoch_clip_trash_dir();
     restore_clip_files_from_trash(&trash_root, &trash_id)?;
     Ok(())
+}
+
+/// Permanently empties the app trash folder.
+#[tauri::command]
+pub fn empty_clip_trash_now() -> (usize, u64) {
+    clear_trash_entries(&core_types::ikoch_clip_trash_dir())
 }
 
 #[tauri::command]
@@ -1103,11 +1177,16 @@ mod tests {
         let mp4 = clips.join("Clip.mp4");
         let sidecar = ClipMetadata::sidecar_path_for(&mp4);
         let thumb = ClipMetadata::thumbnail_path_for(&mp4);
+        for path in [&sidecar, &thumb] {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
         fs::write(&mp4, b"video").map_err(|e| e.to_string())?;
         fs::write(&sidecar, b"{}").map_err(|e| e.to_string())?;
         fs::write(&thumb, b"jpg").map_err(|e| e.to_string())?;
 
-        let id = move_clip_files_to_trash(&mp4, &trash)?;
+        let id = move_clip_files_to_trash(&mp4, &trash, Some(7))?;
         assert!(!mp4.exists());
         assert!(!sidecar.exists());
         assert!(!thumb.exists());
@@ -1124,10 +1203,31 @@ mod tests {
         assert!(restore_clip_files_from_trash(&trash, "../evil").is_err());
 
         // Restoring into an occupied path fails without dropping the trash entry.
-        let id2 = move_clip_files_to_trash(&mp4, &trash)?;
+        let id2 = move_clip_files_to_trash(&mp4, &trash, Some(7))?;
         fs::write(&mp4, b"new").map_err(|e| e.to_string())?;
         assert!(restore_clip_files_from_trash(&trash, &id2).is_err());
         assert!(trash.join(&id2).join("manifest.json").is_file());
+
+        // Retention `None` keeps old entries; `Some(days)` purges expired ones.
+        let manifest_path = trash.join(&id2).join("manifest.json");
+        let mut manifest: TrashManifest = serde_json::from_str(
+            &fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        manifest.created_at_unix = 0;
+        fs::write(
+            &manifest_path,
+            serde_json::to_string(&manifest).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        assert_eq!(cleanup_expired_trash_entries(&trash, None), (0, 0));
+        assert!(trash.join(&id2).exists());
+        assert!(cleanup_expired_trash_entries(&trash, Some(7)).0 > 0);
+        assert!(!trash.join(&id2).exists());
+
+        // Emptying removes remaining entries and reports freed bytes.
+        let (files, bytes) = clear_trash_entries(&trash);
+        assert_eq!((files, bytes), (0, 0));
 
         let _ = fs::remove_dir_all(&base);
         Ok(())

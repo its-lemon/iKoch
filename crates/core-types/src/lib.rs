@@ -21,8 +21,9 @@ pub use events::{
     RecorderEvent, SoundNotificationKind, ToastKind, TrayIndicatorState,
 };
 pub use metadata::{
-    choose_scaled_resolution, estimate_limited_export, ikoch_cache_root_dir, ikoch_logs_dir,
-    ikoch_sidecars_dir, ikoch_temp_dir, ikoch_thumbnails_dir, AdvancedExportRequest,
+    choose_scaled_resolution, estimate_limited_export, ikoch_cache_root_dir,
+    ikoch_clip_trash_dir, ikoch_logs_dir, ikoch_sidecars_dir, ikoch_temp_dir,
+    ikoch_thumbnails_dir, AdvancedExportRequest,
     AspectRatioPreset, AudioTrackMetadata, ClipMetadata, DiscordCompressRequest, DiscordPreset,
     EditorCacheStats, ExportSizeEstimate, FrameScreenshotRequest, GalleryFilter, MarkerSource,
     RecordingKind, SegmentRange, SessionMarker, TextOverlaySpec, TrackMixSpec,

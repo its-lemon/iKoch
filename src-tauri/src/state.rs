@@ -109,7 +109,11 @@ impl AppState {
             cfg.storage.max_storage_gb,
             cfg.storage.max_age_days,
         )?;
-        Ok((report.deleted_files, report.freed_bytes))
+        let (trash_files, trash_bytes) = crate::commands::cleanup_expired_clip_trash(&cfg.storage);
+        Ok((
+            report.deleted_files.saturating_add(trash_files),
+            report.freed_bytes.saturating_add(trash_bytes),
+        ))
     }
 }
 

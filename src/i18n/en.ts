@@ -568,6 +568,15 @@ export const en: Translations = {
     diskCleanedMsg: (n: number, size: string) =>
       `Removed ${n} file(s), freed ${size}`,
     diskCleanError: "Disk cleanup error",
+    trashRetentionLabel: "Keep deleted clips in trash (days, blank = keep forever)",
+    noTrashRetentionPlaceholder: "Keep forever",
+    emptyTrashBtn: "Empty Trash",
+    trashEmptiedTitle: "Trash emptied",
+    trashEmptiedMsg: (n: number, size: string) =>
+      n > 0
+        ? `Removed ${n} file(s), freed ${size}`
+        : "Trash is already empty",
+    trashEmptyError: "Failed to empty trash",
 
     tips: {
       captureSource:

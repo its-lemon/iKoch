@@ -287,6 +287,7 @@ export interface StorageSettings {
   auto_remux_fmp4: boolean;
   max_storage_gb: number | null;
   max_age_days: number | null;
+  trash_retention_days: number | null;
   discord_webhook_url: string | null;
   editor_cache: EditorCacheSettings;
 }

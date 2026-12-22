@@ -147,6 +147,9 @@ export const api = {
   restoreTrashEntry: (trashId: string) =>
     invoke<void>("restore_trash_entry", { trashId }),
 
+  emptyClipTrashNow: () =>
+    invoke<[number, number]>("empty_clip_trash_now"),
+
   runStorageCleanupNow: () =>
     invoke<[number, number]>("run_storage_cleanup_now"),
 

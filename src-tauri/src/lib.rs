@@ -169,6 +169,7 @@ pub fn run() {
             commands::rename_clip,
             commands::delete_clip,
             commands::restore_trash_entry,
+            commands::empty_clip_trash_now,
             commands::run_storage_cleanup_now,
             commands::prepare_editor_media,
             commands::ensure_clip_thumbnail,
@@ -216,6 +217,7 @@ pub fn run() {
         .setup(move |app| {
             let settings_path = resolve_settings_path();
             let settings = load_or_init_settings(&settings_path);
+            commands::cleanup_expired_clip_trash(&settings.storage);
             let output_dir = settings.storage.output_dir.clone();
             let temp_dir = settings.storage.temp_dir.clone();
 

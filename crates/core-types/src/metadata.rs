@@ -126,6 +126,13 @@ pub fn ikoch_temp_dir() -> PathBuf {
     ikoch_cache_root_dir().join("tmp")
 }
 
+/// Resolves the clip trash directory (`%LOCALAPPDATA%\iKoch\cache\trash`).
+/// Kept outside `temp_dir` so closing the app / clearing editor cache never purges deleted clips.
+#[must_use]
+pub fn ikoch_clip_trash_dir() -> PathBuf {
+    ikoch_cache_root_dir().join("trash")
+}
+
 /// Resolves the persistent log directory (`%LOCALAPPDATA%\iKoch\logs`).
 #[must_use]
 pub fn ikoch_logs_dir() -> PathBuf {
