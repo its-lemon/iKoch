@@ -12,10 +12,6 @@
 
 </div>
 
-<p align="center">
-  <img src="docs/screenshots/preview-en.png" alt="iKoch interface" width="900" />
-</p>
-
 ---
 
 ## Why iKoch
@@ -26,6 +22,12 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 - **Low RAM:** the replay buffer lives in GPU/CPU memory; closing the window destroys the UI completely (0 MB) and the recorder keeps running in the background.
 - **Hardware encoding:** H.264 / HEVC / AV1 through NVENC, AMF or QuickSync; Media Foundation on Windows, GStreamer on Linux.
 - **One app for both platforms:** Windows and Linux builds share the same recorder core, settings and editor.
+
+<p align="center">
+  <img src="docs/screenshots/preview-en.png" alt="iKoch clips and sessions library" width="920" />
+  <br />
+  <sub>Clips &amp; Sessions library: filters, game tags, duration and size on every card, one-click editor.</sub>
+</p>
 
 ## Features
 
