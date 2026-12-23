@@ -568,6 +568,7 @@ pub fn prepare_editor_media(
 pub fn ensure_editor_playback_proxy(
     video_path: &Path,
     cache_dir: &Path,
+    force_transcode: bool,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(cache_dir).map_err(|e| format!("create_dir_all cache failed: {e}"))?;
     let probed = probe_media_streams(video_path)?;
@@ -583,7 +584,11 @@ pub fn ensure_editor_playback_proxy(
             .map_or(0, |d| d.as_millis());
         (meta.len(), mtime_ms)
     });
-    let cache_key = format!("{file_stem}_{file_len}_{file_mtime_ms}_proxy");
+    let cache_key = if force_transcode {
+        format!("{file_stem}_{file_len}_{file_mtime_ms}_proxy_transcode")
+    } else {
+        format!("{file_stem}_{file_len}_{file_mtime_ms}_proxy")
+    };
     let proxy_path = cache_dir.join(format!("{cache_key}.mp4"));
     if proxy_path
         .metadata()
@@ -637,7 +642,7 @@ pub fn ensure_editor_playback_proxy(
     };
 
     let mut result = Err("no attempt".to_string());
-    if is_h264 {
+    if is_h264 && !force_transcode {
         result = run(&["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]);
     }
     if result.is_err() {

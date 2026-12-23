@@ -978,6 +978,7 @@ pub async fn ensure_editor_playback_proxy(
     app: AppHandle,
     state: State<'_, AppState>,
     video_path: String,
+    force_transcode: Option<bool>,
 ) -> Result<String, String> {
     let cache_dir = state
         .current_settings()
@@ -985,8 +986,9 @@ pub async fn ensure_editor_playback_proxy(
         .temp_dir
         .join("editor_cache");
     allow_directory_in_asset_scope(&app, &cache_dir);
+    let force = force_transcode.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        ensure_editor_playback_proxy_impl(&PathBuf::from(video_path), &cache_dir)
+        ensure_editor_playback_proxy_impl(&PathBuf::from(video_path), &cache_dir, force)
             .map(|p| p.to_string_lossy().into_owned())
     })
     .await

@@ -194,6 +194,7 @@ export function EditorView({
     null
   );
   const playbackProxyRequestedRef = useRef(false);
+  const playbackProxyTranscodeRef = useRef(false);
   const proxySwitchSeekRef = useRef<number | null>(null);
 
   const [undoStack, setUndoStack] = useState<EditHistoryState[]>([]);
@@ -319,45 +320,59 @@ export function EditorView({
   }, []);
 
   const requestPlaybackProxy = useCallback(
-    (sourcePath: string) => {
-      if (!sourcePath || playbackProxyRequestedRef.current) return;
+    (sourcePath: string, forceTranscode = false) => {
+      if (!sourcePath) return;
+      if (forceTranscode) {
+        if (playbackProxyTranscodeRef.current) return;
+        playbackProxyTranscodeRef.current = true;
+      } else if (playbackProxyRequestedRef.current) {
+        return;
+      }
       playbackProxyRequestedRef.current = true;
       const seekPos =
         proxySwitchSeekRef.current ?? videoRef.current?.currentTime ?? 0;
       proxySwitchSeekRef.current = seekPos > 0.05 ? seekPos : null;
       api
-        .ensureEditorPlaybackProxy(sourcePath)
+        .ensureEditorPlaybackProxy(sourcePath, forceTranscode)
         .then((proxyPath) => {
           setPlaybackProxyPath(proxyPath);
         })
         .catch((err) => {
           console.warn("Editor playback proxy failed:", err);
-          playbackProxyRequestedRef.current = false;
+          if (!forceTranscode) {
+            playbackProxyRequestedRef.current = false;
+          }
         });
     },
     []
   );
 
   // Imported clips can use codecs/containers WebView2/WebKitGTK cannot play directly
-  // (HEVC/AV1, 10-bit, non-faststart MP4): fall back to a cached H.264 faststart copy.
+  // (HEVC/AV1, 10-bit, non-faststart MP4): fall back to a cached H.264 faststart copy,
+  // and if that still has no picture, to a full H.264 transcode.
   useEffect(() => {
-    if (!clip || isReplacing || !prepared || playbackProxyPath) return;
-    const codec = prepared.probed.video_codec?.trim().toLowerCase() || "";
-    if (codec && !["h264", "avc", "avc1"].includes(codec)) {
-      requestPlaybackProxy(clip.file_path);
-      return;
+    if (!clip || isReplacing || !prepared) return;
+    if (!playbackProxyPath) {
+      const codec = prepared.probed.video_codec?.trim().toLowerCase() || "";
+      if (codec && !["h264", "avc", "avc1"].includes(codec)) {
+        requestPlaybackProxy(clip.file_path);
+        return;
+      }
     }
     const timer = window.setTimeout(() => {
       const vid = videoRef.current;
-      if (
-        vid &&
-        (vid.readyState < HTMLMediaElement.HAVE_METADATA ||
-          vid.videoWidth === 0 ||
-          (vid.error !== null && vid.error.code >= 3))
-      ) {
+      if (!vid) return;
+      const noPicture =
+        vid.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+        vid.videoWidth === 0 ||
+        (vid.error !== null && vid.error.code >= 3);
+      if (!noPicture) return;
+      if (!playbackProxyPath) {
         requestPlaybackProxy(clip.file_path);
+      } else if (!playbackProxyTranscodeRef.current) {
+        requestPlaybackProxy(clip.file_path, true);
       }
-    }, 1800);
+    }, 2000);
     return () => window.clearTimeout(timer);
   }, [
     clip,
@@ -389,6 +404,7 @@ export function EditorView({
     setTrimExportEstimate(null);
     setPlaybackProxyPath(null);
     playbackProxyRequestedRef.current = false;
+    playbackProxyTranscodeRef.current = false;
     proxySwitchSeekRef.current = null;
 
     if (!clip || isReplacing) {
@@ -1183,6 +1199,7 @@ export function EditorView({
             setLastOutputPath(null);
             setPlaybackProxyPath(null);
             playbackProxyRequestedRef.current = false;
+            playbackProxyTranscodeRef.current = false;
             setMediaReloadNonce((n) => n + 1);
             onNotify(t.library.restoredTitle, restored.file_path, "success");
           } catch (err) {
@@ -1585,13 +1602,22 @@ export function EditorView({
                       }, 400);
                       return;
                     }
-                    if (!playbackProxyPath && clip) {
+                    if (clip && !playbackProxyPath) {
                       console.warn(
                         "Editor <video> failed, retrying with playback proxy:",
                         err?.code,
                         e.currentTarget.src
                       );
                       requestPlaybackProxy(clip.file_path);
+                      return;
+                    }
+                    if (clip && !playbackProxyTranscodeRef.current) {
+                      console.warn(
+                        "Editor playback proxy failed, transcoding:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      requestPlaybackProxy(clip.file_path, true);
                       return;
                     }
                     const codec =

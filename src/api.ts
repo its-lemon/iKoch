@@ -181,8 +181,11 @@ export const api = {
   undoClipReplace: (trashId: string, newVideoPath: string) =>
     invoke<ClipMetadata>("undo_clip_replace", { trashId, newVideoPath }),
 
-  ensureEditorPlaybackProxy: (videoPath: string) =>
-    invoke<string>("ensure_editor_playback_proxy", { videoPath }),
+  ensureEditorPlaybackProxy: (videoPath: string, forceTranscode = false) =>
+    invoke<string>("ensure_editor_playback_proxy", {
+      videoPath,
+      forceTranscode,
+    }),
 
   compressClipForDiscord: (req: DiscordCompressRequest, durationSec: number) =>
     invoke<string>("compress_clip_for_discord", { req, durationSec }),
