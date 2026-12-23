@@ -3820,7 +3820,10 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                         v{updateInfo.latest_version}
                       </span>
                     </div>
-                    <MarkdownView source={updateInfo.release_notes} />
+                    <MarkdownView
+                      source={updateInfo.release_notes}
+                      language={draft.language}
+                    />
                   </div>
                 )}
               </section>
