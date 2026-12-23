@@ -282,6 +282,16 @@ pub struct DiscordCompressRequest {
     pub mic_volume: f32,
     #[serde(default)]
     pub track_mix: Vec<TrackMixSpec>,
+    /// Ordered kept segments for Split & Cut edits. Empty falls back to `start_sec..end_sec`.
+    #[serde(default)]
+    pub segments: Vec<SegmentRange>,
+    /// Timeline playback speed (0.25x..=4.0x).
+    #[serde(default = "default_playback_speed")]
+    pub playback_speed: f32,
+}
+
+fn default_playback_speed() -> f32 {
+    1.0
 }
 
 impl DiscordCompressRequest {

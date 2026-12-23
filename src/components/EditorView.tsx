@@ -32,6 +32,7 @@ import type {
   DiscordPreset,
   ExportSizeEstimate,
   PreparedEditorMedia,
+  ReplacedClipResult,
   SegmentRange,
   TrackKind,
   TrackMixSpec,
@@ -62,7 +63,8 @@ interface EditorViewProps {
   onNotify: (
     title: string,
     message: string,
-    variant?: "success" | "error" | "info"
+    variant?: "success" | "error" | "info",
+    action?: { label: string; onClick: () => void }
   ) => void;
 }
 
@@ -183,8 +185,16 @@ export function EditorView({
   const [isReplacing, setIsReplacing] = useState(false);
   const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
   const [saveChoiceModal, setSaveChoiceModal] = useState<
-    "trim" | "advanced" | null
+    "trim" | "advanced" | "discord" | "trimLimit" | null
   >(null);
+  const [trimLimitInput, setTrimLimitInput] = useState("");
+  const [trimExportEstimate, setTrimExportEstimate] =
+    useState<ExportSizeEstimate | null>(null);
+  const [playbackProxyPath, setPlaybackProxyPath] = useState<string | null>(
+    null
+  );
+  const playbackProxyRequestedRef = useRef(false);
+  const proxySwitchSeekRef = useRef<number | null>(null);
 
   const [undoStack, setUndoStack] = useState<EditHistoryState[]>([]);
   const [redoStack, setRedoStack] = useState<EditHistoryState[]>([]);
@@ -308,6 +318,55 @@ export function EditorView({
     }
   }, []);
 
+  const requestPlaybackProxy = useCallback(
+    (sourcePath: string) => {
+      if (!sourcePath || playbackProxyRequestedRef.current) return;
+      playbackProxyRequestedRef.current = true;
+      const seekPos =
+        proxySwitchSeekRef.current ?? videoRef.current?.currentTime ?? 0;
+      proxySwitchSeekRef.current = seekPos > 0.05 ? seekPos : null;
+      api
+        .ensureEditorPlaybackProxy(sourcePath)
+        .then((proxyPath) => {
+          setPlaybackProxyPath(proxyPath);
+        })
+        .catch((err) => {
+          console.warn("Editor playback proxy failed:", err);
+          playbackProxyRequestedRef.current = false;
+        });
+    },
+    []
+  );
+
+  // Imported clips can use codecs/containers WebView2/WebKitGTK cannot play directly
+  // (HEVC/AV1, 10-bit, non-faststart MP4): fall back to a cached H.264 faststart copy.
+  useEffect(() => {
+    if (!clip || isReplacing || !prepared || playbackProxyPath) return;
+    const codec = prepared.probed.video_codec?.trim().toLowerCase() || "";
+    if (codec && !["h264", "avc", "avc1"].includes(codec)) {
+      requestPlaybackProxy(clip.file_path);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (
+        vid &&
+        (vid.readyState < HTMLMediaElement.HAVE_METADATA ||
+          vid.videoWidth === 0 ||
+          (vid.error !== null && vid.error.code >= 3))
+      ) {
+        requestPlaybackProxy(clip.file_path);
+      }
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [
+    clip,
+    prepared,
+    playbackProxyPath,
+    isReplacing,
+    requestPlaybackProxy,
+  ]);
+
   // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches or replace finishes.
   useEffect(() => {
     cleanupStemAudio();
@@ -326,6 +385,11 @@ export function EditorView({
     setSelectedSegmentIdx(0);
     setTrackMix([]);
     setSaveChoiceModal(null);
+    setTrimLimitInput("");
+    setTrimExportEstimate(null);
+    setPlaybackProxyPath(null);
+    playbackProxyRequestedRef.current = false;
+    proxySwitchSeekRef.current = null;
 
     if (!clip || isReplacing) {
       return;
@@ -926,6 +990,11 @@ export function EditorView({
     return { preset: "custom_mb", size_mb: Math.max(1, customDiscordMb) };
   }, [discordPresetKind, customDiscordMb]);
 
+  const trimLimitMb = useMemo(() => {
+    const parsed = Number(trimLimitInput.replace(",", "."));
+    return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
+  }, [trimLimitInput]);
+
   const hasAudioForExport = useMemo(() => {
     if (!prepared || prepared.probed.audio_streams.length === 0) return false;
     if (trackMix.length === 0) return true;
@@ -977,6 +1046,45 @@ export function EditorView({
     prepared?.probed.height,
     prepared?.probed.audio_streams.length,
     activeDiscordPreset,
+    totalKeptDurationSec,
+    hasAudioForExport,
+  ]);
+
+  useEffect(() => {
+    const width = prepared?.probed.width || clip?.width || 0;
+    const height = prepared?.probed.height || clip?.height || 0;
+    if (!trimLimitMb || width <= 0 || height <= 0) {
+      setTrimExportEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api
+        .estimateDiscordExportSize({
+          preset: { preset: "custom_mb", size_mb: trimLimitMb },
+          durationSec: totalKeptDurationSec,
+          width,
+          height,
+          hasAudio: hasAudioForExport,
+        })
+        .then((est) => {
+          if (!cancelled) setTrimExportEstimate(est);
+        })
+        .catch(() => {
+          if (!cancelled) setTrimExportEstimate(null);
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    trimLimitMb,
+    clip?.width,
+    clip?.height,
+    prepared?.probed.width,
+    prepared?.probed.height,
     totalKeptDurationSec,
     hasAudioForExport,
   ]);
@@ -1055,6 +1163,36 @@ export function EditorView({
     await new Promise((r) => window.setTimeout(r, 120));
   };
 
+  const notifyReplaceResult = (
+    title: string,
+    newPath: string,
+    replaced: ReplacedClipResult | undefined
+  ) => {
+    const trashId = replaced?.trash_id;
+    if (!trashId) {
+      onNotify(title, newPath, "success");
+      return;
+    }
+    onNotify(title, newPath, "success", {
+      label: t.library.undoDelete,
+      onClick: () => {
+        void (async () => {
+          try {
+            const restored = await api.undoClipReplace(trashId, newPath);
+            await onClipCreatedOrUpdated(restored, newPath);
+            setLastOutputPath(null);
+            setPlaybackProxyPath(null);
+            playbackProxyRequestedRef.current = false;
+            setMediaReloadNonce((n) => n + 1);
+            onNotify(t.library.restoredTitle, restored.file_path, "success");
+          } catch (err) {
+            onNotify(t.library.restoreError, String(err), "error");
+          }
+        })();
+      },
+    });
+  };
+
   const handleFastTrim = async (mode: "replace" | "new" | "copy") => {
     const replaceOriginal = mode === "replace";
     const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
@@ -1102,10 +1240,12 @@ export function EditorView({
       };
       let outPath: string;
       let replacedClip: ClipMetadata | undefined;
+      let replacedResult: ReplacedClipResult | undefined;
       const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        replacedClip = await api.replaceClipFastTrim(req);
+        replacedResult = await api.replaceClipFastTrim(req);
+        replacedClip = replacedResult.clip;
         outPath = replacedClip.file_path;
         await onClipCreatedOrUpdated(replacedClip, oldPath);
         const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
@@ -1125,14 +1265,14 @@ export function EditorView({
         await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      onNotify(
+      notifyReplaceResult(
         replaceOriginal
           ? t.editor.replaceDoneTitle
           : mode === "copy"
             ? t.editor.copySavedTitle
             : t.editor.trimDoneTitle,
         outPath,
-        "success"
+        replaceOriginal ? replacedResult : undefined
       );
     } catch (err) {
       setIsReplacing(false);
@@ -1142,60 +1282,11 @@ export function EditorView({
     }
   };
 
-  const handleDiscordCompress = async () => {
-    const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
-    const first = sorted[0];
-    const last = sorted[sorted.length - 1];
-    const targetMbLabel =
-      discordPresetKind === "mb10"
-        ? t.editor.preset10Mb
-        : discordPresetKind === "mb50"
-          ? t.editor.preset50Mb
-          : `${customDiscordMb} ${t.mbWord}`;
-    setBusyTask(t.editor.busyDiscord(targetMbLabel));
-    try {
-      const outPath = await api.compressClipForDiscord(
-        {
-          clip_id: clip.id,
-          source_path: clip.file_path,
-          output_path: deriveExportPath(
-            clip.file_path,
-            "discord",
-            "mp4",
-            clip.game_name,
-            settings.storage.output_dir
-          ),
-          preset: activeDiscordPreset,
-          start_sec: first ? first.start_sec : 0,
-          end_sec: last ? last.end_sec : durationSec,
-          audio_bitrate_kbps: 128,
-          mix_audio_tracks: true,
-          game_volume:
-            gameTrack && !gameTrack.muted
-              ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
-              : 0,
-          mic_volume:
-            micTrack && !micTrack.muted
-              ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
-              : 0,
-          track_mix: toTrackMixSpec(),
-        },
-        durationSec
-      );
-      setLastOutputPath(outPath);
-      onNotify(t.editor.discordDoneTitle, outPath, "success");
-      await onClipCreatedOrUpdated();
-    } catch (err) {
-      onNotify(t.editor.discordErrorTitle, String(err), "error");
-    } finally {
-      setBusyTask(null);
-    }
-  };
-
   const handleAdvancedExport = async (opts: {
     gif?: boolean;
     subclip?: boolean;
     withDiscordLimit?: boolean;
+    customLimitMb?: number;
     replaceOriginal?: boolean;
     copyNextToOriginal?: boolean;
   }) => {
@@ -1236,17 +1327,24 @@ export function EditorView({
         fade_in_sec: fadeInSec,
         fade_out_sec: fadeOutSec,
         track_mix: toTrackMixSpec(),
-        discord_preset: opts.withDiscordLimit ? activeDiscordPreset : null,
+        discord_preset:
+          opts.customLimitMb && opts.customLimitMb >= 1
+            ? ({ preset: "custom_mb", size_mb: opts.customLimitMb } as DiscordPreset)
+            : opts.withDiscordLimit
+              ? activeDiscordPreset
+              : null,
         export_gif: isGif,
         subclip_from_session: isSubclip,
         discord_webhook_url: null,
       };
       let outPath: string;
       let replacedClip: ClipMetadata | undefined;
+      let replacedResult: ReplacedClipResult | undefined;
       const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        replacedClip = await api.replaceClipAdvanced(req);
+        replacedResult = await api.replaceClipAdvanced(req);
+        replacedClip = replacedResult.clip;
         outPath = replacedClip.file_path;
         await onClipCreatedOrUpdated(replacedClip, oldPath);
         const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
@@ -1269,18 +1367,20 @@ export function EditorView({
         await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      onNotify(
+      notifyReplaceResult(
         replaceOriginal
           ? t.editor.replaceDoneTitle
-          : isGif
-            ? t.editor.gifDoneTitle
-            : isSubclip
-              ? t.editor.subclipDoneTitle
-              : copyNextToOriginal
-                ? t.editor.copySavedTitle
-                : t.editor.exportDoneTitle,
+          : opts.withDiscordLimit || opts.customLimitMb
+            ? t.editor.discordDoneTitle
+            : isGif
+              ? t.editor.gifDoneTitle
+              : isSubclip
+                ? t.editor.subclipDoneTitle
+                : copyNextToOriginal
+                  ? t.editor.copySavedTitle
+                  : t.editor.exportDoneTitle,
         outPath,
-        "success"
+        replaceOriginal ? replacedResult : undefined
       );
     } catch (err) {
       setIsReplacing(false);
@@ -1366,14 +1466,14 @@ export function EditorView({
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
               {!isReplacing && (
                 <video
-                  key={`${clip.file_path}-${mediaReloadNonce}`}
+                  key={`${clip.file_path}-${mediaReloadNonce}-${playbackProxyPath ? "proxy" : "src"}`}
                   ref={videoRef}
                   preload={IS_LINUX ? "metadata" : "auto"}
                   playsInline
                   src={
                     IS_LINUX && !mediaUrlReady
                       ? undefined
-                      : toMediaUrl(clip.file_path)
+                      : toMediaUrl(playbackProxyPath ?? clip.file_path)
                   }
                   muted={stemsReady && !videoAudioFallbackRef.current}
                   onPlay={() => {
@@ -1446,6 +1546,12 @@ export function EditorView({
                         prev <= 1 || !prepared ? dur : prev
                       );
                     }
+                    if (proxySwitchSeekRef.current !== null) {
+                      const pos = proxySwitchSeekRef.current;
+                      proxySwitchSeekRef.current = null;
+                      const maxPos = Number.isFinite(dur) && dur > 0.1 ? dur - 0.05 : pos;
+                      e.currentTarget.currentTime = Math.min(pos, maxPos);
+                    }
                   }}
                   onLoadedData={(e) => {
                     if (
@@ -1477,6 +1583,15 @@ export function EditorView({
                       window.setTimeout(() => {
                         void kickVideoPipeline();
                       }, 400);
+                      return;
+                    }
+                    if (!playbackProxyPath && clip) {
+                      console.warn(
+                        "Editor <video> failed, retrying with playback proxy:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      requestPlaybackProxy(clip.file_path);
                       return;
                     }
                     const codec =
@@ -1802,14 +1917,46 @@ export function EditorView({
                 {t.editor.trimAndSubclip}
               </div>
 
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={trimLimitInput}
+                  onChange={(e) => setTrimLimitInput(e.target.value)}
+                  placeholder="10"
+                  className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
+                />
+                <span className="text-[11px] leading-tight text-slate-400">
+                  {t.editor.trimWeightLimitLabel}
+                </span>
+              </div>
+
+              {trimLimitMb && trimExportEstimate && (
+                <div className="rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[10px] leading-snug text-slate-400">
+                  {`≈ ${formatBytes(trimExportEstimate.estimated_bytes, lang)} · ${trimExportEstimate.width}×${trimExportEstimate.height}`}
+                  {trimExportEstimate.downscaled && (
+                    <div className="mt-0.5 text-amber-300/80">
+                      {t.editor.autoDownscaleNote(
+                        `${trimExportEstimate.width}×${trimExportEstimate.height}`
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={Boolean(busyTask)}
-                onClick={() => setSaveChoiceModal("trim")}
+                onClick={() =>
+                  setSaveChoiceModal(trimLimitMb ? "trimLimit" : "trim")
+                }
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600/90 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
               >
                 <Scissors className="h-3.5 w-3.5" />
-                {t.editor.trimLosslessBtn}
+                {trimLimitMb
+                  ? t.editor.trimLimitBtn(`${trimLimitMb}`)
+                  : t.editor.trimLosslessBtn}
               </button>
             </div>
 
@@ -1880,7 +2027,7 @@ export function EditorView({
               <button
                 type="button"
                 disabled={Boolean(busyTask)}
-                onClick={() => void handleDiscordCompress()}
+                onClick={() => setSaveChoiceModal("discord")}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2 text-xs font-semibold text-white transition hover:bg-[#4752C4] disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -1913,10 +2060,17 @@ export function EditorView({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {t.editor.saveChoiceTitle}
+                  {saveChoiceModal === "discord" ||
+                  saveChoiceModal === "trimLimit"
+                    ? t.editor.discordSaveChoiceTitle
+                    : t.editor.saveChoiceTitle}
                 </h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  {t.editor.saveChoiceDesc}
+                  {saveChoiceModal === "discord"
+                    ? t.editor.discordSaveChoiceDesc
+                    : saveChoiceModal === "trimLimit"
+                      ? `${t.editor.discordSaveChoiceDesc} ${t.editor.discordTrimNote}`
+                      : t.editor.saveChoiceDesc}
                 </p>
               </div>
               <button
@@ -1934,6 +2088,16 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("replace");
+                  } else if (saveChoiceModal === "discord") {
+                    void handleAdvancedExport({
+                      withDiscordLimit: true,
+                      replaceOriginal: true,
+                    });
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      replaceOriginal: true,
+                    });
                   } else {
                     void handleAdvancedExport({ replaceOriginal: true });
                   }
@@ -1956,6 +2120,16 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("new");
+                  } else if (saveChoiceModal === "discord") {
+                    void handleAdvancedExport({
+                      withDiscordLimit: true,
+                      replaceOriginal: false,
+                    });
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      replaceOriginal: false,
+                    });
                   } else {
                     void handleAdvancedExport({ replaceOriginal: false });
                   }
@@ -1978,6 +2152,16 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("copy");
+                  } else if (saveChoiceModal === "discord") {
+                    void handleAdvancedExport({
+                      withDiscordLimit: true,
+                      copyNextToOriginal: true,
+                    });
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      copyNextToOriginal: true,
+                    });
                   } else {
                     void handleAdvancedExport({ copyNextToOriginal: true });
                   }

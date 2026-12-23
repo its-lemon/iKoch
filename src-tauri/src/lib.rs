@@ -177,6 +177,8 @@ pub fn run() {
             commands::fast_trim_clip,
             commands::fast_trim_clip_copy,
             commands::replace_clip_fast_trim,
+            commands::undo_clip_replace,
+            commands::ensure_editor_playback_proxy,
             commands::compress_clip_for_discord,
             commands::export_advanced_clip,
             commands::export_advanced_clip_copy,

@@ -231,6 +231,13 @@ export const ru = {
     mbLimit: "МБ лимит",
     autoDownscaleNote: (res: string) =>
       `Разрешение снижено до ${res}, чтобы уложиться в лимит`,
+    discordSaveChoiceTitle: "Как сохранить сжатый клип?",
+    discordSaveChoiceDesc:
+      "Замените исходный клип, сохраните новый в Edited/ или копию рядом с оригиналом. Текущая обрезка и выбранные фрагменты сохраняются.",
+    discordTrimNote:
+      "Будет сохранена именно текущая обрезка с таймлайна.",
+    trimWeightLimitLabel: "Лимит веса, МБ (пусто = без сжатия)",
+    trimLimitBtn: (mb: string) => `Обрезать и сжать (${mb})`,
     compressDiscordBtn: "Сжать для Discord",
     copySourceCtrlV: "Копировать исходник (Ctrl+V)",
     renderAndFormats: "Рендер и форматы",

@@ -17,6 +17,7 @@ import type {
   PlatformInfo,
   PreparedEditorMedia,
   RecorderCommand,
+  ReplacedClipResult,
   SoundNotificationKind,
   TrimRequest,
   UpdateInfo,
@@ -175,7 +176,13 @@ export const api = {
     invoke<string>("fast_trim_clip_copy", { req }),
 
   replaceClipFastTrim: (req: TrimRequest) =>
-    invoke<ClipMetadata>("replace_clip_fast_trim", { req }),
+    invoke<ReplacedClipResult>("replace_clip_fast_trim", { req }),
+
+  undoClipReplace: (trashId: string, newVideoPath: string) =>
+    invoke<ClipMetadata>("undo_clip_replace", { trashId, newVideoPath }),
+
+  ensureEditorPlaybackProxy: (videoPath: string) =>
+    invoke<string>("ensure_editor_playback_proxy", { videoPath }),
 
   compressClipForDiscord: (req: DiscordCompressRequest, durationSec: number) =>
     invoke<string>("compress_clip_for_discord", { req, durationSec }),
@@ -195,7 +202,7 @@ export const api = {
     invoke<string>("export_advanced_clip_copy", { req }),
 
   replaceClipAdvanced: (req: AdvancedExportRequest) =>
-    invoke<ClipMetadata>("replace_clip_advanced", { req }),
+    invoke<ReplacedClipResult>("replace_clip_advanced", { req }),
 
   copyClipToClipboard: (path: string) =>
     invoke<void>("copy_clip_to_clipboard", { path }),

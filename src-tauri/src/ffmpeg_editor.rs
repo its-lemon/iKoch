@@ -561,6 +561,126 @@ pub fn prepare_editor_media(
     })
 }
 
+/// Builds a browser/WebView-compatible playback copy of `video_path` (H.264 + faststart MP4)
+/// in `cache_dir`. Imported clips can be HEVC/AV1, 10-bit, or have their `moov` atom at the
+/// end of the file; WebView2/WebKitGTK then show a black frame while FFmpeg (stems/waveforms)
+/// still works. H.264 sources are only remuxed with `+faststart`, other codecs are transcoded.
+pub fn ensure_editor_playback_proxy(
+    video_path: &Path,
+    cache_dir: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(cache_dir).map_err(|e| format!("create_dir_all cache failed: {e}"))?;
+    let probed = probe_media_streams(video_path)?;
+    let file_stem = video_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    let (file_len, file_mtime_ms) = video_path.metadata().map_or((0, 0), |meta| {
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        (meta.len(), mtime_ms)
+    });
+    let cache_key = format!("{file_stem}_{file_len}_{file_mtime_ms}_proxy");
+    let proxy_path = cache_dir.join(format!("{cache_key}.mp4"));
+    if proxy_path
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 1024)
+    {
+        return Ok(proxy_path);
+    }
+    let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
+    let tmp_path = cache_dir.join(format!("{cache_key}.tmp.mp4"));
+    let _ = fs::remove_file(&tmp_path);
+
+    let codec = probed.video_codec.to_ascii_lowercase();
+    let pix_fmt = resolve_sidecar_binary("ffprobe")
+        .ok()
+        .and_then(|ffprobe| {
+            hidden_cmd(&ffprobe)
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=pix_fmt",
+                    "-of",
+                    "default=nw=1:nk=1",
+                ])
+                .arg(video_path)
+                .output()
+                .ok()
+        })
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    // WebView2/WebKitGTK reliably decode 8-bit 4:2:0 H.264; 10-bit / 4:2:2 etc. need transcoding.
+    let is_h264 = matches!(codec.as_str(), "h264" | "avc" | "avc1")
+        && (pix_fmt.is_empty()
+            || matches!(pix_fmt.as_str(), "yuv420p" | "yuvj420p" | "nv12"));
+    let run = |args: &[&str]| -> Result<(), String> {
+        let out = hidden_cmd(&ffmpeg)
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(video_path)
+            .args(args)
+            .args(["-movflags", "+faststart"])
+            .arg(&tmp_path)
+            .output()
+            .map_err(|e| format!("Failed to spawn ffmpeg playback proxy: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).into_owned())
+        }
+    };
+
+    let mut result = Err("no attempt".to_string());
+    if is_h264 {
+        result = run(&["-map", "0:v:0", "-map", "0:a?", "-c", "copy"]);
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        // Fallback / non-H.264: transcode the video to widely supported 8-bit H.264.
+        result = run(&[
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-ac",
+            "2",
+        ]);
+    }
+    if let Err(err) = result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("ffmpeg playback proxy failed: {err}"));
+    }
+    if proxy_path.exists() {
+        let _ = fs::remove_file(&proxy_path);
+    }
+    fs::rename(&tmp_path, &proxy_path)
+        .map_err(|e| format!("rename playback proxy failed: {e}"))?;
+    info!(
+        "Built editor playback proxy '{}' -> '{}'",
+        video_path.display(),
+        proxy_path.display()
+    );
+    Ok(proxy_path)
+}
+
 /// Extracts a lossless full-resolution PNG frame at `req.timestamp_sec`.
 pub fn capture_frame_png(req: &FrameScreenshotRequest) -> Result<PathBuf, String> {
     if let Some(parent) = req.output_png_path.parent() {
@@ -1081,17 +1201,29 @@ pub fn run_discord_compress(
 ) -> Result<PathBuf, String> {
     let start = req.start_sec.unwrap_or(0.0).max(0.0);
     let end = req.end_sec.unwrap_or(total_duration_sec.max(0.5));
-    let span = (end - start).max(0.5);
+    let segments: Vec<SegmentRange> = {
+        let kept: Vec<SegmentRange> = req
+            .segments
+            .iter()
+            .filter(|s| s.end_sec > s.start_sec)
+            .copied()
+            .collect();
+        if kept.is_empty() {
+            vec![SegmentRange {
+                start_sec: start,
+                end_sec: end.max(start + 0.5),
+            }]
+        } else {
+            kept
+        }
+    };
 
     let adv = AdvancedExportRequest {
         clip_id: req.clip_id,
         source_path: req.source_path.clone(),
         output_path: req.output_path.clone(),
-        segments: vec![SegmentRange {
-            start_sec: start,
-            end_sec: end,
-        }],
-        playback_speed: 1.0,
+        segments,
+        playback_speed: req.playback_speed.clamp(0.25, 4.0),
         aspect_ratio: AspectRatioPreset::Original,
         text_overlays: Vec::new(),
         fade_in_sec: 0.0,
@@ -1117,7 +1249,6 @@ pub fn run_discord_compress(
         subclip_from_session: false,
         discord_webhook_url: None,
     };
-    let _ = span;
     run_advanced_export(&adv)
 }
 
@@ -1719,6 +1850,19 @@ fn finalize_replaced_clip(
     new_mp4: &Path,
     editor_cache_dir: &Path,
 ) -> Result<ClipMetadata, String> {
+    finalize_replaced_clip_inner(old_source_mp4, new_mp4, editor_cache_dir, false)
+        .map(|(meta, _)| meta)
+}
+
+/// Same as [`finalize_replaced_clip`], but when `preserve_old` is true the old clip bundle
+/// (source, sidecars, thumbnail, waveform) is left on disk and returned so the caller can
+/// move it to the app trash and offer an Undo action.
+fn finalize_replaced_clip_inner(
+    old_source_mp4: &Path,
+    new_mp4: &Path,
+    editor_cache_dir: &Path,
+    preserve_old: bool,
+) -> Result<(ClipMetadata, Vec<PathBuf>), String> {
     if !new_mp4.is_file() {
         return Err("Replacement export file was not created".to_string());
     }
@@ -1744,7 +1888,19 @@ fn finalize_replaced_clip(
     }
 
     let old_thumb_path = ClipMetadata::thumbnail_path_for(old_source_mp4);
-    let _ = fs::remove_file(&old_thumb_path);
+    let old_legacy_thumb_path = ClipMetadata::legacy_thumbnail_path_for(old_source_mp4);
+    let mut preserved_old_files: Vec<PathBuf> = Vec::new();
+    let mut keep_old_file = |p: &Path| {
+        if preserve_old && p.is_file() && !preserved_old_files.iter().any(|e| e == p) {
+            preserved_old_files.push(p.to_path_buf());
+        }
+    };
+    keep_old_file(old_source_mp4);
+    keep_old_file(&old_thumb_path);
+    keep_old_file(&old_legacy_thumb_path);
+    if !preserve_old {
+        let _ = fs::remove_file(&old_thumb_path);
+    }
 
     let probed_opt = probe_media_streams(new_mp4).ok();
     let new_thumb_path = ClipMetadata::thumbnail_path_for(new_mp4);
@@ -1797,7 +1953,10 @@ fn finalize_replaced_clip(
         });
 
     if let Some(old_wf) = meta.waveform_path.take() {
-        let _ = fs::remove_file(old_wf);
+        keep_old_file(&old_wf);
+        if !preserve_old {
+            let _ = fs::remove_file(old_wf);
+        }
     }
     if let Some(probed) = probed_opt {
         meta.duration_sec = probed.duration_sec;
@@ -1830,22 +1989,32 @@ fn finalize_replaced_clip(
     let _ = save_clip_metadata(&meta);
 
     if old_sidecar != new_sidecar {
-        let _ = fs::remove_file(&old_sidecar);
+        keep_old_file(&old_sidecar);
+        if !preserve_old {
+            let _ = fs::remove_file(&old_sidecar);
+        }
     }
     if old_legacy_sidecar != new_sidecar {
-        let _ = fs::remove_file(&old_legacy_sidecar);
-    }
-
-    if old_source_mp4 != new_mp4 && old_source_mp4.exists() {
-        for _ in 0..8 {
-            if fs::remove_file(old_source_mp4).is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(120));
+        keep_old_file(&old_legacy_sidecar);
+        if !preserve_old {
+            let _ = fs::remove_file(&old_legacy_sidecar);
         }
     }
 
-    Ok(meta)
+    if old_source_mp4 != new_mp4 && old_source_mp4.exists() {
+        if preserve_old {
+            keep_old_file(old_source_mp4);
+        } else {
+            for _ in 0..8 {
+                if fs::remove_file(old_source_mp4).is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+        }
+    }
+
+    Ok((meta, preserved_old_files))
 }
 
 /// Lossless trims `req.source_path` into a new unique file and removes the original.
@@ -1939,11 +2108,31 @@ pub fn replace_clip_with_advanced(
     req: &AdvancedExportRequest,
     editor_cache_dir: &Path,
 ) -> Result<ClipMetadata, String> {
+    replace_clip_with_advanced_preserve(req, editor_cache_dir).map(|(meta, _)| meta)
+}
+
+/// Like [`replace_clip_with_fast_trim`], returning the old clip bundle for Undo.
+pub fn replace_clip_with_fast_trim_preserve(
+    req: &TrimRequest,
+    editor_cache_dir: &Path,
+) -> Result<(ClipMetadata, Vec<PathBuf>), String> {
+    let new_path = next_replaced_clip_path(&req.source_path);
+    let mut new_req = req.clone();
+    new_req.output_path = new_path.clone();
+    run_fast_trim(&new_req)?;
+    finalize_replaced_clip_inner(&req.source_path, &new_path, editor_cache_dir, true)
+}
+
+/// Renders `req` into a new unique file, keeping the old clip bundle for Undo.
+pub fn replace_clip_with_advanced_preserve(
+    req: &AdvancedExportRequest,
+    editor_cache_dir: &Path,
+) -> Result<(ClipMetadata, Vec<PathBuf>), String> {
     let new_path = next_replaced_clip_path(&req.source_path);
     let mut new_req = req.clone();
     new_req.output_path = new_path.clone();
     run_advanced_export(&new_req)?;
-    finalize_replaced_clip(&req.source_path, &new_path, editor_cache_dir)
+    finalize_replaced_clip_inner(&req.source_path, &new_path, editor_cache_dir, true)
 }
 
 #[cfg(test)]
@@ -2364,6 +2553,8 @@ mod tests {
                 game_volume: 1.0,
                 mic_volume: 1.0,
                 track_mix: Vec::new(),
+                segments: Vec::new(),
+                playback_speed: 1.0,
             },
             prepared.probed.duration_sec,
         )?;

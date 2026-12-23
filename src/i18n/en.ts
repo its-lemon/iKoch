@@ -225,6 +225,13 @@ export const en: Translations = {
     mbLimit: "MB limit",
     autoDownscaleNote: (res: string) =>
       `Resolution lowered to ${res} to fit the size limit`,
+    discordSaveChoiceTitle: "How to save the compressed clip?",
+    discordSaveChoiceDesc:
+      "Replace the original clip, save a new file to Edited/, or save a copy next to the original. The current trim and kept segments are preserved.",
+    discordTrimNote:
+      "Exactly the current timeline trim will be saved.",
+    trimWeightLimitLabel: "Size limit, MB (blank = lossless)",
+    trimLimitBtn: (mb: string) => `Trim & compress (${mb})`,
     compressDiscordBtn: "Compress for Discord",
     copySourceCtrlV: "Copy source file (Ctrl+V)",
     renderAndFormats: "Render & Formats",

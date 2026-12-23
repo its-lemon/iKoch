@@ -3,8 +3,9 @@
 use crate::clipboard::copy_file_to_clipboard_cf_hdrop;
 use crate::ffmpeg_editor::{
     capture_frame_png as capture_frame_png_impl, ensure_clip_thumbnail as ensure_clip_thumbnail_impl,
-    prepare_editor_media as prepare_editor_media_impl, replace_clip_with_advanced,
-    replace_clip_with_fast_trim, run_advanced_export, run_advanced_export_copy,
+    ensure_editor_playback_proxy as ensure_editor_playback_proxy_impl,
+    prepare_editor_media as prepare_editor_media_impl, replace_clip_with_advanced_preserve,
+    replace_clip_with_fast_trim_preserve, run_advanced_export, run_advanced_export_copy,
     run_discord_compress, run_fast_trim, run_fast_trim_copy, PreparedEditorMedia,
 };
 use crate::state::{allow_directory_in_asset_scope, AppState};
@@ -630,6 +631,17 @@ fn move_clip_files_to_trash(
     if files.is_empty() {
         return Err(format!("Clip file not found: '{}'", video_path.display()));
     }
+    move_file_list_to_trash(&files, trash_root, retention_days)
+}
+
+fn move_file_list_to_trash(
+    files: &[PathBuf],
+    trash_root: &Path,
+    retention_days: Option<u32>,
+) -> Result<String, String> {
+    if files.is_empty() {
+        return Err("No files to move to trash".to_string());
+    }
     let trash_id = uuid::Uuid::new_v4().to_string();
     let entry_dir = trash_root.join(&trash_id);
     fs::create_dir_all(&entry_dir)
@@ -737,6 +749,84 @@ pub fn restore_trash_entry(trash_id: String) -> Result<(), String> {
     let trash_root = core_types::ikoch_clip_trash_dir();
     restore_clip_files_from_trash(&trash_root, &trash_id)?;
     Ok(())
+}
+
+/// Result of replacing a clip while keeping the old bundle in trash for Undo.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ReplacedClipResult {
+    pub clip: ClipMetadata,
+    pub trash_id: String,
+}
+
+fn stash_replaced_old_files(files: Vec<PathBuf>, retention_days: Option<u32>) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let trash_root = core_types::ikoch_clip_trash_dir();
+    match move_file_list_to_trash(&files, &trash_root, retention_days) {
+        Ok(id) => id,
+        Err(err) => {
+            tracing::warn!("Failed to move replaced clip files to trash (undo unavailable): {err}");
+            for path in files {
+                let _ = fs::remove_file(path);
+            }
+            String::new()
+        }
+    }
+}
+
+/// Undoes a clip replacement: restores the old clip from trash and removes the replacement.
+#[tauri::command]
+pub async fn undo_clip_replace(
+    state: State<'_, AppState>,
+    trash_id: String,
+    new_video_path: String,
+) -> Result<ClipMetadata, String> {
+    let cache_dir = state
+        .current_settings()
+        .storage
+        .temp_dir
+        .join("editor_cache");
+    tauri::async_runtime::spawn_blocking(move || {
+        let trash_root = core_types::ikoch_clip_trash_dir();
+        let restored = restore_clip_files_from_trash(&trash_root, &trash_id)?;
+        let restored_mp4 = restored
+            .iter()
+            .find(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+            })
+            .cloned()
+            .ok_or_else(|| "Restored trash entry has no video file".to_string())?;
+        let new_path = PathBuf::from(&new_video_path);
+        for path in clip_delete_candidates(&new_path) {
+            let _ = fs::remove_file(&path);
+        }
+        // Best-effort cleanup of replacement editor cache entries.
+        if let Ok(entries) = fs::read_dir(&cache_dir) {
+            let new_stem = new_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if !new_stem.is_empty() {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.contains(new_stem))
+                    {
+                        let _ = fs::remove_file(p);
+                    }
+                }
+            }
+        }
+        let sidecar = ClipMetadata::sidecar_path_for(&restored_mp4);
+        load_clip_metadata(&sidecar)
+            .or_else(|_| load_clip_metadata(&ClipMetadata::legacy_sidecar_path_for(&restored_mp4)))
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
 }
 
 /// Permanently empties the app trash folder.
@@ -853,30 +943,54 @@ pub fn estimate_discord_export_size(
 pub async fn replace_clip_fast_trim(
     state: State<'_, AppState>,
     req: TrimRequest,
-) -> Result<ClipMetadata, String> {
-    let cache_dir = state
-        .current_settings()
-        .storage
-        .temp_dir
-        .join("editor_cache");
-    tauri::async_runtime::spawn_blocking(move || replace_clip_with_fast_trim(&req, &cache_dir))
-        .await
-        .map_err(|e| format!("Join error: {e}"))?
+) -> Result<ReplacedClipResult, String> {
+    let storage = state.current_settings().storage;
+    let cache_dir = storage.temp_dir.join("editor_cache");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (clip, old_files) = replace_clip_with_fast_trim_preserve(&req, &cache_dir)?;
+        let trash_id = stash_replaced_old_files(old_files, storage.trash_retention_days);
+        Ok(ReplacedClipResult { clip, trash_id })
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
 }
 
 #[tauri::command]
 pub async fn replace_clip_advanced(
     state: State<'_, AppState>,
     req: AdvancedExportRequest,
-) -> Result<ClipMetadata, String> {
+) -> Result<ReplacedClipResult, String> {
+    let storage = state.current_settings().storage;
+    let cache_dir = storage.temp_dir.join("editor_cache");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (clip, old_files) = replace_clip_with_advanced_preserve(&req, &cache_dir)?;
+        let trash_id = stash_replaced_old_files(old_files, storage.trash_retention_days);
+        Ok(ReplacedClipResult { clip, trash_id })
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
+}
+
+/// Ensures a WebView-compatible playback copy exists for the editor (fixes black video
+/// for imported clips whose codec/container is not directly playable in WebView2/WebKitGTK).
+#[tauri::command]
+pub async fn ensure_editor_playback_proxy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    video_path: String,
+) -> Result<String, String> {
     let cache_dir = state
         .current_settings()
         .storage
         .temp_dir
         .join("editor_cache");
-    tauri::async_runtime::spawn_blocking(move || replace_clip_with_advanced(&req, &cache_dir))
-        .await
-        .map_err(|e| format!("Join error: {e}"))?
+    allow_directory_in_asset_scope(&app, &cache_dir);
+    tauri::async_runtime::spawn_blocking(move || {
+        ensure_editor_playback_proxy_impl(&PathBuf::from(video_path), &cache_dir)
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?
 }
 
 #[tauri::command]

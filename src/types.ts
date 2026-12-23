@@ -447,6 +447,8 @@ export interface DiscordCompressRequest {
   game_volume: number;
   mic_volume: number;
   track_mix?: TrackMixSpec[];
+  segments?: SegmentRange[];
+  playback_speed?: number;
 }
 
 /** Preview of a size-limited export: estimated file size, bitrate and resulting resolution. */
@@ -484,6 +486,11 @@ export interface TrackMixSpec {
   kind: TrackKind;
   volume: number;
   muted: boolean;
+}
+
+export interface ReplacedClipResult {
+  clip: ClipMetadata;
+  trash_id: string;
 }
 
 export interface AdvancedExportRequest {
