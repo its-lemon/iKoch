@@ -81,12 +81,64 @@ function renderInline(text: string): ReactNode[] {
   return nodes;
 }
 
+const HAS_CYRILLIC = /[А-Яа-яЁё]/;
+
+/**
+ * Release notes often contain both an English and a Russian section. Split on top-level
+ * headings, detect the section language and return only the one matching the UI language.
+ * Falls back to the full text when only a single language section exists.
+ */
+export function selectReleaseNotesForLanguage(
+  source: string,
+  language: string
+): string {
+  const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const sections: { heading: string; lines: string[]; isRu: boolean }[] = [];
+  let current: { heading: string; lines: string[]; isRu: boolean } | null = null;
+
+  for (const line of lines) {
+    const heading = line.match(/^#{1,2}\s+(.+)$/);
+    if (heading) {
+      const text = heading[1];
+      const hasLetters = /[A-Za-zА-Яа-яЁё]/.test(text);
+      if (hasLetters) {
+        current = { heading: text, lines: [line], isRu: HAS_CYRILLIC.test(text) };
+        sections.push(current);
+        continue;
+      }
+    }
+    if (current) {
+      current.lines.push(line);
+    }
+  }
+
+  const hasRu = sections.some((s) => s.isRu);
+  const hasEn = sections.some((s) => !s.isRu);
+  if (!hasRu || !hasEn) {
+    return normalized;
+  }
+
+  const wantRu = language.toLowerCase().startsWith("ru");
+  const picked = sections.find((s) => s.isRu === wantRu);
+  return picked ? picked.lines.join("\n").trim() : normalized;
+}
+
 /**
  * Lightweight Markdown renderer for GitHub release notes (headings, lists, bold, inline
  * code, links and fenced code blocks). Avoids external dependencies and raw HTML injection.
  */
-export function MarkdownView({ source }: { source: string }) {
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
+export function MarkdownView({
+  source,
+  language,
+}: {
+  source: string;
+  language?: string;
+}) {
+  const prepared = language
+    ? selectReleaseNotesForLanguage(source, language)
+    : source.replace(/^\uFEFF/, "");
+  const lines = prepared.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
   let key = 0;
@@ -105,7 +157,7 @@ export function MarkdownView({ source }: { source: string }) {
       blocks.push(
         <pre
           key={key++}
-          className="overflow-x-auto rounded-xl bg-black/45 p-3.5 font-mono text-[11px] leading-relaxed text-slate-200 ring-1 ring-white/[0.06]"
+          className="overflow-x-auto rounded-xl bg-black/45 p-3.5 font-mono text-xs leading-relaxed text-slate-200 ring-1 ring-white/[0.06]"
         >
           <code>{codeLines.join("\n")}</code>
         </pre>
@@ -119,7 +171,7 @@ export function MarkdownView({ source }: { source: string }) {
       const content = renderInline(heading[2].trim());
       if (level <= 1) {
         blocks.push(
-          <h2 key={key++} className="text-base font-bold text-white">
+          <h2 key={key++} className="text-lg font-bold text-white">
             {content}
           </h2>
         );
@@ -127,14 +179,14 @@ export function MarkdownView({ source }: { source: string }) {
         blocks.push(
           <h3
             key={key++}
-            className="border-b border-white/[0.08] pb-1.5 text-sm font-bold text-white"
+            className="border-b border-white/[0.08] pb-1.5 text-base font-bold text-white"
           >
             {content}
           </h3>
         );
       } else {
         blocks.push(
-          <h4 key={key++} className="text-xs font-bold text-slate-100">
+          <h4 key={key++} className="text-sm font-bold text-slate-100">
             {content}
           </h4>
         );
@@ -161,7 +213,7 @@ export function MarkdownView({ source }: { source: string }) {
         i += 1;
       }
       blocks.push(
-        <ul key={key++} className="list-disc space-y-1.5 pl-5 text-slate-300">
+        <ul key={key++} className="list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
           {items}
         </ul>
       );
@@ -180,7 +232,7 @@ export function MarkdownView({ source }: { source: string }) {
         i += 1;
       }
       blocks.push(
-        <ol key={key++} className="list-decimal space-y-1.5 pl-5 text-slate-300">
+        <ol key={key++} className="list-decimal space-y-2 pl-5 text-sm leading-relaxed text-slate-300">
           {items}
         </ol>
       );
@@ -207,11 +259,11 @@ export function MarkdownView({ source }: { source: string }) {
       i += 1;
     }
     blocks.push(
-      <p key={key++} className="text-xs leading-relaxed text-slate-300">
+      <p key={key++} className="text-sm leading-relaxed text-slate-300">
         {renderInline(paragraph.join(" "))}
       </p>
     );
   }
 
-  return <div className="space-y-3">{blocks}</div>;
+  return <div className="space-y-4 font-sans">{blocks}</div>;
 }
