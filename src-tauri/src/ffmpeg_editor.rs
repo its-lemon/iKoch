@@ -1628,6 +1628,82 @@ fn format_drawtext_filter(spec: &TextOverlaySpec) -> String {
     filter
 }
 
+/// Encodes the filtered MP4, preferring GPU NVENC and falling back to CPU `libx264`.
+fn encode_advanced_mp4(
+    ffmpeg: &Path,
+    req: &AdvancedExportRequest,
+    graph: &BuiltFilterGraph,
+    discord_video_kbps: Option<u32>,
+) -> Result<(), String> {
+    let audio_bitrate = if req.discord_preset.is_some() {
+        "128k"
+    } else {
+        "192k"
+    };
+
+    let mut encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "veryfast")];
+    if discord_video_kbps.is_some() {
+        encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "medium")];
+    }
+
+    let mut last_err = String::new();
+    for (vcodec, preset) in encoders_to_try {
+        let mut cmd = hidden_cmd(ffmpeg);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+            .arg(&req.source_path)
+            .args(["-filter_complex", &graph.filter_complex, "-map", "[vout]"]);
+        if graph.has_audio {
+            cmd.args(["-map", "[aout]"]);
+        }
+        cmd.args(["-c:v", vcodec, "-preset", preset, "-pix_fmt", "yuv420p"]);
+        if let Some(kbps) = discord_video_kbps {
+            let bv = format!("{kbps}k");
+            let maxr = format!("{}k", kbps + kbps / 10);
+            let bufs = format!("{}k", kbps);
+            if vcodec == "h264_nvenc" {
+                cmd.args([
+                    "-rc", "cbr", "-b:v", &bv, "-maxrate", &maxr, "-bufsize", &bufs,
+                ]);
+            } else {
+                cmd.args(["-b:v", &bv, "-maxrate", &maxr, "-bufsize", &bufs]);
+            }
+        } else if vcodec == "h264_nvenc" {
+            cmd.args(["-rc", "vbr", "-cq", "19"]);
+        } else {
+            cmd.args(["-crf", "18"]);
+        }
+        if graph.has_audio {
+            cmd.args([
+                "-c:a",
+                "aac",
+                "-b:a",
+                audio_bitrate,
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-metadata:s:a:0",
+                "handler_name=Mixed Audio",
+            ]);
+        } else {
+            cmd.arg("-an");
+        }
+        cmd.args(["-movflags", "+faststart"]).arg(&req.output_path);
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to spawn ffmpeg ({vcodec}): {e}"))?;
+        if out.status.success() {
+            info!("Exported '{}' via {vcodec}", req.output_path.display());
+            return Ok(());
+        }
+        last_err = String::from_utf8_lossy(&out.stderr).into_owned();
+        warn!("ffmpeg export attempt with {vcodec} failed, trying fallback: {last_err}");
+    }
+
+    Err(format!("ffmpeg export failed: {last_err}"))
+}
+
 /// Runs a full Medal+ export matching [`AdvancedExportRequest`], trying GPU NVENC first for MP4
 /// with transparent CPU `libx264` fallback, updates `.json` metadata (`is_edited = true`),
 /// and optionally pushes the output to a Discord Webhook.
@@ -1656,80 +1732,47 @@ pub fn run_advanced_export(req: &AdvancedExportRequest) -> Result<PathBuf, Strin
             ));
         }
     } else {
-        let discord_video_kbps = req.discord_preset.map(|preset| {
+        let audio_kbps = if graph.has_audio { 128 } else { 0 };
+        let limit_bytes = req.discord_preset.map(|preset| preset.target_bytes());
+        let mut discord_video_kbps = req.discord_preset.map(|preset| {
             DiscordCompressRequest::calculate_target_video_bitrate_kbps(
                 preset.target_bytes(),
                 graph.output_duration_sec,
-                if graph.has_audio { 128 } else { 0 },
+                audio_kbps,
             )
             .unwrap_or(MIN_VIDEO_BITRATE_KBPS)
         });
-        let audio_bitrate = if req.discord_preset.is_some() {
-            "128k"
-        } else {
-            "192k"
-        };
+        let mut attempts = 0u32;
 
-        // Prefer GPU H.264 NVENC; fall back cleanly to libx264 if NVENC rejects target params.
-        let mut encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "veryfast")];
-        if discord_video_kbps.is_some() {
-            encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "medium")];
-        }
-
-        let mut last_err = String::new();
-        let mut succeeded = false;
-
-        for (vcodec, preset) in encoders_to_try {
-            let mut cmd = hidden_cmd(&ffmpeg);
-            cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-                .arg(&req.source_path)
-                .args(["-filter_complex", &graph.filter_complex, "-map", "[vout]"]);
-            if graph.has_audio {
-                cmd.args(["-map", "[aout]"]);
-            }
-            cmd.args(["-c:v", vcodec, "-preset", preset, "-pix_fmt", "yuv420p"]);
-            if let Some(kbps) = discord_video_kbps {
-                let bv = format!("{kbps}k");
-                let maxr = format!("{}k", kbps + kbps / 4);
-                let bufs = format!("{}k", kbps * 2);
-                cmd.args(["-b:v", &bv, "-maxrate", &maxr, "-bufsize", &bufs]);
-            } else if vcodec == "h264_nvenc" {
-                cmd.args(["-rc", "vbr", "-cq", "19"]);
-            } else {
-                cmd.args(["-crf", "18"]);
-            }
-            if graph.has_audio {
-                cmd.args([
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    audio_bitrate,
-                    "-ar",
-                    "48000",
-                    "-ac",
-                    "2",
-                    "-metadata:s:a:0",
-                    "handler_name=Mixed Audio",
-                ]);
-            } else {
-                cmd.arg("-an");
-            }
-            cmd.args(["-movflags", "+faststart"]).arg(&req.output_path);
-
-            let out = cmd
-                .output()
-                .map_err(|e| format!("Failed to spawn ffmpeg ({vcodec}): {e}"))?;
-            if out.status.success() {
-                info!("Exported '{}' via {vcodec}", req.output_path.display());
-                succeeded = true;
+        loop {
+            encode_advanced_mp4(&ffmpeg, req, &graph, discord_video_kbps)?;
+            let Some(limit) = limit_bytes else {
+                break;
+            };
+            let actual = fs::metadata(&req.output_path).map_or(0, |m| m.len());
+            if actual <= limit {
                 break;
             }
-            last_err = String::from_utf8_lossy(&out.stderr).into_owned();
-            warn!("ffmpeg export attempt with {vcodec} failed, trying fallback: {last_err}");
-        }
-
-        if !succeeded {
-            return Err(format!("ffmpeg export failed: {last_err}"));
+            let Some(current) = discord_video_kbps else {
+                break;
+            };
+            if attempts >= 4 || current <= MIN_VIDEO_BITRATE_KBPS {
+                warn!(
+                    "Size-limited export is still {actual} bytes (limit {limit}) after {} attempts",
+                    attempts + 1
+                );
+                break;
+            }
+            let ratio = limit as f64 / actual.max(1) as f64;
+            let total_kbps = f64::from(current + audio_kbps) * ratio * 0.95;
+            let next = (total_kbps - f64::from(audio_kbps)).floor();
+            let next = (next.max(f64::from(MIN_VIDEO_BITRATE_KBPS)) as u32)
+                .min(current.saturating_sub(1));
+            info!(
+                "Size-limited export is {actual} bytes (limit {limit}); retrying at {next} kbps"
+            );
+            discord_video_kbps = Some(next);
+            attempts += 1;
         }
     }
 
