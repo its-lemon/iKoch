@@ -232,6 +232,7 @@ export const en: Translations = {
       "Exactly the current timeline trim will be saved.",
     trimWeightLimitLabel: "Size limit, MB (blank = lossless)",
     trimLimitBtn: (mb: string) => `Trim & compress (${mb})`,
+    trimLimitDoneTitle: "Clip trimmed & compressed",
     compressDiscordBtn: "Compress for Discord",
     copySourceCtrlV: "Copy source file (Ctrl+V)",
     renderAndFormats: "Render & Formats",
@@ -331,6 +332,7 @@ export const en: Translations = {
     tabNotifications: "Notifications",
     tabAppearance: "Appearance",
     tabHotkeysStorage: "Hotkeys & Cache",
+    tabSystem: "System & Updates",
 
     videoSourceTitle: "Video Capture",
     refreshSources: "Refresh Sources",

@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ClipboardCopy,
   Copy,
-  Download,
   Film,
   Loader2,
   Maximize2,
@@ -60,6 +59,7 @@ interface EditorViewProps {
     oldFilePath?: string
   ) => Promise<void>;
   onOpenFolder: () => void;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
   onNotify: (
     title: string,
     message: string,
@@ -133,6 +133,7 @@ export function EditorView({
   onBackToLibrary,
   onClipCreatedOrUpdated,
   onOpenFolder,
+  onSaveSettings,
   onNotify,
 }: EditorViewProps) {
   const { t, lang } = useI18n();
@@ -185,9 +186,12 @@ export function EditorView({
   const [isReplacing, setIsReplacing] = useState(false);
   const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
   const [saveChoiceModal, setSaveChoiceModal] = useState<
-    "trim" | "advanced" | "discord" | "trimLimit" | null
+    "trim" | "advanced" | "trimLimit" | null
   >(null);
-  const [trimLimitInput, setTrimLimitInput] = useState("");
+  const [trimLimitInput, setTrimLimitInput] = useState(() =>
+    settings.editor_trim_limit_mb ? String(settings.editor_trim_limit_mb) : ""
+  );
+  const trimLimitTouchedRef = useRef(false);
   const [trimExportEstimate, setTrimExportEstimate] =
     useState<ExportSizeEstimate | null>(null);
   const [playbackProxyPath, setPlaybackProxyPath] = useState<string | null>(
@@ -201,13 +205,6 @@ export function EditorView({
   const [redoStack, setRedoStack] = useState<EditHistoryState[]>([]);
 
   const [trackMix, setTrackMix] = useState<TrackMixState[]>([]);
-
-  const [discordPresetKind, setDiscordPresetKind] = useState<
-    "mb10" | "mb50" | "custom_mb"
-  >("mb10");
-  const [customDiscordMb, setCustomDiscordMb] = useState(25);
-  const [exportEstimate, setExportEstimate] =
-    useState<ExportSizeEstimate | null>(null);
 
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [busyElapsedSec, setBusyElapsedSec] = useState(0);
@@ -400,7 +397,6 @@ export function EditorView({
     setSelectedSegmentIdx(0);
     setTrackMix([]);
     setSaveChoiceModal(null);
-    setTrimLimitInput("");
     setTrimExportEstimate(null);
     setPlaybackProxyPath(null);
     playbackProxyRequestedRef.current = false;
@@ -1000,16 +996,26 @@ export function EditorView({
     return Math.max(0.05, raw / Math.max(0.25, playbackSpeed));
   }, [segments, playbackSpeed]);
 
-  const activeDiscordPreset: DiscordPreset = useMemo(() => {
-    if (discordPresetKind === "mb10") return { preset: "mb10" };
-    if (discordPresetKind === "mb50") return { preset: "mb50" };
-    return { preset: "custom_mb", size_mb: Math.max(1, customDiscordMb) };
-  }, [discordPresetKind, customDiscordMb]);
-
   const trimLimitMb = useMemo(() => {
     const parsed = Number(trimLimitInput.replace(",", "."));
-    return Number.isFinite(parsed) && parsed >= 1 ? parsed : null;
+    return Number.isFinite(parsed) && parsed >= 1
+      ? Math.min(500, parsed)
+      : null;
   }, [trimLimitInput]);
+
+  useEffect(() => {
+    if (!trimLimitTouchedRef.current) return;
+    const timer = window.setTimeout(() => {
+      const next: AppSettings = {
+        ...settingsRef.current,
+        editor_trim_limit_mb: trimLimitMb ? Math.round(trimLimitMb) : null,
+      };
+      void onSaveSettings(next).catch(() => {
+        // Keep the local value even if saving failed transiently.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [trimLimitMb, onSaveSettings]);
 
   const hasAudioForExport = useMemo(() => {
     if (!prepared || prepared.probed.audio_streams.length === 0) return false;
@@ -1020,51 +1026,6 @@ export function EditorView({
         Math.min(5, Math.max(0, tr.volume * masterVolume)) > 0.001
     );
   }, [prepared, trackMix, masterVolume]);
-
-  useEffect(() => {
-    if (!clip) {
-      setExportEstimate(null);
-      return;
-    }
-    const width = prepared?.probed.width || clip.width || 0;
-    const height = prepared?.probed.height || clip.height || 0;
-    if (width <= 0 || height <= 0) {
-      setExportEstimate(null);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      api
-        .estimateDiscordExportSize({
-          preset: activeDiscordPreset,
-          durationSec: totalKeptDurationSec,
-          width,
-          height,
-          hasAudio: hasAudioForExport,
-        })
-        .then((est) => {
-          if (!cancelled) setExportEstimate(est);
-        })
-        .catch(() => {
-          if (!cancelled) setExportEstimate(null);
-        });
-    }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    clip?.id,
-    clip?.width,
-    clip?.height,
-    prepared?.probed.width,
-    prepared?.probed.height,
-    prepared?.probed.audio_streams.length,
-    activeDiscordPreset,
-    totalKeptDurationSec,
-    hasAudioForExport,
-  ]);
 
   useEffect(() => {
     const width = prepared?.probed.width || clip?.width || 0;
@@ -1302,7 +1263,6 @@ export function EditorView({
   const handleAdvancedExport = async (opts: {
     gif?: boolean;
     subclip?: boolean;
-    withDiscordLimit?: boolean;
     customLimitMb?: number;
     replaceOriginal?: boolean;
     copyNextToOriginal?: boolean;
@@ -1347,9 +1307,7 @@ export function EditorView({
         discord_preset:
           opts.customLimitMb && opts.customLimitMb >= 1
             ? ({ preset: "custom_mb", size_mb: opts.customLimitMb } as DiscordPreset)
-            : opts.withDiscordLimit
-              ? activeDiscordPreset
-              : null,
+            : null,
         export_gif: isGif,
         subclip_from_session: isSubclip,
         discord_webhook_url: null,
@@ -1387,8 +1345,8 @@ export function EditorView({
       notifyReplaceResult(
         replaceOriginal
           ? t.editor.replaceDoneTitle
-          : opts.withDiscordLimit || opts.customLimitMb
-            ? t.editor.discordDoneTitle
+          : opts.customLimitMb
+            ? t.editor.trimLimitDoneTitle
             : isGif
               ? t.editor.gifDoneTitle
               : isSubclip
@@ -1949,13 +1907,38 @@ export function EditorView({
                   min={1}
                   max={500}
                   value={trimLimitInput}
-                  onChange={(e) => setTrimLimitInput(e.target.value)}
+                  onChange={(e) => {
+                    trimLimitTouchedRef.current = true;
+                    setTrimLimitInput(e.target.value);
+                  }}
                   placeholder="10"
                   className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
                 />
                 <span className="text-[11px] leading-tight text-slate-400">
                   {t.editor.trimWeightLimitLabel}
                 </span>
+              </div>
+
+              <div className="flex gap-1.5">
+                {(["10", "50"] as const).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      trimLimitTouchedRef.current = true;
+                      setTrimLimitInput(preset);
+                    }}
+                    className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
+                      trimLimitMb === Number(preset)
+                        ? "bg-emerald-600 text-white"
+                        : "bg-white/[0.05] text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {preset === "10"
+                      ? t.editor.preset10Mb
+                      : t.editor.preset50Mb}
+                  </button>
+                ))}
               </div>
 
               {trimLimitMb && trimExportEstimate && (
@@ -1984,81 +1967,6 @@ export function EditorView({
                   ? t.editor.trimLimitBtn(`${trimLimitMb}`)
                   : t.editor.trimLosslessBtn}
               </button>
-            </div>
-
-            {/* Compress for Discord */}
-            <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {t.editor.forDiscord}
-                </span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  {exportEstimate
-                    ? `≈ ${formatBytes(exportEstimate.estimated_bytes, lang)} · ${exportEstimate.width}×${exportEstimate.height}`
-                    : "—"}
-                </span>
-              </div>
-
-              <div className="flex gap-1.5">
-                {(
-                  [
-                    ["mb10", t.editor.preset10Mb],
-                    ["mb50", t.editor.preset50Mb],
-                    ["custom_mb", t.editor.presetCustom],
-                  ] as const
-                ).map(([presetId, label]) => (
-                  <button
-                    key={presetId}
-                    type="button"
-                    onClick={() => setDiscordPresetKind(presetId)}
-                    className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                      discordPresetKind === presetId
-                        ? "bg-[#5865F2] text-white"
-                        : "bg-white/[0.05] text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {discordPresetKind === "custom_mb" && (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={2}
-                    max={500}
-                    value={customDiscordMb}
-                    onChange={(e) =>
-                      setCustomDiscordMb(
-                        Math.max(1, Number(e.target.value) || 10)
-                      )
-                    }
-                    className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
-                  />
-                  <span className="text-xs text-slate-400">
-                    {t.editor.mbLimit}
-                  </span>
-                </div>
-              )}
-
-              {exportEstimate?.downscaled && (
-                <div className="rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[10px] leading-snug text-slate-400">
-                  {t.editor.autoDownscaleNote(
-                    `${exportEstimate.width}×${exportEstimate.height}`
-                  )}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={Boolean(busyTask)}
-                onClick={() => setSaveChoiceModal("discord")}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2 text-xs font-semibold text-white transition hover:bg-[#4752C4] disabled:opacity-40"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {t.editor.compressDiscordBtn}
-              </button>
 
               <button
                 type="button"
@@ -2086,17 +1994,14 @@ export function EditorView({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {saveChoiceModal === "discord" ||
-                  saveChoiceModal === "trimLimit"
+                  {saveChoiceModal === "trimLimit"
                     ? t.editor.discordSaveChoiceTitle
                     : t.editor.saveChoiceTitle}
                 </h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  {saveChoiceModal === "discord"
-                    ? t.editor.discordSaveChoiceDesc
-                    : saveChoiceModal === "trimLimit"
-                      ? `${t.editor.discordSaveChoiceDesc} ${t.editor.discordTrimNote}`
-                      : t.editor.saveChoiceDesc}
+                  {saveChoiceModal === "trimLimit"
+                    ? `${t.editor.discordSaveChoiceDesc} ${t.editor.discordTrimNote}`
+                    : t.editor.saveChoiceDesc}
                 </p>
               </div>
               <button
@@ -2114,11 +2019,6 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("replace");
-                  } else if (saveChoiceModal === "discord") {
-                    void handleAdvancedExport({
-                      withDiscordLimit: true,
-                      replaceOriginal: true,
-                    });
                   } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
                     void handleAdvancedExport({
                       customLimitMb: trimLimitMb,
@@ -2146,11 +2046,6 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("new");
-                  } else if (saveChoiceModal === "discord") {
-                    void handleAdvancedExport({
-                      withDiscordLimit: true,
-                      replaceOriginal: false,
-                    });
                   } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
                     void handleAdvancedExport({
                       customLimitMb: trimLimitMb,
@@ -2178,11 +2073,6 @@ export function EditorView({
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
                     void handleFastTrim("copy");
-                  } else if (saveChoiceModal === "discord") {
-                    void handleAdvancedExport({
-                      withDiscordLimit: true,
-                      copyNextToOriginal: true,
-                    });
                   } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
                     void handleAdvancedExport({
                       customLimitMb: trimLimitMb,

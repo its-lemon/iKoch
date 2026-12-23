@@ -10,7 +10,6 @@ import {
   Download,
   FolderOpen,
   Gamepad2,
-  Globe,
   HardDrive,
   Keyboard,
   Mic,
@@ -72,7 +71,8 @@ type SettingsTab =
   | "audio"
   | "notifications"
   | "appearance"
-  | "hotkeys_storage";
+  | "hotkeys_storage"
+  | "system";
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -1150,6 +1150,7 @@ export function SettingsView({
             ["notifications", t.settings.tabNotifications, Bell],
             ["appearance", t.settings.tabAppearance, Palette],
             ["hotkeys_storage", t.settings.tabHotkeysStorage, HardDrive],
+            ["system", t.settings.tabSystem, Download],
           ] as [SettingsTab, string, typeof Monitor][]
         ).map(([id, label, Icon]) => (
           <button
@@ -2781,137 +2782,6 @@ export function SettingsView({
 
           {tab === "appearance" && (
             <>
-              {/* Interface Language Switcher */}
-              <section className={sectionCls}>
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-start gap-2.5">
-                    <Globe className="mt-0.5 h-4 w-4 text-[var(--accent-hover)]" />
-                    <div>
-                      <h2 className="text-sm font-bold text-white">
-                        {t.settings.languageTitle}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-400">
-                        {t.settings.languageHint}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {(
-                      [
-                        ["ru", t.settings.languageRu],
-                        ["en", t.settings.languageEn],
-                      ] as [AppLanguage, string][]
-                    ).map(([code, label]) => {
-                      const active = lang === code;
-                      return (
-                        <button
-                          key={code}
-                          type="button"
-                          onClick={() => handleSelectLanguage(code)}
-                          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                            active
-                              ? "bg-[var(--accent)] text-white shadow"
-                              : "bg-white/[0.05] text-slate-300 ring-1 ring-white/[0.08] hover:bg-white/[0.1] hover:text-white"
-                          }`}
-                        >
-                          {active && <Check className="h-3.5 w-3.5" />}
-                          {label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <AdvancedAccordion
-                  title={t.settings.advancedSettings}
-                  hint={t.settings.advancedAudioHint}
-                >
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <ToggleSwitch
-                      checked={draft.audio.separate_tracks}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, separate_tracks: v },
-                        }))
-                      }
-                      label={t.settings.separateTracks}
-                      tooltip={t.settings.tips.separateTracks}
-                    />
-                    <ToggleSwitch
-                      checked={draft.audio.apply_volumes_to_editor ?? true}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, apply_volumes_to_editor: v },
-                        }))
-                      }
-                      label={t.settings.applyVolumesToEditor}
-                      tooltip={t.settings.tips.applyVolumesToEditor}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <ToggleSwitch
-                      checked={draft.audio.mic_soft_limiter}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, mic_soft_limiter: v },
-                        }))
-                      }
-                      label={t.settings.softLimiterLabel}
-                      hint={t.settings.softLimiterHint}
-                    />
-
-                    <div className="space-y-2.5">
-                      <ToggleSwitch
-                        checked={draft.audio.mic_noise_gate_db !== null}
-                        onChange={(en) => {
-                          const gate = en ? -50 : null;
-                          updateImmediate((p) => ({
-                            ...p,
-                            audio: { ...p.audio, mic_noise_gate_db: gate },
-                          }));
-                          applyLiveRnnoise(
-                            draft.audio.mic_noise_suppression,
-                            draft.audio.mic_noise_suppression_strength,
-                            gate
-                          );
-                        }}
-                        label={t.settings.noiseGateTitle(
-                          draft.audio.mic_noise_gate_db !== null
-                            ? `${draft.audio.mic_noise_gate_db} dBFS`
-                            : t.settings.disabledOption
-                        )}
-                        tooltip={t.settings.tips.noiseGate}
-                      />
-                      {draft.audio.mic_noise_gate_db !== null && (
-                        <AccentSlider
-                          valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
-                          min={-80}
-                          max={-20}
-                          step={1}
-                          value={draft.audio.mic_noise_gate_db}
-                          onChange={(g) => {
-                            updateDebounced((p) => ({
-                              ...p,
-                              audio: { ...p.audio, mic_noise_gate_db: g },
-                            }));
-                            applyLiveRnnoise(
-                              draft.audio.mic_noise_suppression,
-                              draft.audio.mic_noise_suppression_strength,
-                              g
-                            );
-                          }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </AdvancedAccordion>
-              </section>
-
               {/* 8 Theme Presets + Custom Theme Gallery & Builder */}
               <section className={sectionCls}>
                 <div>
@@ -3179,93 +3049,6 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <AdvancedAccordion
-                  title={t.settings.advancedSettings}
-                  hint={t.settings.advancedAudioHint}
-                >
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <ToggleSwitch
-                      checked={draft.audio.separate_tracks}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, separate_tracks: v },
-                        }))
-                      }
-                      label={t.settings.separateTracks}
-                      tooltip={t.settings.tips.separateTracks}
-                    />
-                    <ToggleSwitch
-                      checked={draft.audio.apply_volumes_to_editor ?? true}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, apply_volumes_to_editor: v },
-                        }))
-                      }
-                      label={t.settings.applyVolumesToEditor}
-                      tooltip={t.settings.tips.applyVolumesToEditor}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <ToggleSwitch
-                      checked={draft.audio.mic_soft_limiter}
-                      onChange={(v) =>
-                        updateImmediate((p) => ({
-                          ...p,
-                          audio: { ...p.audio, mic_soft_limiter: v },
-                        }))
-                      }
-                      label={t.settings.softLimiterLabel}
-                      hint={t.settings.softLimiterHint}
-                    />
-
-                    <div className="space-y-2.5">
-                      <ToggleSwitch
-                        checked={draft.audio.mic_noise_gate_db !== null}
-                        onChange={(en) => {
-                          const gate = en ? -50 : null;
-                          updateImmediate((p) => ({
-                            ...p,
-                            audio: { ...p.audio, mic_noise_gate_db: gate },
-                          }));
-                          applyLiveRnnoise(
-                            draft.audio.mic_noise_suppression,
-                            draft.audio.mic_noise_suppression_strength,
-                            gate
-                          );
-                        }}
-                        label={t.settings.noiseGateTitle(
-                          draft.audio.mic_noise_gate_db !== null
-                            ? `${draft.audio.mic_noise_gate_db} dBFS`
-                            : t.settings.disabledOption
-                        )}
-                        tooltip={t.settings.tips.noiseGate}
-                      />
-                      {draft.audio.mic_noise_gate_db !== null && (
-                        <AccentSlider
-                          valueBadge={`${draft.audio.mic_noise_gate_db} dBFS`}
-                          min={-80}
-                          max={-20}
-                          step={1}
-                          value={draft.audio.mic_noise_gate_db}
-                          onChange={(g) => {
-                            updateDebounced((p) => ({
-                              ...p,
-                              audio: { ...p.audio, mic_noise_gate_db: g },
-                            }));
-                            applyLiveRnnoise(
-                              draft.audio.mic_noise_suppression,
-                              draft.audio.mic_noise_suppression_strength,
-                              g
-                            );
-                          }}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </AdvancedAccordion>
               </section>
 
               <section className={sectionCls}>
@@ -3407,108 +3190,6 @@ export function SettingsView({
                 </div>
               </section>
 
-              <section className={sectionCls}>
-                <h2 className="text-sm font-bold text-white">
-                  {t.settings.systemTitle}
-                </h2>
-                <ToggleSwitch
-                  checked={draft.launch_at_startup}
-                  onChange={(v) =>
-                    updateImmediate((p) => ({
-                      ...p,
-                      launch_at_startup: v,
-                    }))
-                  }
-                  label={
-                    isLinux
-                      ? t.settings.autostartLabelLinux
-                      : t.settings.autostartLabel
-                  }
-                  hint={
-                    platformInfo
-                      ? t.settings.autostartHintWithTarget(
-                          platformInfo.autostart_description
-                        )
-                      : t.settings.autostartHint
-                  }
-                  tooltip={t.settings.tips.autostart}
-                />
-              </section>
-
-              <section className={sectionCls}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Download className="h-4 w-4 text-[var(--accent-hover)]" />
-                    <h2 className="text-sm font-bold text-white">
-                      {t.settings.updatesTitle}
-                    </h2>
-                    <InfoTooltip text={t.settings.tips.updates} />
-                  </div>
-                  <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
-                    {t.settings.currentVersionLabel}: v
-                    {updateInfo?.current_version || appVersion || "0.2.3"}
-                  </span>
-                </div>
-
-                <ToggleSwitch
-                  checked={draft.check_updates_on_startup}
-                  onChange={(v) =>
-                    updateImmediate((p) => ({
-                      ...p,
-                      check_updates_on_startup: v,
-                    }))
-                  }
-                  label={t.settings.autoCheckUpdates}
-                />
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={checkingUpdates}
-                    onClick={() => void handleCheckUpdates()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-white/[0.1] hover:bg-white/[0.1] disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
-                    />
-                    {checkingUpdates
-                      ? t.settings.checkingUpdates
-                      : t.settings.checkUpdatesBtn}
-                  </button>
-
-                  {updateInfo && !updateInfo.has_update && (
-                    <span className="text-xs font-medium text-emerald-300">
-                      {t.settings.upToDate} (v{updateInfo.latest_version})
-                    </span>
-                  )}
-
-                  {updateInfo?.has_update && (
-                    <button
-                      type="button"
-                      disabled={installingUpdate || !updateInfo.download_url}
-                      onClick={() => void handleInstallUpdate()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      {installingUpdate
-                        ? t.settings.installingUpdate
-                        : `${t.settings.downloadInstallBtn} (v${updateInfo.latest_version})`}
-                    </button>
-                  )}
-                </div>
-
-                {updateInfo?.has_update && updateInfo.release_notes && (
-                  <div className="space-y-1 rounded-xl bg-white/[0.025] p-3 ring-1 ring-white/[0.06]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      {t.settings.releaseNotesLabel} — v
-                      {updateInfo.latest_version}
-                    </div>
-                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-200">
-                      {updateInfo.release_notes}
-                    </pre>
-                  </div>
-                )}
-              </section>
             </>
           )}
 
@@ -3987,6 +3668,113 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                     </div>
                   </div>
                 </AdvancedAccordion>
+              </section>
+            </>
+          )}
+
+          {tab === "system" && (
+            <>
+              <section className={sectionCls}>
+                <h2 className="text-sm font-bold text-white">
+                  {t.settings.systemTitle}
+                </h2>
+                <ToggleSwitch
+                  checked={draft.launch_at_startup}
+                  onChange={(v) =>
+                    updateImmediate((p) => ({
+                      ...p,
+                      launch_at_startup: v,
+                    }))
+                  }
+                  label={
+                    isLinux
+                      ? t.settings.autostartLabelLinux
+                      : t.settings.autostartLabel
+                  }
+                  hint={
+                    platformInfo
+                      ? t.settings.autostartHintWithTarget(
+                          platformInfo.autostart_description
+                        )
+                      : t.settings.autostartHint
+                  }
+                  tooltip={t.settings.tips.autostart}
+                />
+              </section>
+
+              <section className={sectionCls}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Download className="h-4 w-4 text-[var(--accent-hover)]" />
+                    <h2 className="text-sm font-bold text-white">
+                      {t.settings.updatesTitle}
+                    </h2>
+                    <InfoTooltip text={t.settings.tips.updates} />
+                  </div>
+                  <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                    {t.settings.currentVersionLabel}: v
+                    {updateInfo?.current_version || appVersion || "0.2.3"}
+                  </span>
+                </div>
+
+                <ToggleSwitch
+                  checked={draft.check_updates_on_startup}
+                  onChange={(v) =>
+                    updateImmediate((p) => ({
+                      ...p,
+                      check_updates_on_startup: v,
+                    }))
+                  }
+                  label={t.settings.autoCheckUpdates}
+                />
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={checkingUpdates}
+                    onClick={() => void handleCheckUpdates()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-slate-200 ring-1 ring-white/[0.1] hover:bg-white/[0.1] disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
+                    />
+                    {checkingUpdates
+                      ? t.settings.checkingUpdates
+                      : t.settings.checkUpdatesBtn}
+                  </button>
+
+                  {updateInfo && !updateInfo.has_update && (
+                    <span className="text-xs font-medium text-emerald-300">
+                      {t.settings.upToDate} (v{updateInfo.latest_version})
+                    </span>
+                  )}
+
+                  {updateInfo?.has_update && (
+                    <button
+                      type="button"
+                      disabled={installingUpdate || !updateInfo.download_url}
+                      onClick={() => void handleInstallUpdate()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      {installingUpdate
+                        ? t.settings.installingUpdate
+                        : `${t.settings.downloadInstallBtn} (v${updateInfo.latest_version})`}
+                    </button>
+                  )}
+                </div>
+
+                {updateInfo?.has_update && updateInfo.release_notes && (
+                  <div className="space-y-1 rounded-xl bg-white/[0.025] p-3 ring-1 ring-white/[0.06]">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      {t.settings.releaseNotesLabel} — v
+                      {updateInfo.latest_version}
+                    </div>
+                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-200">
+                      {updateInfo.release_notes}
+                    </pre>
+                  </div>
+                )}
               </section>
             </>
           )}
