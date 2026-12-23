@@ -65,6 +65,7 @@ import {
 import { AccentSlider } from "./AccentSlider";
 import { CustomSelect, type SelectOption } from "./CustomSelect";
 import { InfoTooltip } from "./InfoTooltip";
+import { MarkdownView } from "./MarkdownView";
 
 type SettingsTab =
   | "capture"
@@ -694,6 +695,7 @@ export function SettingsView({
 
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [appVersion, setAppVersion] = useState<string>("");
   const [supportedCodecs, setSupportedCodecs] = useState<VideoCodec[]>([
@@ -718,14 +720,27 @@ export function SettingsView({
 
   const handleCheckUpdates = async () => {
     setCheckingUpdates(true);
+    setUpdateError(null);
     try {
       const info = await api.checkForUpdates();
       setUpdateInfo(info);
-      if (!info.has_update) {
-        onNotify(t.settings.updatesTitle, t.settings.upToDate, "info");
+      if (info.has_update) {
+        onNotify(
+          t.settings.updatesTitle,
+          `${t.settings.updateAvailable} v${info.latest_version}`,
+          "info"
+        );
+      } else {
+        onNotify(
+          t.settings.updatesTitle,
+          `${t.settings.upToDate} (v${info.latest_version})`,
+          "success"
+        );
       }
     } catch (err) {
-      onNotify(t.settings.updatesTitle, String(err), "error");
+      const message = String(err);
+      setUpdateError(message);
+      onNotify(t.settings.updatesTitle, message, "error");
     } finally {
       setCheckingUpdates(false);
     }
@@ -734,13 +749,16 @@ export function SettingsView({
   const handleInstallUpdate = async () => {
     if (!updateInfo?.download_url) return;
     setInstallingUpdate(true);
+    setUpdateError(null);
     try {
       await api.downloadAndInstallUpdate(
         updateInfo.download_url,
         updateInfo.installer_name
       );
     } catch (err) {
-      onNotify(t.settings.updatesTitle, String(err), "error");
+      const message = String(err);
+      setUpdateError(message);
+      onNotify(t.settings.updatesTitle, message, "error");
       setInstallingUpdate(false);
     }
   };
@@ -3743,13 +3761,41 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                       : t.settings.checkUpdatesBtn}
                   </button>
 
-                  {updateInfo && !updateInfo.has_update && (
-                    <span className="text-xs font-medium text-emerald-300">
-                      {t.settings.upToDate} (v{updateInfo.latest_version})
-                    </span>
+                </div>
+
+                {updateError && (
+                  <div className="rounded-xl bg-rose-500/10 px-3.5 py-3 text-xs leading-relaxed text-rose-200 ring-1 ring-rose-500/30">
+                    {updateError}
+                  </div>
+                )}
+
+                {checkingUpdates && !updateError && (
+                  <div className="flex items-center gap-2 rounded-xl bg-white/[0.03] px-3.5 py-3 text-xs text-slate-300 ring-1 ring-white/[0.06]">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-[var(--accent-hover)]" />
+                    {t.settings.checkingUpdates}
+                  </div>
+                )}
+
+                {updateInfo &&
+                  !updateInfo.has_update &&
+                  !checkingUpdates &&
+                  !updateError && (
+                    <div className="flex items-center gap-2 rounded-xl bg-emerald-500/10 px-3.5 py-3 text-xs font-medium text-emerald-200 ring-1 ring-emerald-500/25">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>
+                        {t.settings.upToDate} (v{updateInfo.latest_version})
+                      </span>
+                    </div>
                   )}
 
-                  {updateInfo?.has_update && (
+                {updateInfo?.has_update && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[rgb(var(--accent-rgb)/0.12)] px-3.5 py-3 ring-1 ring-[rgb(var(--accent-rgb)/0.35)]">
+                    <div className="text-xs font-semibold text-white">
+                      {t.settings.updateAvailable}{" "}
+                      <span className="font-mono text-[var(--accent-hover)]">
+                        v{updateInfo.latest_version}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       disabled={installingUpdate || !updateInfo.download_url}
@@ -3761,18 +3807,20 @@ Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
                         ? t.settings.installingUpdate
                         : `${t.settings.downloadInstallBtn} (v${updateInfo.latest_version})`}
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {updateInfo?.has_update && updateInfo.release_notes && (
-                  <div className="space-y-1 rounded-xl bg-white/[0.025] p-3 ring-1 ring-white/[0.06]">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      {t.settings.releaseNotesLabel} — v
-                      {updateInfo.latest_version}
+                {updateInfo?.release_notes && (
+                  <div className="rounded-xl bg-black/20 p-4 ring-1 ring-white/[0.06]">
+                    <div className="mb-3 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
+                      <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        {t.settings.releaseNotesLabel}
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        v{updateInfo.latest_version}
+                      </span>
                     </div>
-                    <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-200">
-                      {updateInfo.release_notes}
-                    </pre>
+                    <MarkdownView source={updateInfo.release_notes} />
                   </div>
                 )}
               </section>
