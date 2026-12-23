@@ -569,6 +569,7 @@ export function App() {
                 onBackToLibrary={() => selectTab("library")}
                 onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
                 onOpenFolder={handleOpenFolder}
+                onSaveSettings={handleSaveSettings}
                 onNotify={notify}
               />
             )}

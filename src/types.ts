@@ -307,6 +307,7 @@ export interface AppSettings {
   hotkeys: HotkeySettings;
   notifications: NotificationSettings;
   storage: StorageSettings;
+  editor_trim_limit_mb?: number | null;
 }
 
 export type SoundNotificationKind =

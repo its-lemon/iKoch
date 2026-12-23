@@ -238,6 +238,7 @@ export const ru = {
       "Будет сохранена именно текущая обрезка с таймлайна.",
     trimWeightLimitLabel: "Лимит веса, МБ (пусто = без сжатия)",
     trimLimitBtn: (mb: string) => `Обрезать и сжать (${mb})`,
+    trimLimitDoneTitle: "Клип обрезан и сжат",
     compressDiscordBtn: "Сжать для Discord",
     copySourceCtrlV: "Копировать исходник (Ctrl+V)",
     renderAndFormats: "Рендер и форматы",
@@ -341,6 +342,7 @@ export const ru = {
     tabNotifications: "Уведомления",
     tabAppearance: "Оформление",
     tabHotkeysStorage: "Хоткеи и Кэш",
+    tabSystem: "Система и обновления",
 
     // Capture tab
     videoSourceTitle: "Запись видео",

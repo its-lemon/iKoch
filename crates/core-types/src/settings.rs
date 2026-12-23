@@ -187,6 +187,8 @@ pub struct AppSettings {
     pub hotkeys: HotkeySettings,
     pub notifications: NotificationSettings,
     pub storage: StorageSettings,
+    /// Saved editor trim size limit in megabytes (`None` = lossless trim).
+    pub editor_trim_limit_mb: Option<u32>,
 }
 
 impl Default for AppSettings {
@@ -206,6 +208,7 @@ impl Default for AppSettings {
             hotkeys: HotkeySettings::default(),
             notifications: NotificationSettings::default(),
             storage: StorageSettings::default(),
+            editor_trim_limit_mb: None,
         }
     }
 }
@@ -251,6 +254,9 @@ impl AppSettings {
         self.audio.sample_rate_hz = 48_000;
         self.audio.channels = 2;
         self.audio.aac_bitrate_kbps = self.audio.aac_bitrate_kbps.clamp(64, 320);
+        if let Some(limit) = self.editor_trim_limit_mb {
+            self.editor_trim_limit_mb = Some(limit.clamp(1, 500));
+        }
         self.replay_buffer.duration_secs = self
             .replay_buffer
             .duration_secs
