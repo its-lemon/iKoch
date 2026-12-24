@@ -599,7 +599,7 @@ export const en: Translations = {
       gpuEncoder:
         "'Auto' uses your GPU hardware encoder (NVENC/AMF/QSV) with near-zero FPS impact. Software mode uses CPU.",
       rateControl:
-        "VBR adapts bitrate to scene motion and saves space. CBR keeps a constant bitrate, while CQP targets fixed visual quality.",
+        "VBR adapts bitrate to scene motion and saves space without exceeding your selected bitrate. CBR holds a constant stream at your selected bitrate.",
       bitrate:
         "Higher bitrate improves motion clarity at the cost of larger files and more RAM. 12–20 Mbps is ideal for 1080p60.",
       replayEnabled:
