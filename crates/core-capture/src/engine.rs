@@ -538,13 +538,10 @@ fn run_capture_loop(
     }
 }
 
-fn choose_wgc_pixel_format(hdr_mode: HdrMode) -> DirectXPixelFormat {
-    match hdr_mode {
-        HdrMode::PreserveHdr10 => DirectXPixelFormat::R16G16B16A16Float,
-        HdrMode::AutoToneMapToSdr | HdrMode::ForceSdrClamp => {
-            DirectXPixelFormat::B8G8R8A8UIntNormalized
-        }
-    }
+fn choose_wgc_pixel_format(_hdr_mode: HdrMode) -> DirectXPixelFormat {
+    // All modes currently capture in SDR BGRA: the encoder pipeline is 8-bit NV12 (H.264/HEVC
+    // 8-bit) without HDR metadata, so requesting FP16 would only produce washed-out colors.
+    DirectXPixelFormat::B8G8R8A8UIntNormalized
 }
 
 fn open_wgc_session(
