@@ -601,7 +601,7 @@ export const en: Translations = {
       rateControl:
         "VBR adapts bitrate to scene motion and saves space without exceeding your selected bitrate. CBR holds a constant stream at your selected bitrate.",
       bitrate:
-        "Higher bitrate improves motion clarity at the cost of larger files and more RAM. 12–20 Mbps is ideal for 1080p60.",
+        "Higher bitrate improves motion clarity at the cost of larger files and more RAM. 8–20 Mbps is ideal for 1080p60; 1–4 Mbps is enough for screen recording.",
       replayEnabled:
         "Continuously keeps the last N seconds in RAM so you can save a clip anytime with F9.",
       replayDuration:

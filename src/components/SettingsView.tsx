@@ -1394,10 +1394,12 @@ export function SettingsView({
                 {/* Fine Bitrate Slider */}
                 <AccentSlider
                   label={t.settings.bitrate}
-                  valueBadge={`${(draft.video.bitrate_kbps / 1000).toFixed(0)} ${t.mbpsWord}`}
-                  min={2000}
+                  valueBadge={`${(draft.video.bitrate_kbps / 1000).toFixed(
+                    draft.video.bitrate_kbps % 1000 === 0 ? 0 : 1
+                  )} ${t.mbpsWord}`}
+                  min={1000}
                   max={80000}
-                  step={1000}
+                  step={500}
                   value={draft.video.bitrate_kbps}
                   onChange={(val) =>
                     updateDebounced((p) => ({
