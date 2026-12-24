@@ -1634,6 +1634,7 @@ fn encode_advanced_mp4(
     req: &AdvancedExportRequest,
     graph: &BuiltFilterGraph,
     discord_video_kbps: Option<u32>,
+    attempt: u32,
 ) -> Result<(), String> {
     let audio_bitrate = if req.discord_preset.is_some() {
         "128k"
@@ -1657,15 +1658,21 @@ fn encode_advanced_mp4(
         }
         cmd.args(["-c:v", vcodec, "-preset", preset, "-pix_fmt", "yuv420p"]);
         if let Some(kbps) = discord_video_kbps {
-            let bv = format!("{kbps}k");
-            let maxr = format!("{}k", kbps + kbps / 10);
-            let bufs = format!("{}k", kbps);
+            // Quality-first encoding capped by the size budget: never inflates an easy or
+            // short clip up to the limit, while the VBV cap plus retry keeps it under budget.
+            let maxr = format!("{kbps}k");
+            let bufs = format!("{kbps}k");
             if vcodec == "h264_nvenc" {
+                let cq = (23 + attempt * 3).min(51);
+                let cq_str = cq.to_string();
                 cmd.args([
-                    "-rc", "cbr", "-b:v", &bv, "-maxrate", &maxr, "-bufsize", &bufs,
+                    "-rc", "vbr", "-cq", &cq_str, "-b:v", "0", "-maxrate", &maxr, "-bufsize",
+                    &bufs,
                 ]);
             } else {
-                cmd.args(["-b:v", &bv, "-maxrate", &maxr, "-bufsize", &bufs]);
+                let crf = (20 + attempt * 3).min(45);
+                let crf_str = crf.to_string();
+                cmd.args(["-crf", &crf_str, "-maxrate", &maxr, "-bufsize", &bufs]);
             }
         } else if vcodec == "h264_nvenc" {
             cmd.args(["-rc", "vbr", "-cq", "19"]);
@@ -1741,11 +1748,12 @@ pub fn run_advanced_export(req: &AdvancedExportRequest) -> Result<PathBuf, Strin
                 audio_kbps,
             )
             .unwrap_or(MIN_VIDEO_BITRATE_KBPS)
+            .min(200_000)
         });
         let mut attempts = 0u32;
 
         loop {
-            encode_advanced_mp4(&ffmpeg, req, &graph, discord_video_kbps)?;
+            encode_advanced_mp4(&ffmpeg, req, &graph, discord_video_kbps, attempts)?;
             let Some(limit) = limit_bytes else {
                 break;
             };
