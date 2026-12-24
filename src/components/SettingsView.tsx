@@ -39,7 +39,6 @@ import type {
   CustomThemeColors,
   EditorCacheStats,
   GpuVendorPreference,
-  HdrMode,
   PlatformInfo,
   MonitorInfo,
   NotificationSoundEntry,
@@ -969,12 +968,6 @@ export function SettingsView({
     label: o.label,
   }));
 
-  const hdrOptions: SelectOption[] = [
-    { value: "auto_tone_map_to_sdr", label: t.settings.hdrAuto },
-    { value: "force_sdr_clamp", label: t.settings.hdrForce },
-    { value: "preserve_hdr10", label: t.settings.hdrPreserve },
-  ];
-
   const av1Supported = supportedCodecs.includes("av1");
 
   const gpuOptions: SelectOption[] = [
@@ -1423,34 +1416,7 @@ export function SettingsView({
                       : t.settings.advancedCaptureHint
                   }
                 >
-                  <div
-                    className={`grid grid-cols-1 gap-4 ${
-                      isLinux ? "md:grid-cols-2" : "md:grid-cols-3"
-                    }`}
-                  >
-                    {!isLinux && (
-                      <div>
-                        <div className={`${labelTitleCls} flex items-center gap-1.5`}>
-                          <span>{t.settings.hdrConversion}</span>
-                          <InfoTooltip text={t.settings.tips.hdr} />
-                        </div>
-                        <CustomSelect
-                          value={draft.capture.hdr_mode}
-                          options={hdrOptions}
-                          onChange={(val) =>
-                            updateImmediate((p) => ({
-                              ...p,
-                              capture: {
-                                ...p.capture,
-                                hdr_mode: val as HdrMode,
-                              },
-                            }))
-                          }
-                          ariaLabel={t.settings.hdrConversion}
-                        />
-                      </div>
-                    )}
-
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     {!isLinux && (
                       <div>
                         <div className={`${labelTitleCls} flex items-center gap-1.5`}>
