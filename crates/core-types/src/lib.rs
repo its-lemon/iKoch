@@ -125,8 +125,10 @@ mod tests {
     fn settings_and_metadata_roundtrip_json() -> Result<(), serde_json::Error> {
         let mut settings = AppSettings::default();
         settings.replay_buffer.duration_secs = 999;
+        settings.video.rate_control = RateControlMode::Cqp;
         settings.normalize();
         assert_eq!(settings.replay_buffer.duration_secs, MAX_REPLAY_DURATION_SECS);
+        assert_eq!(settings.video.rate_control, RateControlMode::Vbr);
         assert!(settings.estimated_ring_buffer_bytes() > 0);
 
         let json = serde_json::to_string(&settings)?;
