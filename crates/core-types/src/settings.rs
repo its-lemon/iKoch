@@ -219,6 +219,11 @@ impl AppSettings {
         self.video.fps = self.video.fps.clamp(15, 240);
         self.video.bitrate_kbps = self.video.bitrate_kbps.clamp(1_000, 150_000);
         self.video.gop_seconds = 2;
+        // CQP ignored the bitrate slider in practice; keep old configs on VBR so the selected
+        // bitrate is always honored.
+        if self.video.rate_control == RateControlMode::Cqp {
+            self.video.rate_control = RateControlMode::Vbr;
+        }
         self.audio.game_volume = self.audio.game_volume.clamp(0.0, 5.0);
         self.audio.mic_volume = self.audio.mic_volume.clamp(0.0, 5.0);
         self.audio.secondary_volume = self.audio.secondary_volume.clamp(0.0, 5.0);

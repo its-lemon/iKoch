@@ -981,7 +981,6 @@ export function SettingsView({
   const rateControlOptions: SelectOption[] = [
     { value: "vbr", label: t.settings.rcVbr },
     { value: "cbr", label: t.settings.rcCbr },
-    { value: "cqp", label: t.settings.rcCqp },
   ];
 
   const gameAudioOptions: SelectOption[] = [

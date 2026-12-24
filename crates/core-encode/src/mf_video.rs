@@ -997,16 +997,13 @@ fn get_codec_bool(api: &ICodecAPI, guid: &GUID) -> Option<bool> {
 fn encoder_rate_params(config: &MfVideoEncoderConfig) -> (u32, u32, u32, u32, u32) {
     let rc_mode = match config.rate_control {
         RateControlMode::Cbr => eAVEncCommonRateControlMode_CBR.0 as u32,
-        RateControlMode::Vbr => eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32,
-        RateControlMode::Cqp => eAVEncCommonRateControlMode_Quality.0 as u32,
-    };
-    let target_bps = config.bitrate_kbps.saturating_mul(1000);
-    let max_bps = match config.rate_control {
-        RateControlMode::Cbr => target_bps,
         RateControlMode::Vbr | RateControlMode::Cqp => {
-            ((f64::from(target_bps) * 1.35).round() as u32).max(target_bps)
+            eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32
         }
     };
+    let target_bps = config.bitrate_kbps.saturating_mul(1000);
+    // VBR may drop below the selected bitrate on simple scenes, but must never exceed it.
+    let max_bps = target_bps;
     // 1-second HRD/VBV buffer in bytes constrains short-term spikes without starving keyframes.
     let vbv_bytes = (target_bps / 8).max(65_536);
     let gop_frames = config.fps.saturating_mul(config.gop_seconds);
@@ -1062,36 +1059,24 @@ fn configure_codec_api(api: &ICodecAPI, config: &MfVideoEncoderConfig, stage: &s
         &variant_u32(rc_mode),
     );
 
-    match config.rate_control {
-        RateControlMode::Vbr | RateControlMode::Cbr => {
-            set_codec_value(
-                api,
-                &CODECAPI_AVEncCommonMeanBitRate,
-                "CODECAPI_AVEncCommonMeanBitRate",
-                &variant_u32(target_bps),
-            );
-            set_codec_value(
-                api,
-                &CODECAPI_AVEncCommonMaxBitRate,
-                "CODECAPI_AVEncCommonMaxBitRate",
-                &variant_u32(max_bps),
-            );
-            set_codec_value(
-                api,
-                &CODECAPI_AVEncCommonBufferSize,
-                "CODECAPI_AVEncCommonBufferSize",
-                &variant_u32(vbv_bytes),
-            );
-        }
-        RateControlMode::Cqp => {
-            set_codec_value(
-                api,
-                &CODECAPI_AVEncCommonMeanBitRate,
-                "CODECAPI_AVEncCommonMeanBitRate",
-                &variant_u32(target_bps),
-            );
-        }
-    }
+    set_codec_value(
+        api,
+        &CODECAPI_AVEncCommonMeanBitRate,
+        "CODECAPI_AVEncCommonMeanBitRate",
+        &variant_u32(target_bps),
+    );
+    set_codec_value(
+        api,
+        &CODECAPI_AVEncCommonMaxBitRate,
+        "CODECAPI_AVEncCommonMaxBitRate",
+        &variant_u32(max_bps),
+    );
+    set_codec_value(
+        api,
+        &CODECAPI_AVEncCommonBufferSize,
+        "CODECAPI_AVEncCommonBufferSize",
+        &variant_u32(vbv_bytes),
+    );
 
     info!(
         "Configured MFT ICodecAPI [{stage}] ({:?}): requested=[mode={}, mean={} bps, max={} bps, vbv={} B, gop={}f ({}s)], readback=[mode={:?}, mean={:?}, max={:?}, vbv={:?}, gop={:?}, cabac={:?}]",
@@ -1126,7 +1111,8 @@ fn verify_or_reapply_codec_api(api: &ICodecAPI, config: &MfVideoEncoderConfig, s
         rb_rc, rb_mean, rb_max, rb_vbv, rb_gop, rb_cabac
     );
 
-    let is_constrained_rc = matches!(config.rate_control, RateControlMode::Vbr | RateControlMode::Cbr);
+    let is_constrained_rc =
+        matches!(config.rate_control, RateControlMode::Vbr | RateControlMode::Cbr | RateControlMode::Cqp);
     let rc_drifted = rb_rc != Some(rc_mode);
     let mean_drifted = rb_mean != Some(target_bps);
     let max_drifted = is_constrained_rc && rb_max != Some(max_bps);

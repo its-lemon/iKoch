@@ -586,22 +586,12 @@ fn build_gsr_common_args_full(
     restore_portal_session: bool,
     force_portal: bool,
 ) -> (Vec<String>, String) {
-    let quality = match settings.video.bitrate_kbps {
-        0..=8_000 => "medium",
-        8_001..=18_000 => "high",
-        18_001..=35_000 => "very_high",
-        _ => "ultra",
-    };
-    // gpu-screen-recorder only accepts a numeric bitrate in CBR mode; its VBR mode picks from
-    // fixed quality presets and ignores the requested kbps (e.g. 8 Mbps -> "high" ~20 Mbps).
-    // Use CBR with the exact target bitrate for both CBR and VBR so the selected bitrate in
-    // settings matches the saved clip's bitrate. CQP keeps its quality-preset mapping.
+    // gpu-screen-recorder only accepts a numeric bitrate in CBR mode; its VBR/QP modes pick
+    // from fixed quality presets and ignore the requested kbps (e.g. 8 Mbps -> "high" ~20 Mbps).
+    // Always pass the exact selected bitrate so clips never grow past the user's setting.
+    let bitrate = settings.video.bitrate_kbps.clamp(1000, 150_000).to_string();
     let (bm, q) = match settings.video.rate_control {
-        RateControlMode::Cbr | RateControlMode::Vbr => (
-            "cbr",
-            settings.video.bitrate_kbps.clamp(1000, 150_000).to_string(),
-        ),
-        RateControlMode::Cqp => ("qp", quality.to_string()),
+        RateControlMode::Cbr | RateControlMode::Vbr | RateControlMode::Cqp => ("cbr", bitrate),
     };
     // `-s` is an output resolution limit (no upscaling, aspect preserved); 0x0 = native.
     let resolution_arg = match settings.video.resolution {
@@ -1242,8 +1232,8 @@ mod tests {
 
         settings.video.rate_control = RateControlMode::Cqp;
         let cqp_high = build_gsr_common_args_with_audio(false, &target, &settings, true, false);
-        assert!(cqp_high.windows(2).any(|w| w == ["-bm", "qp"]));
-        assert!(cqp_high.windows(2).any(|w| w == ["-q", "high"]));
+        assert!(cqp_high.windows(2).any(|w| w == ["-bm", "cbr"]));
+        assert!(cqp_high.windows(2).any(|w| w == ["-q", "15000"]));
 
         settings.audio.app_audio_slots = vec![
             core_types::AppAudioSlotConfig {
