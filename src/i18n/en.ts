@@ -28,6 +28,7 @@ export const en: Translations = {
     privacyError: "Privacy Mode Error",
     bookmarkUiLabel: "Bookmark (UI)",
     dismissToast: "Dismiss notification",
+    viewLoading: "Loading...",
   },
 
   toast: {
