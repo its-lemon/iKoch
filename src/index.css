@@ -314,6 +314,18 @@ input[type="range"].ikoch-slider::-webkit-slider-thumb {
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
+input[type="range"].ikoch-slider.mixer-slider {
+  height: 8px;
+  cursor: grab;
+}
+input[type="range"].ikoch-slider.mixer-slider:active {
+  cursor: grabbing;
+}
+input[type="range"].ikoch-slider.mixer-slider::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+}
+
 input[type="range"].ikoch-slider:hover::-webkit-slider-thumb {
   transform: scale(1.12);
   box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.36),

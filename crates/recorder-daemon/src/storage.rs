@@ -91,6 +91,80 @@ pub fn apply_temp_cache_policy(storage: &StorageSettings) -> (usize, u64) {
     }
 }
 
+fn path_stats(path: &Path) -> (usize, u64) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (0, 0);
+    };
+    if meta.is_file() {
+        return (1, meta.len());
+    }
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            let (n, b) = path_stats(&entry.path());
+            files += n;
+            bytes = bytes.saturating_add(b);
+        }
+    }
+    (files, bytes)
+}
+
+/// Permanently deletes trash entries older than `retention_days` (`None` keeps them forever).
+/// Falls back to the entry folder's modification time when the manifest is missing or damaged.
+/// Returns `(deleted_file_count, freed_bytes)`.
+pub fn cleanup_expired_clip_trash(trash_root: &Path, retention_days: Option<u32>) -> (usize, u64) {
+    let Some(days) = retention_days else {
+        return (0, 0);
+    };
+    let max_age_secs = u64::from(days) * 24 * 60 * 60;
+    let Ok(entries) = fs::read_dir(trash_root) else {
+        return (0, 0);
+    };
+    let now = SystemTime::now();
+    let now_unix = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let manifest_created = fs::read_to_string(dir.join("manifest.json"))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v.get("created_at_unix").and_then(serde_json::Value::as_u64));
+        let created = manifest_created.or_else(|| {
+            fs::metadata(&dir)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|mtime| now.duration_since(mtime).ok())
+                .map(|age| now_unix.saturating_sub(age.as_secs()))
+        });
+        let Some(created) = created else {
+            continue;
+        };
+        if now_unix.saturating_sub(created) > max_age_secs {
+            let (files, bytes) = path_stats(&dir);
+            if fs::remove_dir_all(&dir).is_ok() {
+                removed_files += files;
+                freed_bytes = freed_bytes.saturating_add(bytes);
+            }
+        }
+    }
+    if removed_files > 0 {
+        info!(
+            "Auto-cleaned {} file(s) ({:.2} MiB freed) from clip trash '{}'",
+            removed_files,
+            (freed_bytes as f64) / (1024.0 * 1024.0),
+            trash_root.display()
+        );
+    }
+    (removed_files, freed_bytes)
+}
+
 fn clear_directory_contents(dir: &Path) -> (usize, u64) {
     let Ok(entries) = fs::read_dir(dir) else {
         return (0, 0);
@@ -1154,6 +1228,46 @@ mod tests {
         for meta in [&root_clip, &folder_clip, &session_meta, &edited_clip] {
             let _ = fs::remove_file(ClipMetadata::sidecar_path_for(&meta.file_path));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_expired_clip_trash_respects_retention_and_manifest_age() -> Result<(), String> {
+        let trash_root = std::env::temp_dir().join(format!("ikoch_trash_{}", Uuid::new_v4()));
+        let expired = trash_root.join("expired");
+        let fresh = trash_root.join("fresh");
+        let damaged = trash_root.join("damaged");
+        fs::create_dir_all(&expired).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&damaged).map_err(|e| e.to_string())?;
+        fs::write(expired.join("clip.mp4"), vec![0u8; 2048]).map_err(|e| e.to_string())?;
+        fs::write(expired.join("manifest.json"), r#"{"created_at_unix": 0}"#)
+            .map_err(|e| e.to_string())?;
+        fs::write(fresh.join("clip.mp4"), vec![0u8; 1024]).map_err(|e| e.to_string())?;
+        fs::write(damaged.join("clip.mp4"), vec![0u8; 512]).map_err(|e| e.to_string())?;
+        fs::write(damaged.join("manifest.json"), "{not json").map_err(|e| e.to_string())?;
+
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        fs::write(
+            fresh.join("manifest.json"),
+            format!(r#"{{"created_at_unix": {now}}}"#),
+        )
+        .map_err(|e| e.to_string())?;
+
+        // None keeps everything, including very old entries.
+        assert_eq!(cleanup_expired_clip_trash(&trash_root, None), (0, 0));
+        assert!(expired.exists());
+
+        let (files, bytes) = cleanup_expired_clip_trash(&trash_root, Some(7));
+        assert_eq!(files, 2);
+        assert!(bytes >= 2048, "freed bytes should include both trash files");
+        assert!(!expired.exists(), "expired trash entry should be removed");
+        assert!(fresh.exists(), "fresh trash entry should remain");
+        assert!(damaged.exists(), "fresh entry with damaged manifest should remain");
+
+        let _ = fs::remove_dir_all(&trash_root);
         Ok(())
     }
 }

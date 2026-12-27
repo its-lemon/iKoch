@@ -456,10 +456,6 @@ struct TrashManifest {
     files: Vec<TrashFileEntry>,
 }
 
-fn trash_retention_secs(days: u32) -> u64 {
-    u64::from(days) * 24 * 60 * 60
-}
-
 fn now_unix_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -546,46 +542,6 @@ fn path_stats(path: &Path) -> (usize, u64) {
     (files, bytes)
 }
 
-/// Purges trash entries older than `retention_days` (`None` keeps them forever).
-/// Returns `(deleted_file_count, freed_bytes)`.
-fn cleanup_expired_trash_entries(
-    trash_root: &Path,
-    retention_days: Option<u32>,
-) -> (usize, u64) {
-    let Some(days) = retention_days else {
-        return (0, 0);
-    };
-    let max_age_secs = trash_retention_secs(days);
-    let Ok(entries) = fs::read_dir(trash_root) else {
-        return (0, 0);
-    };
-    let now = now_unix_secs();
-    let mut removed_files = 0usize;
-    let mut freed_bytes = 0u64;
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        let manifest_path = dir.join("manifest.json");
-        let created = fs::read_to_string(&manifest_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<TrashManifest>(&raw).ok())
-            .map(|m| m.created_at_unix);
-        let Some(created) = created else {
-            continue;
-        };
-        if now.saturating_sub(created) > max_age_secs {
-            let (files, bytes) = path_stats(&dir);
-            if fs::remove_dir_all(&dir).is_ok() {
-                removed_files += files;
-                freed_bytes = freed_bytes.saturating_add(bytes);
-            }
-        }
-    }
-    (removed_files, freed_bytes)
-}
-
 /// Permanently removes every entry inside the app trash folder.
 /// Returns `(deleted_file_count, freed_bytes)`.
 fn clear_trash_entries(trash_root: &Path) -> (usize, u64) {
@@ -614,7 +570,7 @@ fn clear_trash_entries(trash_root: &Path) -> (usize, u64) {
 pub(crate) fn cleanup_expired_clip_trash(
     storage: &core_types::StorageSettings,
 ) -> (usize, u64) {
-    cleanup_expired_trash_entries(
+    recorder_daemon::cleanup_expired_clip_trash(
         &core_types::ikoch_clip_trash_dir(),
         storage.trash_retention_days,
     )
@@ -681,7 +637,7 @@ fn move_file_list_to_trash(
         return Err(format!("Failed to write trash manifest: {err}"));
     }
 
-    let _ = cleanup_expired_trash_entries(trash_root, retention_days);
+    let _ = recorder_daemon::cleanup_expired_clip_trash(trash_root, retention_days);
     Ok(trash_id)
 }
 
@@ -1336,9 +1292,12 @@ mod tests {
             serde_json::to_string(&manifest).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-        assert_eq!(cleanup_expired_trash_entries(&trash, None), (0, 0));
+        assert_eq!(
+            recorder_daemon::cleanup_expired_clip_trash(&trash, None),
+            (0, 0)
+        );
         assert!(trash.join(&id2).exists());
-        assert!(cleanup_expired_trash_entries(&trash, Some(7)).0 > 0);
+        assert!(recorder_daemon::cleanup_expired_clip_trash(&trash, Some(7)).0 > 0);
         assert!(!trash.join(&id2).exists());
 
         // Emptying removes remaining entries and reports freed bytes.

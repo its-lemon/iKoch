@@ -257,12 +257,15 @@ export function App() {
       await Promise.all([refreshSources(), refreshClips()]);
     })();
 
+    const isLinux =
+      typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
     const pollTimer = window.setInterval(() => {
+      if (document.hidden) return;
       api
         .getDaemonState()
         .then((snap) => applyDaemonSnapshot(snap))
         .catch(() => {});
-    }, 1500);
+    }, isLinux ? 2500 : 1500);
 
     return () => window.clearInterval(pollTimer);
   }, [applyDaemonSnapshot, notify, refreshClips, refreshSources]);

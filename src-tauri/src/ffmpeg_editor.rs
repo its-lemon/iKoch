@@ -947,31 +947,32 @@ pub fn run_fast_trim(req: &TrimRequest) -> Result<PathBuf, String> {
     };
     let dur_s = format!("{dur_val:.3}");
 
+    // Fast presets keep short trims near-instant while staying visually transparent at CRF/CQ ~18-20.
     let vcodec_candidates: Vec<(&str, &[&str])> =
         match probed.video_codec.to_ascii_lowercase().as_str() {
             "hevc" | "h265" => vec![
-                ("hevc_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+                ("hevc_nvenc", &["-preset", "p1", "-rc", "vbr", "-cq", "20"]),
+                ("h264_nvenc", &["-preset", "p1", "-rc", "vbr", "-cq", "20"]),
+                ("libx264", &["-preset", "superfast", "-crf", "20"]),
             ],
             "av1" => vec![
-                ("av1_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "22"]),
-                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
-                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+                ("av1_nvenc", &["-preset", "p2", "-rc", "vbr", "-cq", "22"]),
+                ("h264_nvenc", &["-preset", "p1", "-rc", "vbr", "-cq", "20"]),
+                ("libx264", &["-preset", "superfast", "-crf", "20"]),
             ],
             _ => vec![
-                ("h264_nvenc", &["-preset", "p4", "-rc", "vbr", "-cq", "19"]),
+                ("h264_nvenc", &["-preset", "p1", "-rc", "vbr", "-cq", "20"]),
                 (
                     "h264_amf",
                     &[
-                        "-quality", "balanced", "-rc", "cqp", "-qp_i", "18", "-qp_p", "18",
+                        "-quality", "speed", "-rc", "cqp", "-qp_i", "19", "-qp_p", "19",
                     ],
                 ),
                 (
                     "h264_qsv",
-                    &["-preset", "veryfast", "-global_quality", "18"],
+                    &["-preset", "veryfast", "-global_quality", "19"],
                 ),
-                ("libx264", &["-preset", "veryfast", "-crf", "18"]),
+                ("libx264", &["-preset", "superfast", "-crf", "20"]),
             ],
         };
 
@@ -1642,9 +1643,11 @@ fn encode_advanced_mp4(
         "192k"
     };
 
-    let mut encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "veryfast")];
+    let mut encoders_to_try = vec![("h264_nvenc", "p3"), ("libx264", "superfast")];
     if discord_video_kbps.is_some() {
-        encoders_to_try = vec![("h264_nvenc", "p5"), ("libx264", "medium")];
+        // Size-limited exports: fast presets still honor the VBV cap, and the retry loop
+        // corrects the bitrate if a fast attempt exceeds the requested file size.
+        encoders_to_try = vec![("h264_nvenc", "p3"), ("libx264", "veryfast")];
     }
 
     let mut last_err = String::new();

@@ -390,6 +390,8 @@ pub struct GameDetector {
     config: GameDetectionConfig,
     active_game: Option<DetectedGameInfo>,
     lost_since: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    last_probe_at: Option<Instant>,
 }
 
 impl GameDetector {
@@ -400,6 +402,8 @@ impl GameDetector {
             config,
             active_game: None,
             lost_since: None,
+            #[cfg(target_os = "linux")]
+            last_probe_at: None,
         }
     }
 
@@ -416,6 +420,19 @@ impl GameDetector {
 
     /// Inspects the foreground window & active process tree and returns any state transition.
     pub fn poll(&mut self) -> GameDetectionTransition {
+        // On Linux every probe opens an X11 connection and may scan /proc; checking 4 times
+        // per second is wasteful, so probe once per second and keep the loss check cheap.
+        #[cfg(target_os = "linux")]
+        {
+            let now = Instant::now();
+            if self
+                .last_probe_at
+                .is_some_and(|at| now.duration_since(at) < Duration::from_secs(1))
+            {
+                return self.check_active_game_lost();
+            }
+            self.last_probe_at = Some(now);
+        }
         if let Some(candidate) = probe_foreground_game(&self.config) {
             self.lost_since = None;
             let switched = self
@@ -429,8 +446,12 @@ impl GameDetector {
             return GameDetectionTransition::NoChange;
         }
 
-        // Foreground window is not a qualifying game; verify whether the previously tracked
-        // game is still running (Alt+Tab grace period) or exited.
+        self.check_active_game_lost()
+    }
+
+    // Foreground window is not a qualifying game; verify whether the previously tracked
+    // game is still running (Alt+Tab grace period) or exited.
+    fn check_active_game_lost(&mut self) -> GameDetectionTransition {
         let Some(current) = self.active_game.clone() else {
             self.lost_since = None;
             return GameDetectionTransition::NoChange;
