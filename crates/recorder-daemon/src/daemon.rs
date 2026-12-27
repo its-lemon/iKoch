@@ -2076,6 +2076,7 @@ fn run_coordinator_loop(
     let snapshot_interval = Duration::from_millis(250);
     let mut last_snapshot_publish = Instant::now();
     let mut last_cache_prune = Instant::now();
+    let mut last_trash_cleanup = Instant::now();
     let mut last_hotkey_action: Option<(HotkeyAction, Instant)> = None;
 
     while !stop_flag.load(Ordering::Relaxed) {
@@ -2209,6 +2210,21 @@ fn run_coordinator_loop(
                             .name("ikoch-cache-prune".to_string())
                             .spawn(move || {
                                 prune_temp_cache_to_limit(&temp_dir, max_bytes);
+                            });
+                    }
+                }
+                // Auto-clean expired deleted clips even when the app stays open in the tray for days.
+                if last_trash_cleanup.elapsed() >= Duration::from_secs(600) {
+                    last_trash_cleanup = Instant::now();
+                    let retention = rt.settings.storage.trash_retention_days;
+                    if retention.is_some() {
+                        let _ = thread::Builder::new()
+                            .name("ikoch-trash-cleanup".to_string())
+                            .spawn(move || {
+                                crate::storage::cleanup_expired_clip_trash(
+                                    &core_types::ikoch_clip_trash_dir(),
+                                    retention,
+                                );
                             });
                     }
                 }

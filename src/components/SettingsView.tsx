@@ -1359,7 +1359,7 @@ export function SettingsView({
                   <div>
                     <div className={`${labelTitleCls} flex items-center gap-1.5`}>
                       <span>{t.settings.qualityPresetLabel}</span>
-                      <InfoTooltip text={t.settings.tips.rateControl} />
+                      <InfoTooltip text={t.settings.tips.bitrate} />
                     </div>
                     <SegmentedControl
                       value={qualityPreset}
