@@ -177,6 +177,7 @@ export interface AudioSettings {
   separate_tracks: boolean;
   apply_volumes_to_editor?: boolean;
   app_audio_slots?: AppAudioSlotConfig[];
+  collapsed_timeline_tracks?: string[];
 }
 
 export interface UpdateInfo {

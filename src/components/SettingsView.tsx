@@ -53,7 +53,11 @@ import type {
   VideoCodec,
   WindowInfo,
 } from "../types";
-import { captureTargetKey, formatBytes } from "../utils/format";
+import {
+  captureTargetKey,
+  formatBytes,
+  trackDisplayName,
+} from "../utils/format";
 import {
   DEFAULT_CUSTOM_THEME,
   DEFAULT_UI_SETTINGS,
@@ -1099,6 +1103,21 @@ export function SettingsView({
     { key: "accent", label: t.settings.colorAccent },
     { key: "text_primary", label: t.settings.colorTextPrimary },
     { key: "text_secondary", label: t.settings.colorTextSecondary },
+  ];
+
+  const collapsedTrackOptions = [
+    { key: "audio_game", label: trackDisplayName("audio_game", "", lang) },
+    { key: "audio_mic", label: trackDisplayName("audio_mic", "", lang) },
+    {
+      key: "audio_secondary",
+      label: trackDisplayName("audio_secondary", "", lang),
+    },
+    ...(draft.audio.app_audio_slots ?? []).map((slot, idx) => ({
+      key: `audio_app_${idx}`,
+      label:
+        slot.label.trim() ||
+        trackDisplayName({ audio_app: idx }, `App ${idx + 1}`, lang),
+    })),
   ];
 
   return (
@@ -2247,6 +2266,47 @@ export function SettingsView({
                     ))}
                   </div>
                 )}
+              </section>
+
+              <section className={sectionCls}>
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    {t.settings.collapsedTracksTitle}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {t.settings.collapsedTracksDesc}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {collapsedTrackOptions.map((opt) => {
+                    const active = (
+                      draft.audio.collapsed_timeline_tracks ?? []
+                    ).includes(opt.key);
+                    return (
+                      <ToggleSwitch
+                        key={opt.key}
+                        checked={active}
+                        onChange={(next) =>
+                          updateImmediate((p) => {
+                            const current =
+                              p.audio.collapsed_timeline_tracks ?? [];
+                            const nextKeys = next
+                              ? Array.from(new Set([...current, opt.key]))
+                              : current.filter((k) => k !== opt.key);
+                            return {
+                              ...p,
+                              audio: {
+                                ...p.audio,
+                                collapsed_timeline_tracks: nextKeys,
+                              },
+                            };
+                          })
+                        }
+                        label={opt.label}
+                      />
+                    );
+                  })}
+                </div>
               </section>
 
               <section className={sectionCls}>

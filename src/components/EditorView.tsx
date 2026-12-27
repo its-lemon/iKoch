@@ -232,6 +232,13 @@ export function EditorView({
 
   const [trackMix, setTrackMix] = useState<TrackMixState[]>([]);
   const [hoveredTrackKey, setHoveredTrackKey] = useState<string | null>(null);
+  const [collapsedTrackKeys, setCollapsedTrackKeys] = useState<string[]>(
+    () => settings.audio.collapsed_timeline_tracks ?? []
+  );
+
+  useEffect(() => {
+    setCollapsedTrackKeys(settings.audio.collapsed_timeline_tracks ?? []);
+  }, [settings.audio.collapsed_timeline_tracks]);
 
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [busyElapsedSec, setBusyElapsedSec] = useState(0);
@@ -1106,6 +1113,21 @@ export function EditorView({
     return Math.min(100, Math.round(raw * volume * 100));
   };
 
+  const toggleTimelineTrackCollapsed = (key: string) => {
+    const next = collapsedTrackKeys.includes(key)
+      ? collapsedTrackKeys.filter((k) => k !== key)
+      : [...collapsedTrackKeys, key];
+    setCollapsedTrackKeys(next);
+    const base = settingsRef.current;
+    const nextSettings: AppSettings = {
+      ...base,
+      audio: { ...base.audio, collapsed_timeline_tracks: next },
+    };
+    void onSaveSettings(nextSettings).catch(() => {
+      // Keep the local timeline state even if saving failed transiently.
+    });
+  };
+
   const resetMixerToAudioSettings = () => {
     setMasterVolume(1);
     setTrackMix((prev) =>
@@ -1757,6 +1779,8 @@ export function EditorView({
             loadingMedia={loadingMedia}
             trackLevels={trackLevels}
             highlightedTrackKey={hoveredTrackKey}
+            collapsedTrackKeys={collapsedTrackKeys}
+            onToggleTrackCollapsed={toggleTimelineTrackCollapsed}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
             onUndo={handleUndo}
