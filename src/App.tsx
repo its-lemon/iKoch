@@ -1,10 +1,16 @@
-import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  startTransition,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
-import { EditorView } from "./components/EditorView";
-import { LibraryView, type LibraryPersistedState } from "./components/LibraryView";
-import { SettingsView } from "./components/SettingsView";
+import type { LibraryPersistedState } from "./components/LibraryView";
 import { Sidebar, type AppTab } from "./components/Sidebar";
 import {
   ToastBanner,
@@ -34,6 +40,29 @@ import {
   saveStoredLanguage,
   saveStoredTheme,
 } from "./utils/theme";
+
+// Load heavy screens on demand: the editor (timeline, mixer, waveforms) and
+// settings are split out of the initial bundle and only fetched when opened.
+const LibraryView = lazy(() =>
+  import("./components/LibraryView").then((m) => ({ default: m.LibraryView }))
+);
+const EditorView = lazy(() =>
+  import("./components/EditorView").then((m) => ({ default: m.EditorView }))
+);
+const SettingsView = lazy(() =>
+  import("./components/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+
+function ViewFallback({ label }: { label: string }) {
+  return (
+    <div className="flex h-full w-full items-center justify-center">
+      <div className="flex items-center gap-2.5 rounded-xl bg-white/[0.03] px-4 py-3 text-xs font-medium text-slate-400 ring-1 ring-white/[0.06]">
+        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/20 border-t-[var(--accent)]" />
+        {label}
+      </div>
+    </div>
+  );
+}
 
 const INITIAL_DAEMON: DaemonStateSnapshot = {
   tray_state: "idle",
@@ -526,74 +555,76 @@ export function App() {
           />
 
           <main className="flex-1 overflow-hidden bg-[var(--bg-app)]">
-            {activeTab === "library" && (
-              <LibraryView
-                clips={clips}
-                loading={loadingClips}
-                showCardSpecs={activeUi?.show_card_specs ?? true}
-                persistedState={libraryState}
-                onPersistedStateChange={setLibraryState}
-                scrollTopRef={libraryScrollTopRef}
-                visibleCountRef={libraryVisibleCountRef}
-                onRefresh={refreshClips}
-                onOpenEditor={(clip) => {
-                  setSelectedClip(clip);
-                  selectTab("editor");
-                }}
-                onClipUpdated={(updated) => {
-                  setClips((prev) =>
-                    prev.map((c) =>
-                      c.file_path === updated.file_path ? updated : c
-                    )
-                  );
-                  setSelectedClip((prev) =>
-                    prev && prev.file_path === updated.file_path ? updated : prev
-                  );
-                }}
-                onClipDeleted={(filePath) => {
-                  setClips((prev) =>
-                    prev.filter((c) => c.file_path !== filePath)
-                  );
-                  setSelectedClip((prev) =>
-                    prev && prev.file_path === filePath ? null : prev
-                  );
-                }}
-                onOpenFolder={handleOpenFolder}
-                onSelectMonitorOne={() => void handleSelectMonitorOne()}
-                onOpenSettings={() => selectTab("settings")}
-                onNotify={notify}
-              />
-            )}
+            <Suspense fallback={<ViewFallback label={t.app.viewLoading} />}>
+              {activeTab === "library" && (
+                <LibraryView
+                  clips={clips}
+                  loading={loadingClips}
+                  showCardSpecs={activeUi?.show_card_specs ?? true}
+                  persistedState={libraryState}
+                  onPersistedStateChange={setLibraryState}
+                  scrollTopRef={libraryScrollTopRef}
+                  visibleCountRef={libraryVisibleCountRef}
+                  onRefresh={refreshClips}
+                  onOpenEditor={(clip) => {
+                    setSelectedClip(clip);
+                    selectTab("editor");
+                  }}
+                  onClipUpdated={(updated) => {
+                    setClips((prev) =>
+                      prev.map((c) =>
+                        c.file_path === updated.file_path ? updated : c
+                      )
+                    );
+                    setSelectedClip((prev) =>
+                      prev && prev.file_path === updated.file_path ? updated : prev
+                    );
+                  }}
+                  onClipDeleted={(filePath) => {
+                    setClips((prev) =>
+                      prev.filter((c) => c.file_path !== filePath)
+                    );
+                    setSelectedClip((prev) =>
+                      prev && prev.file_path === filePath ? null : prev
+                    );
+                  }}
+                  onOpenFolder={handleOpenFolder}
+                  onSelectMonitorOne={() => void handleSelectMonitorOne()}
+                  onOpenSettings={() => selectTab("settings")}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeTab === "editor" && settings && (
-              <EditorView
-                clip={selectedClip}
-                settings={settings}
-                onBackToLibrary={() => selectTab("library")}
-                onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
-                onOpenFolder={handleOpenFolder}
-                onSaveSettings={handleSaveSettings}
-                onNotify={notify}
-              />
-            )}
+              {activeTab === "editor" && settings && (
+                <EditorView
+                  clip={selectedClip}
+                  settings={settings}
+                  onBackToLibrary={() => selectTab("library")}
+                  onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
+                  onOpenFolder={handleOpenFolder}
+                  onSaveSettings={handleSaveSettings}
+                  onNotify={notify}
+                />
+              )}
 
-            {activeTab === "settings" && settings && (
-              <SettingsView
-                settings={settings}
-                monitors={monitors}
-                windows={windows}
-                onRefreshSources={refreshSources}
-                onSaveSettings={handleSaveSettings}
-                onPreviewTheme={setPreviewTheme}
-                onPreviewCustomTheme={setPreviewCustomTheme}
-                onPreviewUi={setPreviewUi}
-                onChangeLanguageInstant={(l) =>
-                  void handleChangeLanguageInstant(l)
-                }
-                onOpenFolder={handleOpenFolder}
-                onNotify={notify}
-              />
-            )}
+              {activeTab === "settings" && settings && (
+                <SettingsView
+                  settings={settings}
+                  monitors={monitors}
+                  windows={windows}
+                  onRefreshSources={refreshSources}
+                  onSaveSettings={handleSaveSettings}
+                  onPreviewTheme={setPreviewTheme}
+                  onPreviewCustomTheme={setPreviewCustomTheme}
+                  onPreviewUi={setPreviewUi}
+                  onChangeLanguageInstant={(l) =>
+                    void handleChangeLanguageInstant(l)
+                  }
+                  onOpenFolder={handleOpenFolder}
+                  onNotify={notify}
+                />
+              )}
+            </Suspense>
           </main>
         </div>
 

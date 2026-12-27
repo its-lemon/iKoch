@@ -15,6 +15,29 @@ use tauri::PhysicalPosition;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tracing::{info, warn};
 
+/// Conservative WebView2 flags: keep wry's defaults, opt out of Edge background
+/// services/telemetry/component updates and cap the disk cache. Video/audio and
+/// local IPC remain untouched; all app WebViews share the same arguments so they
+/// can reuse one WebView2 data directory.
+#[cfg(windows)]
+const WEBVIEW2_BROWSER_ARGS: &str = concat!(
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,",
+    "msEdgeShoppingAssistant,msEdgeIdentityFRE,msEdgeTranslate",
+    " --disable-background-networking",
+    " --disable-component-update",
+    " --disable-component-extensions-with-background-pages",
+    " --disable-sync",
+    " --disable-extensions",
+    " --disable-default-apps",
+    " --disable-breakpad",
+    " --disable-client-side-phishing-detection",
+    " --disable-domain-reliability",
+    " --no-first-run",
+    " --no-default-browser-check",
+    " --no-pings",
+    " --disk-cache-size=67108864"
+);
+
 /// Global application state managed by Tauri across background tray & UI windows.
 pub struct AppState {
     daemon: Mutex<Option<RecorderDaemon>>,
@@ -289,14 +312,15 @@ pub fn open_or_focus_main_window(app: &AppHandle, route_hash: Option<&str>) {
 
     // Build WebviewWindow on a separate thread to avoid Windows WebView2 main-thread synchronous deadlocks.
     thread::spawn(move || {
-        match WebviewWindowBuilder::new(&handle, "main", target_url)
+        let builder = WebviewWindowBuilder::new(&handle, "main", target_url)
             .title("iKoch")
             .decorations(false)
             .inner_size(1240.0, 780.0)
             .min_inner_size(960.0, 620.0)
-            .center()
-            .build()
-        {
+            .center();
+        #[cfg(windows)]
+        let builder = builder.additional_browser_args(WEBVIEW2_BROWSER_ARGS);
+        match builder.build() {
             Ok(win) => {
                 let _ = win.show();
                 let _ = win.set_focus();
@@ -385,6 +409,8 @@ pub fn show_toast_overlay(app: &AppHandle, title: String, message: String, durat
                     .skip_taskbar(true)
                     .focused(false)
                     .resizable(false);
+            #[cfg(windows)]
+            let builder = builder.additional_browser_args(WEBVIEW2_BROWSER_ARGS);
 
             if let Ok(win) = builder.build() {
                 let _ = win.set_position(PhysicalPosition::new(x, y));

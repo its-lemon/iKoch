@@ -27,6 +27,7 @@ export const ru = {
     privacyError: "Ошибка Privacy Mode",
     bookmarkUiLabel: "Закладка (UI)",
     dismissToast: "Закрыть уведомление",
+    viewLoading: "Загрузка...",
   },
 
   // Toast overlay
