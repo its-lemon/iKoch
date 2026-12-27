@@ -431,6 +431,9 @@ export const ru = {
     micVolume: "Громкость микрофона",
     secondaryVolume: "Громкость доп. звука",
     applyVolumesToEditor: "Использовать эту громкость в редакторе",
+    collapsedTracksTitle: "Свёрнутые дорожки на таймлайне редактора",
+    collapsedTracksDesc:
+      "Выбранные дорожки открываются узкой полоской. Их также можно сворачивать и разворачивать кликом по названию на таймлайне.",
     appAudioTitle: "Звук отдельных программ",
     appAudioAddChannel: "+ Добавить программу",
     appAudioPickRunning: "+ Выбрать из запущенных",
