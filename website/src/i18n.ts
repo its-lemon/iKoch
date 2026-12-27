@@ -16,9 +16,9 @@ export const COPY = {
     advantages: [
       {
         icon: "gauge",
-        metric: "~20 МБ",
-        title: "Ожидание в трее",
-        desc: "В режиме «Авто-игра» на рабочем столе и 0 МБ на интерфейс при закрытии окна. При активной буферизации — ~90–120 МБ.",
+        metric: "~100 МБ",
+        title: "Фон в трее",
+        desc: "С запущенным фоновым буфером повтора приложение занимает около 100 МБ ОЗУ, а при закрытии окна интерфейс выгружается из памяти.",
       },
       {
         icon: "cpu",
@@ -70,7 +70,7 @@ export const COPY = {
     sidebarBuffer: "Replay Buffer",
     sidebarBufferValue: "30с / 30с",
     sidebarTray: "В трее",
-    sidebarTrayValue: "~20 МБ",
+    sidebarTrayValue: "~100 МБ",
     sidebarLicense: "Лицензия",
     sidebarLicenseValue: "MIT",
     sidebarPrivacy: "Реклама и аккаунты",
@@ -94,9 +94,9 @@ export const COPY = {
     advantages: [
       {
         icon: "gauge",
-        metric: "~20 MB",
-        title: "Idle Tray Footprint",
-        desc: "In Auto-Game idle mode (with 0 MB UI when closed to tray). During active 30s GPU buffering — ~90–120 MB RAM.",
+        metric: "~100 MB",
+        title: "Background Tray Footprint",
+        desc: "With the background replay buffer running, iKoch uses about 100 MB of RAM; closing the window frees the UI from memory.",
       },
       {
         icon: "cpu",
@@ -148,7 +148,7 @@ export const COPY = {
     sidebarBuffer: "Replay Buffer",
     sidebarBufferValue: "30s / 30s",
     sidebarTray: "In tray",
-    sidebarTrayValue: "~20 MB",
+    sidebarTrayValue: "~100 MB",
     sidebarLicense: "License",
     sidebarLicenseValue: "MIT",
     sidebarPrivacy: "Ads and accounts",
