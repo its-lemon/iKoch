@@ -43,7 +43,7 @@ export function ToastBanner({ toasts, onDismiss }: ToastBannerProps) {
         return (
           <div
             key={item.id}
-            className={`pointer-events-auto flex items-start gap-3 rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-md transition-all ${borderCls}`}
+            className={`ikoch-toast-in pointer-events-auto flex items-start gap-3 rounded-xl border px-3.5 py-2.5 shadow-2xl backdrop-blur-md ${borderCls}`}
           >
             <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconCls}`} />
             <div className="min-w-0 flex-1">

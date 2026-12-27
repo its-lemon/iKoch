@@ -291,6 +291,122 @@
   animation: toast-progress 2.6s linear forwards;
 }
 
+/* Lightweight UI transitions: transform/opacity only for the compositor. */
+@keyframes ikoch-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ikoch-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ikoch-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ikoch-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ikoch-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ikoch-tab-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ikoch-nav-pill-in {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) scaleY(0.25);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) scaleY(1);
+  }
+}
+
+.ikoch-view-enter {
+  animation: ikoch-view-enter 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ikoch-toast-in {
+  animation: ikoch-toast-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ikoch-menu-in {
+  transform-origin: top left;
+  animation: ikoch-menu-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ikoch-modal-backdrop {
+  animation: ikoch-fade-in 0.16s ease-out;
+}
+
+.ikoch-modal-card {
+  animation: ikoch-modal-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ikoch-tab-panel {
+  animation: ikoch-tab-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ikoch-nav-pill {
+  animation: ikoch-nav-pill-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Custom sleek range slider with accent track fill */
 input[type="range"].ikoch-slider {
   -webkit-appearance: none;
