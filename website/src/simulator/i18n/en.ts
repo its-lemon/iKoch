@@ -418,6 +418,9 @@ export const en: Translations = {
     micVolume: "Microphone volume",
     secondaryVolume: "Extra sound volume",
     applyVolumesToEditor: "Use this volume in the editor",
+    collapsedTracksTitle: "Collapsed tracks in the editor timeline",
+    collapsedTracksDesc:
+      "Chosen tracks open as narrow strips. You can also collapse or expand a track by clicking its name on the timeline.",
     appAudioTitle: "Sound from Individual Apps",
     appAudioAddChannel: "+ Add app",
     appAudioPickRunning: "+ Pick from running",

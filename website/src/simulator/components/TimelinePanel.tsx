@@ -37,6 +37,8 @@ interface TimelinePanelProps {
   loadingMedia: boolean;
   trackLevels?: Record<string, { volume: number; muted: boolean }>;
   highlightedTrackKey?: string | null;
+  collapsedTrackKeys?: string[];
+  onToggleTrackCollapsed?: (key: string) => void;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -218,6 +220,8 @@ const WaveformLanes = memo(function WaveformLanes({
   expandHint,
   trackLevels,
   highlightedTrackKey,
+  collapsedTrackKeys,
+  onToggleTrackCollapsed,
 }: {
   waveforms: TrackWaveform[];
   lang: AppLanguage;
@@ -230,10 +234,20 @@ const WaveformLanes = memo(function WaveformLanes({
   expandHint: string;
   trackLevels?: Record<string, { volume: number; muted: boolean }>;
   highlightedTrackKey?: string | null;
+  collapsedTrackKeys?: string[];
+  onToggleTrackCollapsed?: (key: string) => void;
 }) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const hasManyTracks = waveforms.length > 3;
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [localCollapsed, setLocalCollapsed] = useState<Record<string, boolean>>(
+    {}
+  );
+  const collapsedSet = useMemo(() => {
+    if (collapsedTrackKeys) return new Set(collapsedTrackKeys);
+    return new Set(
+      Object.keys(localCollapsed).filter((key) => localCollapsed[key])
+    );
+  }, [collapsedTrackKeys, localCollapsed]);
   const outsideSpans = useMemo(
     () => outsideSegmentSpans(segments, durationSec),
     [segments, durationSec]
@@ -268,12 +282,28 @@ const WaveformLanes = memo(function WaveformLanes({
   }, [highlightedTrackKey, hasManyTracks]);
 
   const toggleCollapsed = (key: string) => {
-    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (onToggleTrackCollapsed) {
+      onToggleTrackCollapsed(key);
+      return;
+    }
+    setLocalCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   return (
     <div
       ref={lanesRef}
+      onPointerDown={(e) => {
+        if (!hasManyTracks) return;
+        const el = lanesRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const scrollbarWidth = el.offsetWidth - el.clientWidth;
+        // Clicking/dragging the lane list scrollbar must not seek the timeline
+        // or flash the red playhead at the far right edge.
+        if (scrollbarWidth > 0 && e.clientX >= rect.left + el.clientWidth) {
+          e.stopPropagation();
+        }
+      }}
       className={`space-y-1 ${
         hasManyTracks ? "max-h-[164px] overflow-y-auto pr-1" : ""
       }`}
@@ -289,7 +319,7 @@ const WaveformLanes = memo(function WaveformLanes({
           const level = trackLevels?.[key];
           const muted = Boolean(level?.muted);
           const scale = level ? waveformHeightScale(level.volume) : 1;
-          const isCollapsed = Boolean(collapsed[key]);
+          const isCollapsed = collapsedSet.has(key);
           const isHighlighted = highlightedTrackKey === key;
           const isDimmed = Boolean(highlightedTrackKey) && !isHighlighted;
           return (
@@ -376,6 +406,8 @@ export function TimelinePanel({
   loadingMedia,
   trackLevels,
   highlightedTrackKey,
+  collapsedTrackKeys,
+  onToggleTrackCollapsed,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -814,6 +846,8 @@ export function TimelinePanel({
             expandHint={t.timeline.expandTrackHint}
             trackLevels={trackLevels}
             highlightedTrackKey={highlightedTrackKey}
+            collapsedTrackKeys={collapsedTrackKeys}
+            onToggleTrackCollapsed={onToggleTrackCollapsed}
           />
 
           {/* Playhead Scrubber */}

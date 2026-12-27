@@ -99,6 +99,7 @@ let mockSettings: AppSettings = {
     aac_bitrate_kbps: 192,
     separate_tracks: true,
     apply_volumes_to_editor: true,
+    collapsed_timeline_tracks: [],
     app_audio_slots: [
       {
         id: "discord",
