@@ -153,8 +153,35 @@ const WaveformLanes = memo(function WaveformLanes({
   trackLevels?: Record<string, { volume: number; muted: boolean }>;
   highlightedTrackKey?: string | null;
 }) {
+  const lanesRef = useRef<HTMLDivElement | null>(null);
+  const hasManyTracks = waveforms.length > 3;
+
+  // When hovering a mixer card, bring its waveform lane into view if the
+  // scrollable timeline list is scrolled away from it.
+  useEffect(() => {
+    if (!highlightedTrackKey || !hasManyTracks) return;
+    const list = lanesRef.current;
+    if (!list) return;
+    const target = Array.from(list.children).find(
+      (child) => child.getAttribute("data-track-key") === highlightedTrackKey
+    ) as HTMLElement | undefined;
+    if (!target) return;
+    const top = target.offsetTop;
+    const bottom = top + target.offsetHeight;
+    if (top < list.scrollTop) {
+      list.scrollTop = top;
+    } else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight;
+    }
+  }, [highlightedTrackKey, hasManyTracks]);
+
   return (
-    <div className="space-y-1">
+    <div
+      ref={lanesRef}
+      className={`space-y-1 ${
+        hasManyTracks ? "max-h-[164px] overflow-y-auto pr-1" : ""
+      }`}
+    >
       {waveforms.length === 0 ? (
         <div className="flex h-12 items-center justify-center rounded-lg bg-white/[0.025] text-xs text-slate-500">
           {loadingMedia ? loadingLabel : noAudioLabel}
@@ -173,6 +200,7 @@ const WaveformLanes = memo(function WaveformLanes({
           return (
             <div
               key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
+              data-track-key={key}
               className={`rounded-lg px-2 py-1 transition-all ${
                 isHighlighted
                   ? "bg-[rgb(var(--accent-rgb)/0.2)] ring-1 ring-[var(--accent-hover)]"
