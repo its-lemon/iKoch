@@ -156,6 +156,11 @@ const WaveformLanes = memo(function WaveformLanes({
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const hasManyTracks = waveforms.length > 3;
 
+  // Reset to the first track when loading another clip or media.
+  useEffect(() => {
+    if (lanesRef.current) lanesRef.current.scrollTop = 0;
+  }, [waveforms]);
+
   // When hovering a mixer card, bring its waveform lane into view if the
   // scrollable timeline list is scrolled away from it.
   useEffect(() => {
@@ -166,8 +171,12 @@ const WaveformLanes = memo(function WaveformLanes({
       (child) => child.getAttribute("data-track-key") === highlightedTrackKey
     ) as HTMLElement | undefined;
     if (!target) return;
-    const top = target.offsetTop;
-    const bottom = top + target.offsetHeight;
+    // Measure against the scroll container, not offsetParent: the lane's
+    // offsetTop is relative to a positioned ancestor outside the list.
+    const listRect = list.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = targetRect.top - listRect.top + list.scrollTop;
+    const bottom = top + targetRect.height;
     if (top < list.scrollTop) {
       list.scrollTop = top;
     } else if (bottom > list.scrollTop + list.clientHeight) {
