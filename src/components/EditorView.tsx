@@ -2080,11 +2080,11 @@ export function EditorView({
       {saveChoiceModal && (
         <div
           onClick={() => setSaveChoiceModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="ikoch-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--bg-panel)] p-5 shadow-2xl"
+            className="ikoch-modal-card w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--bg-panel)] p-5 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

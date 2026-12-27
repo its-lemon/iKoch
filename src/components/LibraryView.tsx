@@ -875,7 +875,7 @@ export function LibraryView({
                       confirmDelete: false,
                     });
                   }}
-                  className="clip-card-perf group flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-card,rgba(255,255,255,0.03))] ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition-colors duration-150 hover:ring-[rgb(var(--accent-rgb)/0.55)]"
+                  className="clip-card-perf group flex flex-col overflow-hidden rounded-2xl bg-[var(--bg-card,rgba(255,255,255,0.03))] ring-1 ring-[var(--border-subtle,rgba(255,255,255,0.06))] transition-[transform,box-shadow,background-color] duration-150 ease-out hover:-translate-y-0.5 hover:ring-[rgb(var(--accent-rgb)/0.55)] active:translate-y-0"
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
@@ -891,7 +891,7 @@ export function LibraryView({
                         alt={clip.title}
                         loading="lazy"
                         decoding="async"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black">
@@ -948,7 +948,7 @@ export function LibraryView({
                     {/* Hover Floating Quick Actions Bar */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className={`absolute bottom-9 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${
+                      className={`absolute bottom-9 flex translate-y-1 items-center justify-center opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover:translate-y-0 group-hover:opacity-100 ${
                         isDenseGrid ? "inset-x-2 gap-1" : "inset-x-3 gap-1.5"
                       }`}
                     >
@@ -1179,7 +1179,7 @@ export function LibraryView({
             top: contextMenu.y,
             backgroundColor: "var(--bg-card, #131826)",
           }}
-          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
+          className="ikoch-menu-in fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
         >
           <button
             type="button"
