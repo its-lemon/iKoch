@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Code2,
@@ -31,6 +31,8 @@ const LINUX_INSTALL_CMD =
 
 type SectionId = "overview" | "demo" | "features" | "install";
 
+const SECTION_IDS: SectionId[] = ["overview", "demo", "features", "install"];
+
 export function App() {
   const [lang, setLang] = useState<Lang>("ru");
   const [version, setVersion] = useState<string>(__IKOCH_VERSION__);
@@ -39,7 +41,46 @@ export function App() {
   const [linuxDebUrl, setLinuxDebUrl] = useState<string>(RELEASES_URL);
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [activeSection, setActiveSection] = useState<SectionId>("overview");
+  const mainRef = useRef<HTMLElement | null>(null);
   const t = COPY[lang];
+
+  // Follow manual scrolling: highlight the section currently crossing the top
+  // of the scroll container, and the last section when the page is at bottom.
+  useEffect(() => {
+    const container = mainRef.current;
+    if (!container) return;
+    let raf = 0;
+    const updateActiveSection = () => {
+      raf = 0;
+      const containerRect = container.getBoundingClientRect();
+      const threshold = containerRect.top + Math.min(140, container.clientHeight * 0.3);
+      let current: SectionId = SECTION_IDS[0];
+      for (const id of SECTION_IDS) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= threshold) {
+          current = id;
+        }
+      }
+      if (
+        container.scrollTop + container.clientHeight >=
+        container.scrollHeight - 4
+      ) {
+        current = SECTION_IDS[SECTION_IDS.length - 1];
+      }
+      setActiveSection((prev) => (prev === current ? prev : current));
+    };
+    const onScroll = () => {
+      if (!raf) raf = window.requestAnimationFrame(updateActiveSection);
+    };
+    updateActiveSection();
+    container.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      container.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -256,7 +297,7 @@ export function App() {
           </aside>
 
           {/* Main App View */}
-          <main className="min-w-0 flex-1 overflow-y-auto bg-[var(--bg-app)]">
+          <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto bg-[var(--bg-app)]">
             <div
               aria-label={t.mobileMenuLabel}
               className="sticky top-0 z-20 flex items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-[var(--bg-panel)] px-3 py-2 md:hidden"
