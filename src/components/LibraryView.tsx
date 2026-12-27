@@ -848,7 +848,7 @@ export function LibraryView({
                     hoverTimerRef.current = window.setTimeout(() => {
                       hoverTimerRef.current = null;
                       setHoveredCardPath(path);
-                    }, 240);
+                    }, IS_LINUX ? 420 : 240);
                   }}
                   onMouseLeave={() => {
                     if (hoverTimerRef.current !== null) {
