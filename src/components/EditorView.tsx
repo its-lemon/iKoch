@@ -12,7 +12,6 @@ import {
   RefreshCw,
   RotateCcw,
   Scissors,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
@@ -170,7 +169,6 @@ export function EditorView({
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const masterVolumeRef = useRef(1);
-  const mixerRef = useRef<HTMLDivElement | null>(null);
   const playerWrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -200,7 +198,6 @@ export function EditorView({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [masterVolume, setMasterVolume] = useState(1);
-  const [mixerOpen, setMixerOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [durationSec, setDurationSec] = useState(1);
 
@@ -245,24 +242,6 @@ export function EditorView({
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
-
-  useEffect(() => {
-    if (!mixerOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (mixerRef.current && !mixerRef.current.contains(e.target as Node)) {
-        setMixerOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMixerOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [mixerOpen]);
 
   const toggleFullscreen = useCallback(async () => {
     const el = playerWrapperRef.current;
@@ -435,7 +414,6 @@ export function EditorView({
     setCurrentTime(0);
     setLastOutputPath(null);
     setMasterVolume(1);
-    setMixerOpen(false);
     setPlaybackSpeed(1);
     setFadeInSec(0);
     setFadeOutSec(0);
@@ -1125,6 +1103,21 @@ export function EditorView({
     return Math.min(100, Math.round(raw * volume * 100));
   };
 
+  const shortTrackLabel = (kind: TrackKind, fallback: string) => {
+    switch (kind) {
+      case "audio_game":
+        return t.editor.gameTrackShort;
+      case "audio_mic":
+        return t.editor.micTrackShort;
+      case "audio_secondary":
+        return t.editor.secTrackShort;
+      case "audio_mixed":
+        return t.editor.mixTrackShort;
+      default:
+        return fallback;
+    }
+  };
+
   const resetMixerToAudioSettings = () => {
     setMasterVolume(1);
     setTrackMix((prev) =>
@@ -1711,253 +1704,165 @@ export function EditorView({
                   </span>
                 </div>
 
-                {/* Audio Mixer Popover */}
-                <div ref={mixerRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setMixerOpen((open) => !open)}
-                    title={t.editor.mixer}
-                    className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                      mixerOpen
-                        ? "bg-[var(--accent)] text-white"
-                        : "bg-white/[0.05] text-slate-200 hover:bg-white/[0.1] hover:text-white"
-                    }`}
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    {t.editor.mixer}
-                    {trackMix.length > 0 && (
-                      <span className="rounded bg-black/25 px-1 font-mono text-[10px]">
-                        {trackMix.length}
-                      </span>
-                    )}
-                  </button>
-                  {mixerOpen && (
-                    <div className="absolute bottom-full right-0 z-50 mb-2 w-[360px] max-w-[88vw] overflow-hidden rounded-2xl border border-white/10 bg-[var(--bg-panel)] shadow-2xl">
-                      <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--accent-rgb)/0.16)] text-[var(--accent-hover)]">
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                          </span>
-                          <div className="min-w-0 leading-tight">
-                            <div className="text-xs font-bold text-slate-100">
-                              {t.editor.mixer}
-                            </div>
-                            <div className="truncate text-[10px] text-slate-500">
-                              {t.editor.mixerSubtitle}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={resetMixerToAudioSettings}
-                          title={t.editor.resetMixerHint}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-[rgb(var(--accent-rgb)/0.4)] hover:bg-[rgb(var(--accent-rgb)/0.14)] hover:text-white"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          {t.editor.resetMixer}
-                        </button>
-                      </div>
-
-                      <div className="max-h-[min(62vh,460px)] space-y-2 overflow-y-auto p-3">
-                        {trackMix.map((track) => {
-                          const tKey = trackKindKey(track.kind);
-                          const pct = Math.round(track.volume * 100);
-                          const isBoost = track.volume > 1.001;
-                          const meterPct = liveLevelForTrack(
-                            track.kind,
-                            track.volume,
-                            track.muted
+                {/* Inline Track Audio Sliders */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {trackMix.length > 0 ? (
+                    <>
+                      {trackMix.map((track) => {
+                        const tKey = trackKindKey(track.kind);
+                        const pct = Math.round(track.volume * 100);
+                        const isBoost = track.volume > 1.001;
+                        const meterPct = liveLevelForTrack(
+                          track.kind,
+                          track.volume,
+                          track.muted
+                        );
+                        const meterColor =
+                          track.kind === "audio_mic"
+                            ? "bg-emerald-400"
+                            : track.kind === "audio_secondary"
+                              ? "bg-violet-400"
+                              : track.kind === "audio_game"
+                                ? "bg-sky-400"
+                                : "bg-cyan-400";
+                        const fullName = trackDisplayName(
+                          track.kind,
+                          track.label,
+                          lang
+                        );
+                        const setTrack = (patch: Partial<TrackMixState>) =>
+                          setTrackMix((prev) =>
+                            prev.map((tr) =>
+                              trackKindKey(tr.kind) === tKey
+                                ? { ...tr, ...patch }
+                                : tr
+                            )
                           );
-                          const accent =
-                            track.kind === "audio_mic"
-                              ? {
-                                  icon: "bg-emerald-500/15",
-                                  dot: "bg-emerald-400",
-                                  meter: "bg-emerald-400",
-                                }
-                              : track.kind === "audio_secondary"
-                                ? {
-                                    icon: "bg-violet-500/15",
-                                    dot: "bg-violet-400",
-                                    meter: "bg-violet-400",
-                                  }
-                                : track.kind === "audio_game"
-                                  ? {
-                                      icon: "bg-sky-500/15",
-                                      dot: "bg-sky-400",
-                                      meter: "bg-sky-400",
-                                    }
-                                  : {
-                                      icon: "bg-cyan-500/15",
-                                      dot: "bg-cyan-400",
-                                      meter: "bg-cyan-400",
-                                    };
-                          const setTrack = (patch: Partial<TrackMixState>) =>
-                            setTrackMix((prev) =>
-                              prev.map((tr) =>
-                                trackKindKey(tr.kind) === tKey
-                                  ? { ...tr, ...patch }
-                                  : tr
-                              )
-                            );
-                          return (
-                            <div
-                              key={tKey}
-                              className={`rounded-xl border px-3 py-2.5 transition-colors ${
+                        return (
+                          <div
+                            key={tKey}
+                            className={`relative flex items-center gap-1.5 overflow-hidden rounded-lg px-2 py-1 transition-colors ${
+                              track.muted
+                                ? "bg-rose-500/[0.08]"
+                                : "bg-white/[0.05]"
+                            }`}
+                            title={`${fullName}: ${
+                              track.muted
+                                ? t.editor.mutedShort
+                                : `${pct}%`
+                            }. ${t.editor.resetMixerHint}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setTrack({ muted: !track.muted })
+                              }
+                              title={
                                 track.muted
-                                  ? "border-rose-500/20 bg-rose-500/[0.04]"
-                                  : "border-white/[0.07] bg-white/[0.03]"
+                                  ? t.editor.unmuteHint
+                                  : t.editor.muteHint
+                              }
+                              className={`shrink-0 transition ${
+                                track.muted
+                                  ? "text-rose-400"
+                                  : "text-slate-300 hover:text-white"
                               }`}
                             >
-                              <div className="mb-2 flex items-center gap-2.5">
-                                <span
-                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                                    track.muted
-                                      ? "bg-rose-500/15"
-                                      : accent.icon
-                                  }`}
-                                >
-                                  <span
-                                    className={`h-2.5 w-2.5 rounded-full ${
-                                      track.muted ? "bg-rose-400" : accent.dot
-                                    }`}
-                                  />
-                                </span>
-                                <span
-                                  className={`min-w-0 flex-1 break-words text-xs font-semibold leading-tight ${
-                                    track.muted
-                                      ? "text-slate-400 line-through"
-                                      : "text-slate-100"
-                                  }`}
-                                >
-                                  {trackDisplayName(track.kind, track.label, lang)}
-                                </span>
-                                <span
-                                  className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold ring-1 ${
-                                    track.muted
-                                      ? "bg-rose-500/15 text-rose-300 ring-rose-500/25"
-                                      : isBoost
-                                        ? "bg-amber-500/15 text-amber-300 ring-amber-500/25"
-                                        : "bg-[rgb(var(--accent-rgb)/0.14)] text-[var(--accent-hover)] ring-[rgb(var(--accent-rgb)/0.25)]"
-                                  }`}
-                                >
-                                  {track.muted
-                                    ? t.editor.mutedShort
-                                    : `${pct}%`}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setTrack({ muted: !track.muted })
-                                  }
-                                  title={
-                                    track.muted
-                                      ? t.editor.unmuteHint
-                                      : t.editor.muteHint
-                                  }
-                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
-                                    track.muted
-                                      ? "bg-rose-500/20 text-rose-300 hover:bg-rose-500/30"
-                                      : "bg-white/[0.04] text-slate-400 hover:bg-white/[0.09] hover:text-white"
-                                  }`}
-                                >
-                                  {track.muted ? (
-                                    <VolumeX className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <Volume2 className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              </div>
-                              <input
-                                type="range"
-                                min={0}
-                                max={200}
-                                step={1}
-                                value={volumeToMixerSlider(track.volume)}
-                                disabled={track.muted}
-                                onChange={(e) =>
-                                  setTrack({
-                                    volume: mixerSliderToVolume(
-                                      Number(e.target.value)
-                                    ),
-                                  })
-                                }
-                                onDoubleClick={() =>
-                                  setTrack(
-                                    resolveTrackDefaults(
-                                      track.kind,
-                                      track.label,
-                                      settingsRef.current
-                                    )
+                              {track.muted ? (
+                                <VolumeX className="h-3.5 w-3.5" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                            <span className="max-w-[68px] truncate text-[11px] font-medium text-slate-300">
+                              {shortTrackLabel(track.kind, track.label)}
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={200}
+                              step={1}
+                              value={volumeToMixerSlider(track.volume)}
+                              disabled={track.muted}
+                              onChange={(e) =>
+                                setTrack({
+                                  volume: mixerSliderToVolume(
+                                    Number(e.target.value)
+                                  ),
+                                })
+                              }
+                              onDoubleClick={() =>
+                                setTrack(
+                                  resolveTrackDefaults(
+                                    track.kind,
+                                    track.label,
+                                    settingsRef.current
                                   )
-                                }
-                                title={t.editor.resetMixerHint}
-                                style={sliderFillStyle(
-                                  track.muted
-                                    ? 0
-                                    : volumeToMixerSlider(track.volume),
-                                  0,
-                                  200
-                                )}
-                                className="ikoch-slider mixer-slider w-full"
-                              />
-                              <div className="mt-0.5 flex justify-between px-0.5 font-mono text-[9px] text-slate-600">
-                                <span>0%</span>
-                                <span>100%</span>
-                                <span>500%</span>
-                              </div>
-                              <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.06]">
-                                <div
-                                  className={`h-full rounded-full transition-[width] duration-75 ${accent.meter}`}
-                                  style={{ width: `${meterPct}%` }}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                        <div className="rounded-xl border border-[rgb(var(--accent-rgb)/0.22)] bg-[rgb(var(--accent-rgb)/0.06)] px-3 py-2.5">
-                          <div className="mb-2 flex items-center gap-2.5">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--accent-rgb)/0.16)] text-[var(--accent-hover)]">
-                              <Volume2 className="h-3.5 w-3.5" />
+                                )
+                              }
+                              title={t.editor.resetMixerHint}
+                              style={sliderFillStyle(
+                                track.muted
+                                  ? 0
+                                  : volumeToMixerSlider(track.volume),
+                                0,
+                                200
+                              )}
+                              className="ikoch-slider mixer-slider w-16"
+                            />
+                            <span
+                              className={`w-9 shrink-0 text-right font-mono text-[10px] font-semibold ${
+                                track.muted
+                                  ? "text-rose-300"
+                                  : isBoost
+                                    ? "text-amber-300"
+                                    : "text-slate-300"
+                              }`}
+                            >
+                              {track.muted
+                                ? t.editor.mutedShort
+                                : `${pct}%`}
                             </span>
-                            <span className="min-w-0 flex-1 break-words text-xs font-semibold leading-tight text-slate-100">
-                              {trackMix.length > 0
-                                ? t.editor.masterVolumeLabel
-                                : t.editor.masterVolumeHint}
-                            </span>
-                            <span className="shrink-0 rounded-md bg-[rgb(var(--accent-rgb)/0.14)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-hover)] ring-1 ring-[rgb(var(--accent-rgb)/0.25)]">
-                              {Math.round(masterVolume * 100)}%
-                            </span>
+                            <div
+                              className={`absolute bottom-0 left-0 h-[2px] transition-all duration-75 ${meterColor}`}
+                              style={{ width: `${meterPct}%` }}
+                            />
                           </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={Math.round(masterVolume * 100)}
-                            onChange={(e) =>
-                              setMasterVolume(Number(e.target.value) / 100)
-                            }
-                            onDoubleClick={() => setMasterVolume(1)}
-                            title={t.editor.resetMixerHint}
-                            style={sliderFillStyle(
-                              Math.round(masterVolume * 100),
-                              0,
-                              100
-                            )}
-                            className="ikoch-slider mixer-slider w-full"
-                          />
-                          <div className="mt-0.5 flex justify-between px-0.5 font-mono text-[9px] text-slate-600">
-                            <span>0%</span>
-                            <span>50%</span>
-                            <span>100%</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="border-t border-white/[0.06] px-3 py-2 text-center text-[10px] text-slate-500">
-                        {t.editor.resetMixerHint}
-                      </div>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={resetMixerToAudioSettings}
+                        title={t.editor.resetMixerHint}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-slate-400 transition hover:bg-white/[0.1] hover:text-white"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : (
+                    <div className="flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2 py-1">
+                      <Volume2 className="h-3.5 w-3.5 text-slate-300" />
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(masterVolume * 100)}
+                        onChange={(e) =>
+                          setMasterVolume(Number(e.target.value) / 100)
+                        }
+                        onDoubleClick={() => setMasterVolume(1)}
+                        title={t.editor.masterVolumeHint}
+                        style={sliderFillStyle(
+                          Math.round(masterVolume * 100),
+                          0,
+                          100
+                        )}
+                        className="ikoch-slider mixer-slider w-16"
+                      />
+                      <span className="w-9 shrink-0 text-right font-mono text-[10px] font-semibold text-slate-300">
+                        {Math.round(masterVolume * 100)}%
+                      </span>
                     </div>
                   )}
                 </div>
