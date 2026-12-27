@@ -84,6 +84,49 @@ function loadStoredColumns(): GridColumnsChoice {
   return "auto";
 }
 
+type ThumbObserver = (
+  el: Element,
+  onChange: (visible: boolean) => void
+) => () => void;
+
+// Only keep decoded thumbnails for cards close to the viewport. A large
+// library can mount hundreds of cards while scrolling; leaving every <img>
+// attached keeps hundreds of decoded bitmaps alive in WebView2.
+function LazyClipThumb({
+  src,
+  alt,
+  observe,
+}: {
+  src: string;
+  alt: string;
+  observe: ThumbObserver;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    return observe(el, setVisible);
+  }, [observe]);
+
+  return (
+    <div ref={hostRef} className="h-full w-full">
+      {visible ? (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
+        />
+      ) : (
+        <div className="h-full w-full bg-gradient-to-br from-slate-900 via-slate-950 to-black" />
+      )}
+    </div>
+  );
+}
+
 interface LibraryViewProps {
   clips: ClipMetadata[];
   loading: boolean;
@@ -142,6 +185,40 @@ export function LibraryView({
   const scrollbarTrackRef = useRef<HTMLDivElement | null>(null);
   const scrollbarThumbRef = useRef<HTMLDivElement | null>(null);
   const scrollbarDragRef = useRef(false);
+  const thumbObserverRef = useRef<IntersectionObserver | null>(null);
+  const thumbListenersRef = useRef<
+    Map<Element, (visible: boolean) => void>
+  >(new Map());
+
+  useEffect(() => {
+    const root = gridContainerRef.current;
+    if (!root) return;
+    const listeners = thumbListenersRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          listeners.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      { root, rootMargin: "800px 0px" }
+    );
+    thumbObserverRef.current = observer;
+    for (const el of listeners.keys()) observer.observe(el);
+    return () => {
+      observer.disconnect();
+      thumbObserverRef.current = null;
+    };
+  }, []);
+
+  const observeThumb = useCallback<ThumbObserver>((el, onChange) => {
+    const listener = (visible: boolean) => onChange(visible);
+    thumbListenersRef.current.set(el, listener);
+    thumbObserverRef.current?.observe(el);
+    return () => {
+      thumbListenersRef.current.delete(el);
+      thumbObserverRef.current?.unobserve(el);
+    };
+  }, []);
 
   const syncScrollbar = useCallback(() => {
     const el = gridContainerRef.current;
@@ -883,15 +960,13 @@ export function LibraryView({
                     className="relative aspect-video cursor-pointer overflow-hidden bg-black"
                   >
                     {thumbSrc ? (
-                      <img
+                      <LazyClipThumb
                         src={toAssetUrl(
                           thumbSrc,
                           `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
                         )}
                         alt={clip.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
+                        observe={observeThumb}
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-slate-900 via-slate-950 to-black">
