@@ -45,7 +45,9 @@ export function App() {
   const t = COPY[lang];
 
   // Follow manual scrolling: highlight the section currently crossing the top
-  // of the scroll container, and the last section when the page is at bottom.
+  // of the scroll container. At the bottom the install section may only reach
+  // the middle of the viewport on short pages, so allow it there without
+  // adding a huge empty tail under the footer.
   useEffect(() => {
     const container = mainRef.current;
     if (!container) return;
@@ -62,6 +64,19 @@ export function App() {
         const el = document.getElementById(id);
         if (el && el.getBoundingClientRect().top <= threshold) {
           current = id;
+        }
+      }
+      const atBottom =
+        container.scrollTop + container.clientHeight >=
+        container.scrollHeight - 4;
+      if (atBottom) {
+        const installEl = document.getElementById("install");
+        if (
+          installEl &&
+          installEl.getBoundingClientRect().top <=
+            containerRect.top + container.clientHeight * 0.6
+        ) {
+          current = "install";
         }
       }
       setActiveSection((prev) => (prev === current ? prev : current));
@@ -332,7 +347,7 @@ export function App() {
               </a>
             </div>
 
-            <div className="mx-auto w-full max-w-[1120px] px-4 pb-48 pt-5 sm:px-7 sm:pt-7">
+            <div className="mx-auto w-full max-w-[1120px] px-4 pb-10 pt-5 sm:px-7 sm:pt-7">
               {/* Overview */}
               <section
                 id="overview"
