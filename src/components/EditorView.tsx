@@ -48,6 +48,7 @@ import {
   trackDisplayName,
   trackKindKey,
 } from "../utils/format";
+import { trackTheme } from "../utils/trackTheme";
 import { sliderFillStyle } from "./AccentSlider";
 import { TimelinePanel } from "./TimelinePanel";
 
@@ -1951,14 +1952,7 @@ export function EditorView({
                     track.volume,
                     track.muted
                   );
-                  const meterColor =
-                    track.kind === "audio_mic"
-                      ? "bg-emerald-400"
-                      : track.kind === "audio_secondary"
-                        ? "bg-violet-400"
-                        : track.kind === "audio_game"
-                          ? "bg-sky-400"
-                          : "bg-cyan-400";
+                  const theme = trackTheme(idx);
                   const setTrack = (patch: Partial<TrackMixState>) =>
                     setTrackMix((prev) =>
                       prev.map((tr) =>
@@ -1991,7 +1985,11 @@ export function EditorView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-400">
+                          <span
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold ring-1 ${theme.badge} ${
+                              track.muted ? "opacity-65" : ""
+                            }`}
+                          >
                             #{idx + 1}
                           </span>
                           <span
@@ -2064,7 +2062,7 @@ export function EditorView({
                         </span>
                       </div>
                       <div
-                        className={`absolute bottom-0 left-0 h-[2px] transition-all duration-75 ${meterColor}`}
+                        className={`absolute bottom-0 left-0 h-[2px] transition-all duration-75 ${theme.meter}`}
                         style={{ width: `${meterPct}%` }}
                       />
                     </div>
