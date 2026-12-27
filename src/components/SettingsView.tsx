@@ -475,7 +475,7 @@ export function SettingsView({
     setMicTesting(true);
     let busy = false;
     const pollOnce = async () => {
-      if (busy) return;
+      if (busy || document.hidden) return;
       busy = true;
       try {
         const lvl = await api.pollLinuxMicLevel();
@@ -487,9 +487,10 @@ export function SettingsView({
       }
     };
     void pollOnce();
+    // Each sample spawns `parec`; 300 ms is smooth enough and cuts process churn in half.
     micPollTimerRef.current = window.setInterval(() => {
       void pollOnce();
-    }, 150);
+    }, 300);
   };
 
   const toggleMicTester = async () => {

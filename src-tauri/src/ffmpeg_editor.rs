@@ -445,109 +445,131 @@ pub fn prepare_editor_media(
 
     let ffmpeg = resolve_sidecar_binary("ffmpeg")?;
     let target_buckets = buckets.clamp(16, 2000);
-    let mut waveforms = Vec::with_capacity(probed.audio_streams.len());
-    for st in &probed.audio_streams {
-        let stem_audio_path = cache_dir.join(format!("{cache_key}_track{}.m4a", st.ordinal));
-        let map_arg = format!("0:a:{}", st.ordinal);
-        let stem_cached = stem_audio_path
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() > 1024);
-        if stem_cached {
-            debug!(
-                "prepare_editor_media reusing cached stem '{}'",
-                stem_audio_path.display()
-            );
-        } else {
-            debug!(
-                "prepare_editor_media extracting stem '{}' -> {}",
-                map_arg,
-                stem_audio_path.display()
-            );
-            let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
-                || st.codec_name.eq_ignore_ascii_case("alac");
-            let codec_args: &[&str] = if can_copy_to_m4a {
-                &["-c:a", "copy"]
-            } else {
-                &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
-            };
-            let extract = |args: &[&str]| {
-                hidden_cmd(&ffmpeg)
-                    .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-                    .arg(video_path)
-                    .args(["-map", &map_arg, "-vn"])
-                    .args(args)
-                    .args(["-movflags", "+faststart"])
-                    .arg(&stem_audio_path)
-                    .output()
-                    .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))
-            };
-            let mut status = extract(codec_args)?;
-            if !status.status.success() && can_copy_to_m4a {
-                // Some encoders produce AAC streams that cannot be copied into MP4;
-                // transcode instead of dropping the channel from the editor.
-                let _ = fs::remove_file(&stem_audio_path);
-                status = extract(&["-c:a", "aac", "-b:a", "160k", "-ar", "48000"])?;
-            }
-            if !status.status.success()
-                || !stem_audio_path
+    // Extract stems and waveforms for all tracks in parallel. Each FFmpeg run is an
+    // independent process, so 3-5 audio tracks finish in roughly the time of the slowest
+    // one instead of the sum, which noticeably speeds up opening the editor on Linux.
+    let waveforms = std::thread::scope(|scope| -> Result<Vec<TrackWaveform>, String> {
+        let mut handles = Vec::with_capacity(probed.audio_streams.len());
+        for st in &probed.audio_streams {
+            let ffmpeg = &ffmpeg;
+            let cache_key = cache_key.as_str();
+            let map_arg = format!("0:a:{}", st.ordinal);
+            let stem_audio_path =
+                cache_dir.join(format!("{cache_key}_track{}.m4a", st.ordinal));
+            let peaks_path = cache_dir.join(format!(
+                "{cache_key}_peaks{target_buckets}_track{}.json",
+                st.ordinal
+            ));
+            handles.push(scope.spawn(move || -> Result<Option<TrackWaveform>, String> {
+                let stem_cached = stem_audio_path
                     .metadata()
-                    .is_ok_and(|m| m.is_file() && m.len() > 1024)
-            {
-                warn!(
-                    "Skipping unplayable stem '{}': {}",
-                    map_arg,
-                    String::from_utf8_lossy(&status.stderr)
-                );
-                let _ = fs::remove_file(&stem_audio_path);
-                continue;
-            }
-        }
-
-        let peaks_path = cache_dir.join(format!(
-            "{cache_key}_peaks{target_buckets}_track{}.json",
-            st.ordinal
-        ));
-        let cached_peaks = fs::read(&peaks_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok())
-            .filter(|peaks| peaks.len() == target_buckets);
-        let peaks = if let Some(peaks) = cached_peaks {
-            debug!(
-                "prepare_editor_media reusing cached waveform for stream {}",
-                st.ordinal
-            );
-            peaks
-        } else {
-            debug!(
-                "prepare_editor_media extracting waveform for stream {}",
-                st.ordinal
-            );
-            match extract_waveform_peaks(video_path, st.ordinal, target_buckets) {
-                Ok(peaks) => {
-                    if let Ok(bytes) = serde_json::to_vec(&peaks) {
-                        let _ = fs::write(&peaks_path, bytes);
+                    .is_ok_and(|m| m.is_file() && m.len() > 1024);
+                if stem_cached {
+                    debug!(
+                        "prepare_editor_media reusing cached stem '{}'",
+                        stem_audio_path.display()
+                    );
+                } else {
+                    debug!(
+                        "prepare_editor_media extracting stem '{}' -> {}",
+                        map_arg,
+                        stem_audio_path.display()
+                    );
+                    let can_copy_to_m4a = st.codec_name.eq_ignore_ascii_case("aac")
+                        || st.codec_name.eq_ignore_ascii_case("alac");
+                    let codec_args: &[&str] = if can_copy_to_m4a {
+                        &["-c:a", "copy"]
+                    } else {
+                        &["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+                    };
+                    let extract = |args: &[&str]| {
+                        hidden_cmd(ffmpeg)
+                            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+                            .arg(video_path)
+                            .args(["-map", &map_arg, "-vn"])
+                            .args(args)
+                            .args(["-movflags", "+faststart"])
+                            .arg(&stem_audio_path)
+                            .output()
+                            .map_err(|e| format!("Failed to launch ffmpeg stem extract: {e}"))
+                    };
+                    let mut status = extract(codec_args)?;
+                    if !status.status.success() && can_copy_to_m4a {
+                        // Some encoders produce AAC streams that cannot be copied into MP4;
+                        // transcode instead of dropping the channel from the editor.
+                        let _ = fs::remove_file(&stem_audio_path);
+                        status =
+                            extract(&["-c:a", "aac", "-b:a", "160k", "-ar", "48000"])?;
                     }
-                    peaks
+                    if !status.status.success()
+                        || !stem_audio_path
+                            .metadata()
+                            .is_ok_and(|m| m.is_file() && m.len() > 1024)
+                    {
+                        warn!(
+                            "Skipping unplayable stem '{}': {}",
+                            map_arg,
+                            String::from_utf8_lossy(&status.stderr)
+                        );
+                        let _ = fs::remove_file(&stem_audio_path);
+                        return Ok(None);
+                    }
                 }
-                Err(err) => {
-                    // A single unreadable track must not abort the whole editor: keep the
-                    // stem playable and draw a flat waveform instead of opening silent.
-                    warn!(
-                        "prepare_editor_media waveform extraction failed for stream {}: {err}",
+
+                let cached_peaks = fs::read(&peaks_path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Vec<f32>>(&bytes).ok())
+                    .filter(|peaks| peaks.len() == target_buckets);
+                let peaks = if let Some(peaks) = cached_peaks {
+                    debug!(
+                        "prepare_editor_media reusing cached waveform for stream {}",
                         st.ordinal
                     );
-                    vec![0.0; target_buckets]
-                }
+                    peaks
+                } else {
+                    debug!(
+                        "prepare_editor_media extracting waveform for stream {}",
+                        st.ordinal
+                    );
+                    match extract_waveform_peaks(video_path, st.ordinal, target_buckets) {
+                        Ok(peaks) => {
+                            if let Ok(bytes) = serde_json::to_vec(&peaks) {
+                                let _ = fs::write(&peaks_path, bytes);
+                            }
+                            peaks
+                        }
+                        Err(err) => {
+                            // A single unreadable track must not abort the whole editor: keep the
+                            // stem playable and draw a flat waveform instead of opening silent.
+                            warn!(
+                                "prepare_editor_media waveform extraction failed for stream {}: {err}",
+                                st.ordinal
+                            );
+                            vec![0.0; target_buckets]
+                        }
+                    }
+                };
+                Ok(Some(TrackWaveform {
+                    stream_ordinal: st.ordinal,
+                    kind: st.track_kind,
+                    label: st.label.clone(),
+                    peaks,
+                    stem_audio_path,
+                }))
+            }));
+        }
+
+        let mut out = Vec::with_capacity(handles.len());
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(Some(track))) => out.push(track),
+                Ok(Ok(None)) => {}
+                Ok(Err(err)) => return Err(err),
+                Err(_) => return Err("Editor media worker panicked".to_string()),
             }
-        };
-        waveforms.push(TrackWaveform {
-            stream_ordinal: st.ordinal,
-            kind: st.track_kind,
-            label: st.label.clone(),
-            peaks,
-            stem_audio_path,
-        });
-    }
+        }
+        Ok(out)
+    })?;
 
     info!(
         "prepare_editor_media done: {} ({} waveforms)",
