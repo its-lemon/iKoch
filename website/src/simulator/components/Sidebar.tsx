@@ -125,7 +125,7 @@ export function Sidebar({
                 onClick={() => onSelectTab(item.id)}
                 title={compact ? item.label : undefined}
                 aria-label={item.label}
-                className={`relative flex w-full items-center rounded-xl text-sm font-medium transition ${
+                className={`group relative flex w-full items-center rounded-xl text-sm font-medium transition duration-150 active:scale-[0.98] ${
                   compact
                     ? "justify-center px-0 py-2.5"
                     : "justify-between px-3 py-2.5 text-left"
@@ -135,11 +135,17 @@ export function Sidebar({
                     : "text-slate-300 hover:bg-white/[0.05] hover:text-white"
                 }`}
               >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="ikoch-nav-pill absolute left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[var(--accent-hover)]"
+                  />
+                )}
                 <span
                   className={`flex items-center ${compact ? "" : "gap-2.5"}`}
                 >
                   <Icon
-                    className={`h-4 w-4 ${
+                    className={`h-4 w-4 transition-transform duration-150 group-hover:scale-105 ${
                       isActive
                         ? "text-[var(--accent-hover)]"
                         : "text-slate-400"
@@ -180,8 +186,8 @@ export function Sidebar({
         >
           <div className="relative h-24 w-2 overflow-hidden rounded-full border border-black/35 bg-black/30 ring-1 ring-white/20">
             <div
-              className={`absolute inset-x-0 bottom-0 rounded-full transition-all duration-300 ${statusColor}`}
-              style={{ height: `${fillPct}%` }}
+              className={`absolute inset-0 origin-bottom rounded-full transition-transform duration-300 ${statusColor}`}
+              style={{ transform: `scaleY(${fillPct / 100})` }}
             />
           </div>
           <span className={`h-2 w-2 rounded-full ${statusColor}`} />
@@ -199,8 +205,8 @@ export function Sidebar({
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${statusColor}`}
-              style={{ width: `${fillPct}%` }}
+              className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${statusColor}`}
+              style={{ transform: `scaleX(${fillPct / 100})` }}
             />
           </div>
           <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">

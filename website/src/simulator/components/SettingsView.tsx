@@ -1165,7 +1165,7 @@ export function SettingsView({
             key={id}
             type="button"
             onClick={() => setTab(id)}
-            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition duration-150 active:scale-[0.98] ${
               tab === id
                 ? "bg-[rgb(var(--accent-rgb)/0.18)] text-[var(--accent-hover)] ring-1 ring-[rgb(var(--accent-rgb)/0.4)]"
                 : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
@@ -1179,7 +1179,7 @@ export function SettingsView({
 
       {/* Settings Content */}
       <div className="flex-1 overflow-y-auto p-6">
-        <div className="mx-auto max-w-4xl space-y-6">
+        <div key={tab} className="ikoch-tab-panel mx-auto max-w-4xl space-y-6">
           {tab === "capture" && (() => {
             const resChoice =
               draft.video.resolution.preset === "p720"
