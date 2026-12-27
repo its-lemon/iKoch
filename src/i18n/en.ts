@@ -181,6 +181,7 @@ export const en: Translations = {
     mixerSubtitle: "Track levels",
     resetMixer: "Reset",
     resetMixerHint: "Double-click to reset to Audio settings",
+    resetMixerAllHint: "Reset all tracks to Audio settings",
     muteHint: "Mute track",
     unmuteHint: "Unmute track",
     fullscreenExit: "Exit fullscreen (F / Esc)",

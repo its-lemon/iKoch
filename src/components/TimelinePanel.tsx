@@ -17,7 +17,7 @@ import type {
   TrackKind,
   TrackWaveform,
 } from "../types";
-import { formatTimePrecise, trackDisplayName } from "../utils/format";
+import { formatTimePrecise, trackDisplayName, trackKindKey } from "../utils/format";
 import { sliderFillStyle } from "./AccentSlider";
 
 interface TimelinePanelProps {
@@ -28,6 +28,8 @@ interface TimelinePanelProps {
   segments: SegmentRange[];
   selectedSegmentIdx: number;
   loadingMedia: boolean;
+  trackLevels?: Record<string, { volume: number; muted: boolean }>;
+  highlightedTrackKey?: string | null;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -57,9 +59,11 @@ function waveformStops(kind: TrackKind): [string, string, string] {
 function WaveformCanvas({
   peaks,
   kind,
+  scale,
 }: {
   peaks: number[];
   kind: TrackKind;
+  scale: number;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -104,7 +108,7 @@ function WaveformCanvas({
           trackMax > 0.0005
             ? Math.pow(Math.max(0, amp) / trackMax, 0.55)
             : 0;
-        const barHeight = Math.max(2, Math.min(height, norm * height));
+        const barHeight = Math.max(2, Math.min(height, norm * height * scale));
         const x = i * slot + (slot - barWidth) / 2;
         const y = (height - barHeight) / 2;
         ctx.fillRect(x, y, barWidth, barHeight);
@@ -123,7 +127,7 @@ function WaveformCanvas({
       observer?.disconnect();
       if (!observer) window.removeEventListener("resize", draw);
     };
-  }, [peaks, kind]);
+  }, [peaks, kind, scale]);
 
   return (
     <div ref={wrapRef} className="h-6 w-full overflow-hidden">
@@ -138,12 +142,16 @@ const WaveformLanes = memo(function WaveformLanes({
   loadingMedia,
   loadingLabel,
   noAudioLabel,
+  trackLevels,
+  highlightedTrackKey,
 }: {
   waveforms: TrackWaveform[];
   lang: AppLanguage;
   loadingMedia: boolean;
   loadingLabel: string;
   noAudioLabel: string;
+  trackLevels?: Record<string, { volume: number; muted: boolean }>;
+  highlightedTrackKey?: string | null;
 }) {
   return (
     <div className="space-y-1">
@@ -152,20 +160,37 @@ const WaveformLanes = memo(function WaveformLanes({
           {loadingMedia ? loadingLabel : noAudioLabel}
         </div>
       ) : (
-        waveforms.map((wf) => (
-          <div
-            key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
-            className="rounded-lg bg-white/[0.025] px-2 py-1"
-          >
-            <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
-              <span>{trackDisplayName(wf.kind, wf.label, lang)}</span>
-              <span className="font-mono text-[9px] text-slate-500">
-                Track {wf.stream_ordinal + 1}
-              </span>
+        waveforms.map((wf) => {
+          const key = trackKindKey(wf.kind);
+          const level = trackLevels?.[key];
+          const scale = level
+            ? level.muted
+              ? 0
+              : Math.min(1, Math.max(0, level.volume))
+            : 1;
+          const isHighlighted = highlightedTrackKey === key;
+          const isDimmed = Boolean(highlightedTrackKey) && !isHighlighted;
+          return (
+            <div
+              key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
+              className={`rounded-lg px-2 py-1 transition-all ${
+                isHighlighted
+                  ? "bg-[rgb(var(--accent-rgb)/0.2)] ring-1 ring-[var(--accent-hover)]"
+                  : isDimmed
+                    ? "bg-white/[0.015] opacity-55"
+                    : "bg-white/[0.025]"
+              }`}
+            >
+              <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
+                <span>{trackDisplayName(wf.kind, wf.label, lang)}</span>
+                <span className="font-mono text-[9px] text-slate-500">
+                  Track {wf.stream_ordinal + 1}
+                </span>
+              </div>
+              <WaveformCanvas peaks={wf.peaks} kind={wf.kind} scale={scale} />
             </div>
-            <WaveformCanvas peaks={wf.peaks} kind={wf.kind} />
-          </div>
-        ))
+          );
+        })
       )}
     </div>
   );
@@ -184,6 +209,8 @@ export function TimelinePanel({
   segments,
   selectedSegmentIdx,
   loadingMedia,
+  trackLevels,
+  highlightedTrackKey,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -616,6 +643,8 @@ export function TimelinePanel({
             loadingMedia={loadingMedia}
             loadingLabel={t.timeline.loadingWaveforms}
             noAudioLabel={t.timeline.noAudioNotice}
+            trackLevels={trackLevels}
+            highlightedTrackKey={highlightedTrackKey}
           />
 
           {/* Playhead Scrubber */}

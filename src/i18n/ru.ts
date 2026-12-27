@@ -187,6 +187,7 @@ export const ru = {
     mixerSubtitle: "Громкость дорожек",
     resetMixer: "Сброс",
     resetMixerHint: "Двойной клик — сбросить к настройкам звука",
+    resetMixerAllHint: "Сбросить все дорожки к настройкам звука",
     muteHint: "Выключить звук",
     unmuteHint: "Включить звук",
     fullscreenExit: "Выйти из полного экрана (F / Esc)",
