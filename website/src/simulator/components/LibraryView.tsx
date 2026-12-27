@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import {
   Bookmark,
   Check,
@@ -20,7 +28,10 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api, toAssetUrl } from "../mockApi";
+import { api, toAssetUrl, toMediaUrl } from "../mockApi";
+
+const IS_LINUX =
+  typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
 import { useI18n } from "../i18n";
 import type { ClipMetadata, RecordingKind } from "../types";
 import {
@@ -36,7 +47,7 @@ import { CustomSelect } from "./CustomSelect";
 
 export type KindTab = "all" | RecordingKind | "favorites";
 export type SortOrder = "newest" | "oldest" | "longest" | "largest";
-export type GridColumnsChoice = "auto" | 2 | 3 | 4 | 5;
+export type GridColumnsChoice = "auto" | 2 | 3 | 4 | 5 | 6;
 
 export interface LibraryPersistedState {
   kindTab: KindTab;
@@ -46,12 +57,26 @@ export interface LibraryPersistedState {
 }
 
 const COLUMNS_STORAGE_KEY = "ikoch_library_columns";
+// Fixed-size overlay scrollbar: the thumb never grows or shrinks with the
+// number of clips, so dragging it always needs the same mouse travel.
+const SCROLLBAR_THUMB_HEIGHT = 56;
+const SCROLLBAR_TRACK_INSET = 16;
+
+type LibraryRow =
+  | { type: "header"; key: string; label: string; count: number }
+  | { type: "clip"; clip: ClipMetadata };
 
 function loadStoredColumns(): GridColumnsChoice {
   try {
     const raw = localStorage.getItem(COLUMNS_STORAGE_KEY);
-    if (raw === "2" || raw === "3" || raw === "4" || raw === "5") {
-      return Number(raw) as 2 | 3 | 4 | 5;
+    if (
+      raw === "2" ||
+      raw === "3" ||
+      raw === "4" ||
+      raw === "5" ||
+      raw === "6"
+    ) {
+      return Number(raw) as 2 | 3 | 4 | 5 | 6;
     }
   } catch {
     // Ignore storage access errors
@@ -66,6 +91,7 @@ interface LibraryViewProps {
   persistedState: LibraryPersistedState;
   onPersistedStateChange: (next: LibraryPersistedState) => void;
   scrollTopRef: MutableRefObject<number>;
+  visibleCountRef: MutableRefObject<number>;
   onRefresh: () => Promise<void>;
   onOpenEditor: (clip: ClipMetadata) => void;
   onClipUpdated: (clip: ClipMetadata) => void;
@@ -76,7 +102,8 @@ interface LibraryViewProps {
   onNotify: (
     title: string,
     message: string,
-    variant?: "success" | "error" | "info"
+    variant?: "success" | "error" | "info",
+    action?: { label: string; onClick: () => void }
   ) => void;
 }
 
@@ -87,6 +114,7 @@ export function LibraryView({
   persistedState,
   onPersistedStateChange,
   scrollTopRef,
+  visibleCountRef,
   onRefresh,
   onOpenEditor,
   onClipUpdated,
@@ -111,6 +139,103 @@ export function LibraryView({
     loadStoredColumns()
   );
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarTrackRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarThumbRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarDragRef = useRef(false);
+
+  const syncScrollbar = useCallback(() => {
+    const el = gridContainerRef.current;
+    const track = scrollbarTrackRef.current;
+    const thumb = scrollbarThumbRef.current;
+    if (!el || !track || !thumb) return;
+    // While dragging, the thumb follows the pointer 1:1 (see handler below);
+    // scroll-driven recalculation would fight the cursor.
+    if (scrollbarDragRef.current) return;
+    const trackHeight = Math.max(0, el.clientHeight - SCROLLBAR_TRACK_INSET);
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (trackHeight < SCROLLBAR_THUMB_HEIGHT + 24 || maxScroll < 2) {
+      track.style.opacity = "0";
+      track.style.pointerEvents = "none";
+      return;
+    }
+    const maxTop = trackHeight - SCROLLBAR_THUMB_HEIGHT;
+    const top = Math.min(
+      maxTop,
+      Math.max(0, (el.scrollTop / maxScroll) * maxTop)
+    );
+    thumb.style.height = `${SCROLLBAR_THUMB_HEIGHT}px`;
+    thumb.style.transform = `translateY(${top}px)`;
+    track.style.opacity = "1";
+    track.style.pointerEvents = "auto";
+  }, []);
+
+  const handleScrollbarPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = gridContainerRef.current;
+    const thumb = scrollbarThumbRef.current;
+    if (!el || !thumb) return;
+    const trackHeight = Math.max(1, el.clientHeight - SCROLLBAR_TRACK_INSET);
+    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+    if (trackHeight <= SCROLLBAR_THUMB_HEIGHT) return;
+    const maxTop = trackHeight - SCROLLBAR_THUMB_HEIGHT;
+    const startY = e.clientY;
+    const startTop = Math.min(
+      maxTop,
+      Math.max(0, (el.scrollTop / maxScroll) * maxTop)
+    );
+
+    scrollbarDragRef.current = true;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "grabbing";
+
+    const onMove = (ev: PointerEvent) => {
+      // Measure live: lazy-loaded cards can grow the list mid-drag. The thumb
+      // height stays constant, so reaching the end never needs extra travel.
+      const liveTrackHeight = Math.max(
+        1,
+        el.clientHeight - SCROLLBAR_TRACK_INSET
+      );
+      const liveMaxTop = Math.max(
+        1,
+        liveTrackHeight - SCROLLBAR_THUMB_HEIGHT
+      );
+      const liveMaxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const top = Math.min(
+        liveMaxTop,
+        Math.max(0, startTop + (ev.clientY - startY))
+      );
+      thumb.style.height = `${SCROLLBAR_THUMB_HEIGHT}px`;
+      thumb.style.transform = `translateY(${top}px)`;
+      el.scrollTop = (top / liveMaxTop) * liveMaxScroll;
+    };
+    const onUp = () => {
+      scrollbarDragRef.current = false;
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      syncScrollbar();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handleScrollbarTrackClick = (
+    e: React.MouseEvent<HTMLDivElement>
+  ) => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const usable = Math.max(1, rect.height - SCROLLBAR_THUMB_HEIGHT);
+    const ratio =
+      (e.clientY - rect.top - SCROLLBAR_THUMB_HEIGHT / 2) / usable;
+    el.scrollTop = Math.min(maxScroll, Math.max(0, ratio * maxScroll));
+  };
 
   useLayoutEffect(() => {
     const targetScroll = scrollTopRef.current;
@@ -138,7 +263,9 @@ export function LibraryView({
   const [hoveredCardPath, setHoveredCardPath] = useState<string | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const hoverVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [visibleCount, setVisibleCount] = useState(36);
+  const [visibleCount, setVisibleCount] = useState(() =>
+    Math.max(36, visibleCountRef.current)
+  );
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -155,6 +282,7 @@ export function LibraryView({
   const [generatedThumbs, setGeneratedThumbs] = useState<
     Record<string, string>
   >({});
+  const [thumbQueueTick, setThumbQueueTick] = useState(0);
   const attemptedThumbsRef = useRef<Set<string>>(new Set());
   const thumbQueueRunningRef = useRef(false);
 
@@ -166,6 +294,16 @@ export function LibraryView({
       vid.load();
       hoverVideoRef.current = null;
     }
+  };
+
+  const handleOpenEditor = (clip: ClipMetadata) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoveredCardPath(null);
+    releaseHoverVideo();
+    onOpenEditor(clip);
   };
 
   useEffect(() => {
@@ -197,9 +335,13 @@ export function LibraryView({
   useEffect(() => {
     if (thumbQueueRunningRef.current) return;
     let cancelled = false;
-    const missing = clips.filter(
-      (c) => !c.thumbnail_path && !attemptedThumbsRef.current.has(c.file_path)
-    );
+    // Only queue clips that are actually mounted; generating thumbnails for an entire
+    // large library on open was causing the Linux UI lag.
+    const missing = clips
+      .slice(0, visibleCount)
+      .filter(
+        (c) => !c.thumbnail_path && !attemptedThumbsRef.current.has(c.file_path)
+      );
     if (missing.length === 0) return;
 
     thumbQueueRunningRef.current = true;
@@ -209,12 +351,19 @@ export function LibraryView({
           if (cancelled) break;
           attemptedThumbsRef.current.add(item.file_path);
           try {
-            const prep = await api.prepareEditorMedia(item.file_path, 48);
+            const ts =
+              item.duration_sec > 1
+                ? Math.min(item.duration_sec * 0.25, 1)
+                : 0;
+            const thumbPath = await api.ensureClipThumbnail(
+              item.file_path,
+              ts
+            );
             if (cancelled) break;
-            if (prep.thumbnail_path) {
+            if (thumbPath) {
               setGeneratedThumbs((prev) => ({
                 ...prev,
-                [item.file_path]: prep.thumbnail_path,
+                [item.file_path]: thumbPath,
               }));
             }
           } catch {
@@ -223,13 +372,17 @@ export function LibraryView({
         }
       } finally {
         thumbQueueRunningRef.current = false;
+        if (!cancelled) {
+          // Re-run the effect so the next batch of six is processed too.
+          setThumbQueueTick((tick) => tick + 1);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [clips]);
+  }, [clips, thumbQueueTick, visibleCount]);
 
   const uniqueGames = useMemo(() => {
     const set = new Set<string>();
@@ -278,14 +431,98 @@ export function LibraryView({
     return filtered;
   }, [clips, kindTab, gameFilter, searchQuery, sortOrder]);
 
+  const prevFilterKeyRef = useRef(
+    `${searchQuery}\u0000${gameFilter}\u0000${kindTab}\u0000${sortOrder}`
+  );
+
   useEffect(() => {
+    const filterKey = `${searchQuery}\u0000${gameFilter}\u0000${kindTab}\u0000${sortOrder}`;
+    if (prevFilterKeyRef.current === filterKey) return;
+    prevFilterKeyRef.current = filterKey;
+    visibleCountRef.current = 36;
     setVisibleCount(36);
-  }, [searchQuery, gameFilter, kindTab, sortOrder]);
+  }, [searchQuery, gameFilter, kindTab, sortOrder, visibleCountRef]);
 
   const visibleClips = useMemo(
     () => filteredClips.slice(0, visibleCount),
     [filteredClips, visibleCount]
   );
+
+  useLayoutEffect(() => {
+    syncScrollbar();
+  }, [syncScrollbar, visibleClips, gridColumns]);
+
+  useEffect(() => {
+    const el = gridContainerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(syncScrollbar);
+    observer.observe(el);
+    window.addEventListener("resize", syncScrollbar);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncScrollbar);
+    };
+  }, [syncScrollbar]);
+
+  // Group cards into Medal-style day sections (Today / Yesterday / date).
+  // Duration/size sorts stay a flat grid because day headers would not be
+  // monotonic with the active sort order.
+  const libraryRows = useMemo<LibraryRow[]>(() => {
+    const grouped = sortOrder === "newest" || sortOrder === "oldest";
+    if (!grouped) {
+      return visibleClips.map((clip) => ({ type: "clip", clip }));
+    }
+    const groups = new Map<
+      string,
+      { key: string; date: Date; clips: ClipMetadata[] }
+    >();
+    for (const clip of visibleClips) {
+      const date = new Date(clip.created_at);
+      const safeDate = Number.isNaN(date.getTime()) ? new Date(0) : date;
+      const key = `${safeDate.getFullYear()}-${safeDate.getMonth()}-${safeDate.getDate()}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.clips.push(clip);
+      } else {
+        groups.set(key, { key, date: safeDate, clips: [clip] });
+      }
+    }
+
+    const direction = sortOrder === "oldest" ? 1 : -1;
+    const ordered = [...groups.values()].sort(
+      (a, b) => direction * (a.date.getTime() - b.date.getTime())
+    );
+
+    const startOfDay = (value: Date) =>
+      new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+    const today = startOfDay(new Date());
+    const dayMs = 86_400_000;
+    const labelFor = (date: Date) => {
+      const diffDays = Math.round((today - startOfDay(date)) / dayMs);
+      if (diffDays === 0) return t.library.today;
+      if (diffDays === 1) return t.library.yesterday;
+      return new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-US", {
+        weekday: "short",
+        day: "numeric",
+        month: "long",
+        year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+      }).format(date);
+    };
+
+    const rows: LibraryRow[] = [];
+    for (const group of ordered) {
+      rows.push({
+        type: "header",
+        key: group.key,
+        label: labelFor(group.date),
+        count: group.clips.length,
+      });
+      for (const clip of group.clips) {
+        rows.push({ type: "clip", clip });
+      }
+    }
+    return rows;
+  }, [visibleClips, sortOrder, lang, t.library.today, t.library.yesterday]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -295,7 +532,12 @@ export function LibraryView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((n) => Math.min(filteredClips.length, n + 36));
+          const next = Math.min(
+            filteredClips.length,
+            visibleCountRef.current + 36
+          );
+          visibleCountRef.current = next;
+          setVisibleCount(next);
         }
       },
       { root, rootMargin: "320px 0px" }
@@ -345,11 +587,24 @@ export function LibraryView({
 
   const handleDelete = async (clip: ClipMetadata) => {
     try {
-      await api.deleteClip(clip.file_path);
+      const trashId = await api.deleteClip(clip.file_path);
       onClipDeleted(clip.file_path);
       setConfirmDeletePath(null);
       setContextMenu(null);
-      onNotify(t.library.deletedTitle, clip.title, "info");
+      onNotify(t.library.deletedTitle, clip.title, "info", {
+        label: t.library.undoDelete,
+        onClick: () => {
+          void (async () => {
+            try {
+              await api.restoreTrashEntry(trashId);
+              await onRefresh();
+              onNotify(t.library.restoredTitle, clip.title, "success");
+            } catch (err) {
+              onNotify(t.library.restoreError, String(err), "error");
+            }
+          })();
+        },
+      });
     } catch (err) {
       onNotify(t.library.deleteError, String(err), "error");
     }
@@ -378,7 +633,7 @@ export function LibraryView({
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--bg-app)]">
       {/* Header & Filter Bar */}
-      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)]/95 px-6 py-4 backdrop-blur-md">
+      <div className="border-b border-white/[0.06] bg-[var(--bg-panel)] px-6 py-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-lg font-bold tracking-tight text-[var(--text-primary)]">
@@ -476,7 +731,7 @@ export function LibraryView({
             title={t.library.columnsLabel}
           >
             <LayoutGrid className="mx-1.5 h-3.5 w-3.5 text-slate-400" />
-            {(["auto", 2, 3, 4, 5] as GridColumnsChoice[]).map((col) => (
+            {(["auto", 2, 3, 4, 5, 6] as GridColumnsChoice[]).map((col) => (
               <button
                 key={String(col)}
                 type="button"
@@ -495,13 +750,15 @@ export function LibraryView({
       </div>
 
       {/* Cards Grid */}
+      <div className="relative flex min-h-0 flex-1">
       <div
         ref={gridContainerRef}
         onScroll={(e) => {
           scrollTopRef.current = e.currentTarget.scrollTop;
           if (contextMenu) setContextMenu(null);
+          syncScrollbar();
         }}
-        className="library-scroll-stable flex-1 overflow-y-auto p-6"
+        className="library-scroll-clean flex-1 overflow-y-auto p-6"
       >
         {filteredClips.length === 0 ? (
           <div className="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.02] p-8 text-center">
@@ -536,7 +793,9 @@ export function LibraryView({
         ) : (
           <>
           <div
-            className={`grid grid-cols-1 gap-5 ${
+            className={`grid grid-cols-1 ${
+              gridColumns === 6 ? "gap-3" : "gap-5"
+            } ${
               gridColumns === 2
                 ? "sm:grid-cols-2"
                 : gridColumns === 3
@@ -545,17 +804,38 @@ export function LibraryView({
                     ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
                     : gridColumns === 5
                       ? "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
-                      : "md:grid-cols-2 xl:grid-cols-3"
+                      : gridColumns === 6
+                        ? "sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
+                        : "md:grid-cols-2 xl:grid-cols-3"
             }`}
           >
-            {visibleClips.map((clip) => {
+            {libraryRows.map((row) => {
+              if (row.type === "header") {
+                return (
+                  <div
+                    key={`day-${row.key}`}
+                    className="sticky top-0 z-10 col-span-full -mx-2 flex items-center gap-3 bg-[var(--bg-app)] px-2 py-2 shadow-[0_10px_18px_-10px_var(--bg-app)]"
+                  >
+                    <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-300">
+                      {row.label}
+                    </span>
+                    <span className="h-px min-w-6 flex-1 bg-gradient-to-r from-white/15 via-white/[0.06] to-transparent" />
+                    <span className="rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-400 ring-1 ring-white/[0.05]">
+                      {row.count}
+                    </span>
+                  </div>
+                );
+              }
+              const clip = row.clip;
               const thumbSrc =
                 clip.thumbnail_path || generatedThumbs[clip.file_path] || null;
               const isHovered = hoveredCardPath === clip.file_path;
               const isCopied = copiedPath === clip.file_path;
               const isRenaming = renamingPath === clip.file_path;
               const isConfirmDelete = confirmDeletePath === clip.file_path;
-              const isCompactGrid = gridColumns === 4 || gridColumns === 5;
+              const isCompactGrid =
+                gridColumns === 4 || gridColumns === 5 || gridColumns === 6;
+              const isDenseGrid = gridColumns === 6;
 
               return (
                 <div
@@ -568,7 +848,7 @@ export function LibraryView({
                     hoverTimerRef.current = window.setTimeout(() => {
                       hoverTimerRef.current = null;
                       setHoveredCardPath(path);
-                    }, 240);
+                    }, IS_LINUX ? 420 : 240);
                   }}
                   onMouseLeave={() => {
                     if (hoverTimerRef.current !== null) {
@@ -599,7 +879,7 @@ export function LibraryView({
                 >
                   {/* Large 16:9 Thumbnail & Live Hover Video Preview */}
                   <div
-                    onClick={() => onOpenEditor(clip)}
+                    onClick={() => handleOpenEditor(clip)}
                     className="relative aspect-video cursor-pointer overflow-hidden bg-black"
                   >
                     {thumbSrc ? (
@@ -619,11 +899,11 @@ export function LibraryView({
                       </div>
                     )}
 
-                    {isHovered && !clip.file_path.startsWith("demo://") && (
+                    {isHovered && (
                       <video
                         ref={hoverVideoRef}
                         key={`${clip.file_path}-${clip.file_size_bytes}`}
-                        src={toAssetUrl(
+                        src={toMediaUrl(
                           clip.file_path,
                           `${clip.file_size_bytes}-${Math.round(clip.duration_sec * 100)}`
                         )}
@@ -631,7 +911,7 @@ export function LibraryView({
                         muted
                         loop
                         playsInline
-                        preload="auto"
+                        preload={IS_LINUX ? "metadata" : "auto"}
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     )}
@@ -668,22 +948,29 @@ export function LibraryView({
                     {/* Hover Floating Quick Actions Bar */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-x-3 bottom-9 flex items-center justify-center gap-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                      className={`absolute bottom-9 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 ${
+                        isDenseGrid ? "inset-x-2 gap-1" : "inset-x-3 gap-1.5"
+                      }`}
                     >
                       <button
                         type="button"
-                        onClick={() => onOpenEditor(clip)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)]"
+                        onClick={() => handleOpenEditor(clip)}
+                        title={t.library.editBtn}
+                        className={`inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-hover)] ${
+                          isDenseGrid ? "px-2" : "px-3"
+                        }`}
                       >
                         <Play className="h-3 w-3 fill-current" />
-                        {t.library.editBtn}
+                        {!isDenseGrid && t.library.editBtn}
                       </button>
 
                       <button
                         type="button"
                         onClick={() => void handleCopyForDiscord(clip)}
                         title={t.library.copyHint}
-                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                        className={`inline-flex items-center gap-1 rounded-xl py-1.5 text-xs font-semibold transition-colors ${
+                          isDenseGrid ? "px-2" : "px-2.5"
+                        } ${
                           isCopied
                             ? "bg-emerald-600 text-white"
                             : "bg-black/80 text-slate-100 hover:bg-emerald-600 hover:text-white"
@@ -694,7 +981,7 @@ export function LibraryView({
                         ) : (
                           <ClipboardCopy className="h-3.5 w-3.5" />
                         )}
-                        {t.library.copyCtrlV}
+                        {!isDenseGrid && t.library.copyCtrlV}
                       </button>
 
                       <button
@@ -733,7 +1020,11 @@ export function LibraryView({
                   </div>
 
                   {/* Clean Metadata Footer */}
-                  <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                  <div
+                    className={`flex items-center justify-between gap-2 py-3 ${
+                      isDenseGrid ? "px-2.5" : "px-3.5"
+                    }`}
+                  >
                     <div className="min-w-0 flex-1">
                       {isRenaming ? (
                         <div className="flex items-center gap-1.5">
@@ -770,7 +1061,7 @@ export function LibraryView({
                         </div>
                       ) : (
                         <h3
-                          onClick={() => onOpenEditor(clip)}
+                          onClick={() => handleOpenEditor(clip)}
                           className="cursor-pointer truncate text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-hover)]"
                           title={localizeClipTitle(clip.title, lang)}
                         >
@@ -858,6 +1149,23 @@ export function LibraryView({
         )}
       </div>
 
+      {/* Fixed-size accent scrollbar (native bar hidden to avoid layout shift) */}
+      <div
+        ref={scrollbarTrackRef}
+        onClick={handleScrollbarTrackClick}
+        style={{ width: "var(--scrollbar-width)" }}
+        className="absolute inset-y-2 right-1 z-20 rounded-full border border-black/35 bg-black/30 opacity-0 ring-1 ring-white/20 backdrop-blur-[2px] transition-opacity duration-200 hover:bg-black/40 hover:ring-white/30"
+        aria-hidden="true"
+      >
+        <div
+          ref={scrollbarThumbRef}
+          onPointerDown={handleScrollbarPointerDown}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute inset-x-0 top-0 h-14 cursor-grab rounded-full bg-[var(--accent)] bg-gradient-to-b from-white/30 via-transparent to-black/25 shadow-[0_0_0_1px_rgba(0,0,0,0.55),0_0_0_2px_rgba(255,255,255,0.24),0_0_14px_var(--accent-soft)] will-change-transform transition-[background-color,box-shadow] hover:bg-[var(--accent-hover)] active:cursor-grabbing"
+        />
+      </div>
+      </div>
+
       {/* Custom Floating Clip Context Menu */}
       {contextMenu && (
         <div
@@ -866,15 +1174,19 @@ export function LibraryView({
             e.preventDefault();
             e.stopPropagation();
           }}
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[var(--bg-card)]/95 p-1.5 shadow-2xl backdrop-blur-xl"
+          style={{
+            left: contextMenu.x,
+            top: contextMenu.y,
+            backgroundColor: "var(--bg-card, #131826)",
+          }}
+          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
         >
           <button
             type="button"
             onClick={() => {
               const c = contextMenu.clip;
               setContextMenu(null);
-              onOpenEditor(c);
+              handleOpenEditor(c);
             }}
             className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-100 transition hover:bg-white/[0.08]"
           >

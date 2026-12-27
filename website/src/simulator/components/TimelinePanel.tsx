@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   Plus,
@@ -11,12 +11,13 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
+  AppLanguage,
   SegmentRange,
   SessionMarker,
   TrackKind,
   TrackWaveform,
 } from "../types";
-import { formatTimePrecise, trackDisplayName } from "../utils/format";
+import { formatTimePrecise, trackDisplayName, trackKindKey } from "../utils/format";
 import { sliderFillStyle } from "./AccentSlider";
 
 interface TimelinePanelProps {
@@ -27,6 +28,8 @@ interface TimelinePanelProps {
   segments: SegmentRange[];
   selectedSegmentIdx: number;
   loadingMedia: boolean;
+  trackLevels?: Record<string, { volume: number; muted: boolean }>;
+  highlightedTrackKey?: string | null;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -38,18 +41,197 @@ interface TimelinePanelProps {
   onSplitAtPlayhead: () => void;
 }
 
-function trackBarColor(kind: TrackKind): string {
+function waveformStops(kind: TrackKind): [string, string, string] {
   switch (kind) {
     case "audio_game":
-      return "bg-gradient-to-t from-blue-600/85 via-sky-400/90 to-cyan-300";
+      return ["#2563eb", "#38bdf8", "#67e8f9"];
     case "audio_mic":
-      return "bg-gradient-to-t from-emerald-600/85 via-emerald-400/90 to-teal-300";
+      return ["#059669", "#34d399", "#5eead4"];
     case "audio_secondary":
-      return "bg-gradient-to-t from-violet-600/85 via-fuchsia-400/90 to-pink-300";
+      return ["#7c3aed", "#e879f9", "#f9a8d4"];
     default:
-      return "bg-gradient-to-t from-cyan-600/85 via-cyan-400/90 to-sky-300";
+      return ["#0891b2", "#22d3ee", "#7dd3fc"];
   }
 }
+
+// Canvas waveforms avoid hundreds of DOM nodes being reconciled on every
+// playhead tick (20 Hz); WebKitGTK on Linux benefits the most from this.
+function WaveformCanvas({
+  peaks,
+  kind,
+  scale,
+}: {
+  peaks: number[];
+  kind: TrackKind;
+  scale: number;
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!wrap || !canvas) return;
+
+    const draw = () => {
+      const width = Math.max(1, Math.floor(wrap.clientWidth));
+      const height = 24;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pixelWidth = Math.max(1, Math.round(width * dpr));
+      const pixelHeight = Math.max(1, Math.round(height * dpr));
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const n = peaks.length;
+      if (n === 0) return;
+      let trackMax = 0;
+      for (const v of peaks) {
+        if (v > trackMax) trackMax = v;
+      }
+      const [bottom, mid, top] = waveformStops(kind);
+      const grad = ctx.createLinearGradient(0, height, 0, 0);
+      grad.addColorStop(0, bottom);
+      grad.addColorStop(0.55, mid);
+      grad.addColorStop(1, top);
+      ctx.fillStyle = grad;
+
+      const slot = width / n;
+      const gap = slot > 3 ? 1.5 : 0.5;
+      const barWidth = Math.max(1, slot - gap);
+      for (let i = 0; i < n; i += 1) {
+        const amp = peaks[i] ?? 0;
+        const norm =
+          trackMax > 0.0005
+            ? Math.pow(Math.max(0, amp) / trackMax, 0.55)
+            : 0;
+        const barHeight = Math.max(2, Math.min(height, norm * height * scale));
+        const x = i * slot + (slot - barWidth) / 2;
+        const y = (height - barHeight) / 2;
+        ctx.fillRect(x, y, barWidth, barHeight);
+      }
+    };
+
+    draw();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(draw);
+      observer.observe(wrap);
+    } else {
+      window.addEventListener("resize", draw);
+    }
+    return () => {
+      observer?.disconnect();
+      if (!observer) window.removeEventListener("resize", draw);
+    };
+  }, [peaks, kind, scale]);
+
+  return (
+    <div ref={wrapRef} className="h-6 w-full overflow-hidden">
+      <canvas ref={canvasRef} className="block h-6 w-full" />
+    </div>
+  );
+}
+
+const WaveformLanes = memo(function WaveformLanes({
+  waveforms,
+  lang,
+  loadingMedia,
+  loadingLabel,
+  noAudioLabel,
+  trackLevels,
+  highlightedTrackKey,
+}: {
+  waveforms: TrackWaveform[];
+  lang: AppLanguage;
+  loadingMedia: boolean;
+  loadingLabel: string;
+  noAudioLabel: string;
+  trackLevels?: Record<string, { volume: number; muted: boolean }>;
+  highlightedTrackKey?: string | null;
+}) {
+  const lanesRef = useRef<HTMLDivElement | null>(null);
+  const hasManyTracks = waveforms.length > 3;
+
+  // Reset to the first track when loading another clip or media.
+  useEffect(() => {
+    if (lanesRef.current) lanesRef.current.scrollTop = 0;
+  }, [waveforms]);
+
+  // When hovering a mixer card, bring its waveform lane into view if the
+  // scrollable timeline list is scrolled away from it.
+  useEffect(() => {
+    if (!highlightedTrackKey || !hasManyTracks) return;
+    const list = lanesRef.current;
+    if (!list) return;
+    const target = Array.from(list.children).find(
+      (child) => child.getAttribute("data-track-key") === highlightedTrackKey
+    ) as HTMLElement | undefined;
+    if (!target) return;
+    // Measure against the scroll container, not offsetParent: the lane's
+    // offsetTop is relative to a positioned ancestor outside the list.
+    const listRect = list.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const top = targetRect.top - listRect.top + list.scrollTop;
+    const bottom = top + targetRect.height;
+    if (top < list.scrollTop) {
+      list.scrollTop = top;
+    } else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight;
+    }
+  }, [highlightedTrackKey, hasManyTracks]);
+
+  return (
+    <div
+      ref={lanesRef}
+      className={`space-y-1 ${
+        hasManyTracks ? "max-h-[164px] overflow-y-auto pr-1" : ""
+      }`}
+    >
+      {waveforms.length === 0 ? (
+        <div className="flex h-12 items-center justify-center rounded-lg bg-white/[0.025] text-xs text-slate-500">
+          {loadingMedia ? loadingLabel : noAudioLabel}
+        </div>
+      ) : (
+        waveforms.map((wf) => {
+          const key = trackKindKey(wf.kind);
+          const level = trackLevels?.[key];
+          const scale = level
+            ? level.muted
+              ? 0
+              : Math.min(1, Math.max(0, level.volume))
+            : 1;
+          const isHighlighted = highlightedTrackKey === key;
+          const isDimmed = Boolean(highlightedTrackKey) && !isHighlighted;
+          return (
+            <div
+              key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
+              data-track-key={key}
+              className={`rounded-lg px-2 py-1 transition-all ${
+                isHighlighted
+                  ? "bg-[rgb(var(--accent-rgb)/0.2)] ring-1 ring-[var(--accent-hover)]"
+                  : isDimmed
+                    ? "bg-white/[0.015] opacity-55"
+                    : "bg-white/[0.025]"
+              }`}
+            >
+              <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
+                <span>{trackDisplayName(wf.kind, wf.label, lang)}</span>
+                <span className="font-mono text-[9px] text-slate-500">
+                  Track {wf.stream_ordinal + 1}
+                </span>
+              </div>
+              <WaveformCanvas peaks={wf.peaks} kind={wf.kind} scale={scale} />
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+});
 
 type DragAction =
   | { type: "scrub" }
@@ -64,6 +246,8 @@ export function TimelinePanel({
   segments,
   selectedSegmentIdx,
   loadingMedia,
+  trackLevels,
+  highlightedTrackKey,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -411,7 +595,7 @@ export function TimelinePanel({
           </div>
 
           {/* Kept Segments Track with Embedded Exact Times, Drag Handles & Inline Delete */}
-          <div className="relative mb-2 h-8 overflow-hidden rounded-lg bg-white/[0.03]">
+          <div className="relative mb-2 h-8 rounded-lg bg-white/[0.03]">
             {segments.map((seg, idx) => {
               const leftPct = Math.max(0, (seg.start_sec / safeDur) * 100);
               const widthPct = Math.max(
@@ -429,10 +613,10 @@ export function TimelinePanel({
                     onSeek(timeFromClientX(e.clientX));
                   }}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  className={`absolute inset-y-0.5 flex items-center justify-between overflow-hidden rounded-md transition ${
+                  className={`absolute inset-y-0.5 flex items-center justify-between overflow-hidden rounded-none transition ${
                     isSelected
-                      ? "bg-[rgb(var(--accent-rgb)/0.34)] text-white ring-1 ring-[var(--accent-hover)]"
-                      : "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35 hover:bg-emerald-500/30"
+                      ? "bg-[rgb(var(--accent-rgb)/0.34)] text-white ring-1 ring-inset ring-[var(--accent-hover)]"
+                      : "bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/30"
                   }`}
                 >
                   {/* Left trim drag handle */}
@@ -444,9 +628,9 @@ export function TimelinePanel({
                       dragRef.current = { type: "edge_start", idx };
                     }}
                     title={t.timeline.resizeStartHint}
-                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center bg-white/15 hover:bg-[var(--accent)]"
+                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center border-r border-white/20 bg-white/10 hover:bg-[var(--accent)]"
                   >
-                    <div className="h-3 w-[2px] rounded-full bg-white" />
+                    <div className="h-full w-[2px] bg-white/80" />
                   </div>
 
                   <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1.5 font-mono text-[10px] font-semibold">
@@ -480,9 +664,9 @@ export function TimelinePanel({
                       dragRef.current = { type: "edge_end", idx };
                     }}
                     title={t.timeline.resizeEndHint}
-                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center bg-white/15 hover:bg-[var(--accent)]"
+                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center border-l border-white/20 bg-white/10 hover:bg-[var(--accent)]"
                   >
-                    <div className="h-3 w-[2px] rounded-full bg-white" />
+                    <div className="h-full w-[2px] bg-white/80" />
                   </div>
                 </div>
               );
@@ -490,50 +674,15 @@ export function TimelinePanel({
           </div>
 
           {/* Multi-track Smooth Gradient Waveforms */}
-          <div className="space-y-1">
-            {displayWaveforms.length === 0 ? (
-              <div className="flex h-12 items-center justify-center rounded-lg bg-white/[0.025] text-xs text-slate-500">
-                {loadingMedia
-                  ? t.timeline.loadingWaveforms
-                  : t.timeline.noAudioNotice}
-              </div>
-            ) : (
-              displayWaveforms.map((wf) => {
-                const trackMax = wf.peaks.reduce((m, v) => (v > m ? v : m), 0);
-                return (
-                  <div
-                    key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
-                    className="rounded-lg bg-white/[0.025] px-2 py-1"
-                  >
-                    <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
-                      <span>{trackDisplayName(wf.kind, wf.label, lang)}</span>
-                      <span className="font-mono text-[9px] text-slate-500">
-                        Track {wf.stream_ordinal + 1}
-                      </span>
-                    </div>
-                    <div className="flex h-6 items-center gap-[1.5px] overflow-hidden">
-                      {wf.peaks.map((amp, barIdx) => {
-                        const norm =
-                          trackMax > 0.0005
-                            ? Math.pow(Math.max(0, amp) / trackMax, 0.55)
-                            : 0;
-                        const pctHeight = Math.max(8, Math.min(100, norm * 100));
-                        return (
-                          <div
-                            key={barIdx}
-                            style={{ height: `${pctHeight}%` }}
-                            className={`min-w-[1px] flex-1 rounded-full ${trackBarColor(
-                              wf.kind
-                            )}`}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <WaveformLanes
+            waveforms={displayWaveforms}
+            lang={lang}
+            loadingMedia={loadingMedia}
+            loadingLabel={t.timeline.loadingWaveforms}
+            noAudioLabel={t.timeline.noAudioNotice}
+            trackLevels={trackLevels}
+            highlightedTrackKey={highlightedTrackKey}
+          />
 
           {/* Playhead Scrubber */}
           <div

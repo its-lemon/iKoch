@@ -159,9 +159,10 @@ export function CustomSelect({
               top: coords.top,
               width: coords.width,
               transform: coords.openUpward ? "translateY(-100%)" : undefined,
+              backgroundColor: "var(--bg-panel, #0d111a)",
               zIndex: 9999,
             }}
-            className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.1] bg-[var(--bg-panel)]/95 p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-xl"
+            className="max-h-64 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#0d111a] p-1.5 ring-1 ring-white/15 shadow-2xl"
           >
             {options.length === 0 ? (
               <div className="px-3 py-2 text-xs text-slate-500">

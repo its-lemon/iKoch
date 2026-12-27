@@ -1,11 +1,17 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useI18n } from "../i18n";
 
+export interface UiToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface UiToast {
   id: string;
   title: string;
   message?: string;
   variant: "success" | "error" | "info";
+  action?: UiToastAction;
 }
 
 interface ToastBannerProps {
@@ -50,6 +56,19 @@ export function ToastBanner({ toasts, onDismiss }: ToastBannerProps) {
                 </div>
               )}
             </div>
+            {item.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  const action = item.action;
+                  onDismiss(item.id);
+                  action?.onClick();
+                }}
+                className="mt-0.5 shrink-0 rounded-md bg-[rgb(var(--accent-rgb)/0.2)] px-2 py-1 text-[11px] font-semibold text-[var(--accent-hover)] ring-1 ring-[rgb(var(--accent-rgb)/0.4)] transition hover:bg-[rgb(var(--accent-rgb)/0.3)] hover:text-white"
+              >
+                {item.action.label}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onDismiss(item.id)}

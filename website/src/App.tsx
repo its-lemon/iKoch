@@ -34,7 +34,7 @@ type SectionId = "overview" | "demo" | "features" | "install";
 const SECTION_IDS: SectionId[] = ["overview", "demo", "features", "install"];
 
 export function App() {
-  const [lang, setLang] = useState<Lang>("ru");
+  const [lang, setLang] = useState<Lang>("en");
   const [version, setVersion] = useState<string>(__IKOCH_VERSION__);
   const [downloadUrl, setDownloadUrl] = useState<string>(RELEASES_URL);
   const [linuxAppImageUrl, setLinuxAppImageUrl] = useState<string>(RELEASES_URL);
@@ -53,19 +53,16 @@ export function App() {
     const updateActiveSection = () => {
       raf = 0;
       const containerRect = container.getBoundingClientRect();
-      const threshold = containerRect.top + Math.min(140, container.clientHeight * 0.3);
+      // Reading line about a third down the viewport: highlight the section
+      // currently being read, not the one merely peeking into the bottom.
+      const threshold =
+        containerRect.top + Math.min(240, container.clientHeight * 0.35);
       let current: SectionId = SECTION_IDS[0];
       for (const id of SECTION_IDS) {
         const el = document.getElementById(id);
         if (el && el.getBoundingClientRect().top <= threshold) {
           current = id;
         }
-      }
-      if (
-        container.scrollTop + container.clientHeight >=
-        container.scrollHeight - 4
-      ) {
-        current = SECTION_IDS[SECTION_IDS.length - 1];
       }
       setActiveSection((prev) => (prev === current ? prev : current));
     };
@@ -335,7 +332,7 @@ export function App() {
               </a>
             </div>
 
-            <div className="mx-auto w-full max-w-[1120px] px-4 pb-10 pt-5 sm:px-7 sm:pt-7">
+            <div className="mx-auto w-full max-w-[1120px] px-4 pb-48 pt-5 sm:px-7 sm:pt-7">
               {/* Overview */}
               <section
                 id="overview"

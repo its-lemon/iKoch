@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ClipboardCopy,
-  Download,
+  Copy,
   Film,
   Loader2,
   Maximize2,
@@ -10,18 +10,30 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Scissors,
+  SlidersHorizontal,
   Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
-import { api, toAssetUrl } from "../mockApi";
+import {
+  api,
+  hasMediaServerBaseUrl,
+  initMediaServerBaseUrl,
+  toAssetUrl,
+  toMediaUrl,
+} from "../mockApi";
+
+const IS_LINUX =
+  typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
 import type {
   AppLanguage,
   AppSettings,
   ClipMetadata,
   DiscordPreset,
+  ExportSizeEstimate,
   PreparedEditorMedia,
+  ReplacedClipResult,
   SegmentRange,
   TrackKind,
   TrackMixSpec,
@@ -40,6 +52,18 @@ import {
 import { sliderFillStyle } from "./AccentSlider";
 import { TimelinePanel } from "./TimelinePanel";
 
+// Mixer sliders use half the track for 0–100% and the other half for 100–500% boost,
+// so normal levels are easy to set precisely.
+function volumeToMixerSlider(volume: number): number {
+  const v = Math.max(0, Math.min(5, volume));
+  return v <= 1 ? Math.round(v * 100) : Math.round(100 + ((v - 1) / 4) * 100);
+}
+
+function mixerSliderToVolume(pos: number): number {
+  const p = Math.max(0, Math.min(200, pos));
+  return p <= 100 ? p / 100 : 1 + ((p - 100) / 100) * 4;
+}
+
 interface EditorViewProps {
   clip: ClipMetadata | null;
   settings: AppSettings;
@@ -49,10 +73,12 @@ interface EditorViewProps {
     oldFilePath?: string
   ) => Promise<void>;
   onOpenFolder: () => void;
+  onSaveSettings: (next: AppSettings) => Promise<void>;
   onNotify: (
     title: string,
     message: string,
-    variant?: "success" | "error" | "info"
+    variant?: "success" | "error" | "info",
+    action?: { label: string; onClick: () => void }
   ) => void;
 }
 
@@ -70,6 +96,44 @@ interface EditHistoryState {
   fadeOutSec: number;
 }
 
+function resolveTrackDefaults(
+  kind: TrackKind,
+  rawLabel: string,
+  settings: AppSettings | null
+): { volume: number; muted: boolean } {
+  const applySettings = settings?.audio.apply_volumes_to_editor ?? true;
+  if (!applySettings || !settings) {
+    return { volume: 1, muted: false };
+  }
+
+  let volume = 1.0;
+  let muted = false;
+  if (kind === "audio_game") {
+    volume = settings.audio.game_volume;
+    muted = settings.audio.game_muted;
+  } else if (kind === "audio_mic") {
+    volume = settings.audio.mic_volume;
+    muted = settings.audio.mic_muted;
+  } else if (kind === "audio_secondary") {
+    volume = settings.audio.secondary_volume;
+    muted = settings.audio.secondary_muted;
+  } else if (typeof kind === "object" && "audio_app" in kind) {
+    const slots = settings.audio.app_audio_slots ?? [];
+    const labelLower = rawLabel.trim().toLowerCase();
+    const matched =
+      slots.find((s) => s.label.trim().toLowerCase() === labelLower) ??
+      slots[kind.audio_app];
+    if (matched) {
+      volume = matched.volume;
+      muted = matched.muted;
+    }
+  }
+  return {
+    volume: Math.min(5, Math.max(0, volume)),
+    muted,
+  };
+}
+
 function defaultMixList(
   waveforms: TrackWaveform[],
   lang: AppLanguage,
@@ -77,40 +141,14 @@ function defaultMixList(
 ): TrackMixState[] {
   const stems = waveforms.filter((w) => w.kind !== "audio_mixed");
   const active = stems.length > 0 ? stems : waveforms;
-  const applySettings = settings?.audio.apply_volumes_to_editor ?? true;
 
   return active.map((w) => {
-    let volume = 1.0;
-    let muted = false;
-
-    if (applySettings && settings) {
-      if (w.kind === "audio_game") {
-        volume = settings.audio.game_volume;
-        muted = settings.audio.game_muted;
-      } else if (w.kind === "audio_mic") {
-        volume = settings.audio.mic_volume;
-        muted = settings.audio.mic_muted;
-      } else if (w.kind === "audio_secondary") {
-        volume = settings.audio.secondary_volume;
-        muted = settings.audio.secondary_muted;
-      } else if (typeof w.kind === "object" && "audio_app" in w.kind) {
-        const slots = settings.audio.app_audio_slots ?? [];
-        const labelLower = w.label.trim().toLowerCase();
-        const matched =
-          slots.find((s) => s.label.trim().toLowerCase() === labelLower) ??
-          slots[w.kind.audio_app];
-        if (matched) {
-          volume = matched.volume;
-          muted = matched.muted;
-        }
-      }
-    }
-
+    const defaults = resolveTrackDefaults(w.kind, w.label, settings);
     return {
       kind: w.kind,
       label: trackDisplayName(w.kind, w.label, lang),
-      volume: Math.min(5, Math.max(0, volume)),
-      muted,
+      volume: defaults.volume,
+      muted: defaults.muted,
     };
   });
 }
@@ -121,6 +159,7 @@ export function EditorView({
   onBackToLibrary,
   onClipCreatedOrUpdated,
   onOpenFolder,
+  onSaveSettings,
   onNotify,
 }: EditorViewProps) {
   const { t, lang } = useI18n();
@@ -130,6 +169,7 @@ export function EditorView({
   langRef.current = lang;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const masterVolumeRef = useRef(1);
   const playerWrapperRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -138,17 +178,23 @@ export function EditorView({
       string,
       {
         audio: HTMLAudioElement;
-        gain: GainNode;
-        source: MediaElementAudioSourceNode;
+        gain: GainNode | null;
+        source: MediaElementAudioSourceNode | null;
       }
     >
   >(new Map());
 
   const [prepared, setPrepared] = useState<PreparedEditorMedia | null>(null);
   const [loadingMedia, setLoadingMedia] = useState(false);
+  const [mediaUrlReady, setMediaUrlReady] = useState(
+    !IS_LINUX || hasMediaServerBaseUrl()
+  );
   const [stemsReady, setStemsReady] = useState(false);
   const stemsReadyRef = useRef(false);
   stemsReadyRef.current = stemsReady;
+  const videoAudioFallbackRef = useRef(false);
+  const stallGuardRef = useRef({ lastTime: 0, since: 0, stalled: false });
+  const recoverAttemptsRef = useRef(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -166,18 +212,26 @@ export function EditorView({
   const [isReplacing, setIsReplacing] = useState(false);
   const [mediaReloadNonce, setMediaReloadNonce] = useState(0);
   const [saveChoiceModal, setSaveChoiceModal] = useState<
-    "trim" | "advanced" | null
+    "trim" | "advanced" | "trimLimit" | null
   >(null);
+  const [trimLimitInput, setTrimLimitInput] = useState(() =>
+    settings.editor_trim_limit_mb ? String(settings.editor_trim_limit_mb) : ""
+  );
+  const trimLimitTouchedRef = useRef(false);
+  const [trimExportEstimate, setTrimExportEstimate] =
+    useState<ExportSizeEstimate | null>(null);
+  const [playbackProxyPath, setPlaybackProxyPath] = useState<string | null>(
+    null
+  );
+  const playbackProxyRequestedRef = useRef(false);
+  const playbackProxyTranscodeRef = useRef(false);
+  const proxySwitchSeekRef = useRef<number | null>(null);
 
   const [undoStack, setUndoStack] = useState<EditHistoryState[]>([]);
   const [redoStack, setRedoStack] = useState<EditHistoryState[]>([]);
 
   const [trackMix, setTrackMix] = useState<TrackMixState[]>([]);
-
-  const [discordPresetKind, setDiscordPresetKind] = useState<
-    "mb10" | "mb50" | "custom_mb"
-  >("mb10");
-  const [customDiscordMb, setCustomDiscordMb] = useState(25);
+  const [hoveredTrackKey, setHoveredTrackKey] = useState<string | null>(null);
 
   const [busyTask, setBusyTask] = useState<string | null>(null);
   const [busyElapsedSec, setBusyElapsedSec] = useState(0);
@@ -267,8 +321,8 @@ export function EditorView({
       node.audio.pause();
       node.audio.removeAttribute("src");
       try {
-        node.source.disconnect();
-        node.gain.disconnect();
+        node.source?.disconnect();
+        node.gain?.disconnect();
       } catch {
         // Ignore disconnected nodes
       }
@@ -289,9 +343,74 @@ export function EditorView({
     }
   }, []);
 
+  const requestPlaybackProxy = useCallback(
+    (sourcePath: string, forceTranscode = false) => {
+      if (!sourcePath) return;
+      if (forceTranscode) {
+        if (playbackProxyTranscodeRef.current) return;
+        playbackProxyTranscodeRef.current = true;
+      } else if (playbackProxyRequestedRef.current) {
+        return;
+      }
+      playbackProxyRequestedRef.current = true;
+      const seekPos =
+        proxySwitchSeekRef.current ?? videoRef.current?.currentTime ?? 0;
+      proxySwitchSeekRef.current = seekPos > 0.05 ? seekPos : null;
+      api
+        .ensureEditorPlaybackProxy(sourcePath, forceTranscode)
+        .then((proxyPath) => {
+          setPlaybackProxyPath(proxyPath);
+        })
+        .catch((err) => {
+          console.warn("Editor playback proxy failed:", err);
+          if (!forceTranscode) {
+            playbackProxyRequestedRef.current = false;
+          }
+        });
+    },
+    []
+  );
+
+  // Imported clips can use codecs/containers WebView2/WebKitGTK cannot play directly
+  // (HEVC/AV1, 10-bit, non-faststart MP4): fall back to a cached H.264 faststart copy,
+  // and if that still has no picture, to a full H.264 transcode.
+  useEffect(() => {
+    if (!clip || isReplacing || !prepared) return;
+    if (!playbackProxyPath) {
+      const codec = prepared.probed.video_codec?.trim().toLowerCase() || "";
+      if (codec && !["h264", "avc", "avc1"].includes(codec)) {
+        requestPlaybackProxy(clip.file_path);
+        return;
+      }
+    }
+    const timer = window.setTimeout(() => {
+      const vid = videoRef.current;
+      if (!vid) return;
+      const noPicture =
+        vid.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+        vid.videoWidth === 0 ||
+        (vid.error !== null && vid.error.code >= 3);
+      if (!noPicture) return;
+      if (!playbackProxyPath) {
+        requestPlaybackProxy(clip.file_path);
+      } else if (!playbackProxyTranscodeRef.current) {
+        requestPlaybackProxy(clip.file_path, true);
+      }
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [
+    clip,
+    prepared,
+    playbackProxyPath,
+    isReplacing,
+    requestPlaybackProxy,
+  ]);
+
   // Load clip metadata & prepare FFmpeg stems + waveforms when clip switches or replace finishes.
   useEffect(() => {
     cleanupStemAudio();
+    videoAudioFallbackRef.current = false;
+    recoverAttemptsRef.current = 0;
     setPrepared(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -304,7 +423,13 @@ export function EditorView({
     setRedoStack([]);
     setSelectedSegmentIdx(0);
     setTrackMix([]);
+    setHoveredTrackKey(null);
     setSaveChoiceModal(null);
+    setTrimExportEstimate(null);
+    setPlaybackProxyPath(null);
+    playbackProxyRequestedRef.current = false;
+    playbackProxyTranscodeRef.current = false;
+    proxySwitchSeekRef.current = null;
 
     if (!clip || isReplacing) {
       return;
@@ -317,9 +442,17 @@ export function EditorView({
     let cancelled = false;
     setLoadingMedia(true);
 
+    const mediaServerReady = initMediaServerBaseUrl();
+    mediaServerReady.then((url) => {
+      // Linux plays through the loopback server; rendering <video> with asset:// first
+      // makes WebKitGTK raise code=4/NotSupportedError before the URL is known.
+      if (url && !cancelled) setMediaUrlReady(true);
+    });
     api
       .prepareEditorMedia(clip.file_path, 180)
       .then(async (res) => {
+        if (cancelled) return;
+        await mediaServerReady;
         if (cancelled) return;
         setPrepared(res);
         const exactDur = Math.max(
@@ -339,23 +472,30 @@ export function EditorView({
         try {
           cleanupStemAudio();
           if (cancelled) return;
-          const Ctx =
-            window.AudioContext ||
-            (
-              window as unknown as {
-                webkitAudioContext: typeof AudioContext;
-              }
-            ).webkitAudioContext;
-          const ctx = new Ctx();
-          audioCtxRef.current = ctx;
+          let ctx: AudioContext | null = null;
+          if (!IS_LINUX) {
+            const Ctx =
+              window.AudioContext ||
+              (
+                window as unknown as {
+                  webkitAudioContext: typeof AudioContext;
+                }
+              ).webkitAudioContext;
+            ctx = new Ctx();
+            audioCtxRef.current = ctx;
+          }
 
           const readyPromises: Promise<void>[] = [];
           for (const wf of playable) {
-            if (wf.stem_audio_path.startsWith("demo://")) {
+            // Demo mode has no real audio stems; keep the preview silent instead
+            // of feeding fake URLs into Web Audio.
+            if (!wf.stem_audio_path || wf.stem_audio_path.startsWith("demo://")) {
               continue;
             }
             const audio = new Audio();
-            audio.crossOrigin = "anonymous";
+            if (!IS_LINUX) {
+              audio.crossOrigin = "anonymous";
+            }
             audio.preload = "auto";
 
             const readyP = new Promise<void>((resolve) => {
@@ -372,18 +512,25 @@ export function EditorView({
             });
             readyPromises.push(readyP);
 
-            audio.src = toAssetUrl(wf.stem_audio_path);
-            const source = ctx.createMediaElementSource(audio);
-            const gain = ctx.createGain();
-            gain.gain.value = 1.0;
-            source.connect(gain);
-            gain.connect(ctx.destination);
-
-            stemNodesRef.current.set(trackKindKey(wf.kind), {
-              audio,
-              gain,
-              source,
-            });
+            audio.src = toMediaUrl(wf.stem_audio_path);
+            if (ctx) {
+              const source = ctx.createMediaElementSource(audio);
+              const gain = ctx.createGain();
+              gain.gain.value = 1.0;
+              source.connect(gain);
+              gain.connect(ctx.destination);
+              stemNodesRef.current.set(trackKindKey(wf.kind), {
+                audio,
+                gain,
+                source,
+              });
+            } else {
+              stemNodesRef.current.set(trackKindKey(wf.kind), {
+                audio,
+                gain: null,
+                source: null,
+              });
+            }
           }
 
           await Promise.all(readyPromises);
@@ -392,23 +539,26 @@ export function EditorView({
             return;
           }
 
+          const stemNodes = [...stemNodesRef.current.values()];
+          if (
+            stemNodes.length > 0 &&
+            stemNodes.every((node) => node.audio.error !== null)
+          ) {
+            // Every extracted stem failed to load (missing cache file /
+            // unsupported codec). Keep the MP4's own audio audible instead
+            // of muting the video into silence.
+            cleanupStemAudio();
+            if (videoRef.current && !videoRef.current.paused) {
+              videoRef.current.muted = false;
+            }
+            return;
+          }
+
           stemsReadyRef.current = true;
           setStemsReady(true);
           const vid = videoRef.current;
-          if (vid) {
-            vid.muted = true;
-            if (!vid.paused) {
-              if (ctx.state === "suspended") {
-                await ctx.resume().catch(() => {});
-              }
-              for (const node of stemNodesRef.current.values()) {
-                if (node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-                  node.audio.currentTime = vid.currentTime;
-                }
-                node.audio.playbackRate = vid.playbackRate;
-                void node.audio.play().catch(() => {});
-              }
-            }
+          if (vid && !vid.paused) {
+            await syncPlayAllStems(vid.currentTime, vid.playbackRate);
           }
         } catch {
           stemsReadyRef.current = false;
@@ -435,20 +585,30 @@ export function EditorView({
     };
   }, [cleanupStemAudio, releaseVideoDecoder, clip?.file_path, mediaReloadNonce, isReplacing]);
 
-  // Apply live track volume (0..500%) & mute + masterVolume directly to Web Audio GainNodes.
+  // Apply live track volume (0..500%) & mute + masterVolume to Web Audio GainNodes (Windows)
+  // or directly to stem <audio> elements (Linux, where WebKitGTK skips AudioContext).
   useEffect(() => {
+    masterVolumeRef.current = masterVolume;
     for (const mix of trackMix) {
       const node = stemNodesRef.current.get(trackKindKey(mix.kind));
       if (node) {
-        node.gain.gain.value = mix.muted
-          ? 0
-          : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
+        if (node.gain) {
+          node.gain.gain.value = mix.muted
+            ? 0
+            : Math.min(5, Math.max(0, mix.volume)) * masterVolume;
+        } else {
+          node.audio.muted = mix.muted;
+          node.audio.volume = mix.muted
+            ? 0
+            : Math.min(1, Math.max(0, mix.volume * masterVolume));
+        }
       }
     }
     if (videoRef.current) {
-      videoRef.current.muted = stemsReady;
-      if (!stemsReady) {
-        videoRef.current.volume = masterVolume;
+      const useStemAudio = stemsReady && !videoAudioFallbackRef.current;
+      videoRef.current.muted = useStemAudio;
+      if (!useStemAudio) {
+        videoRef.current.volume = Math.min(1, Math.max(0, masterVolume));
       }
     }
   }, [masterVolume, stemsReady, trackMix, mediaReloadNonce]);
@@ -469,29 +629,13 @@ export function EditorView({
     const vid = videoRef.current;
     if (!vid) return;
     vid.playbackRate = playbackSpeed;
-    vid.muted = stemsReady;
+    vid.muted = stemsReady && !videoAudioFallbackRef.current;
     if (vid.networkState === HTMLMediaElement.NETWORK_EMPTY) {
       vid.load();
     }
   }, [clip?.id, clip?.file_path, mediaReloadNonce, isReplacing]);
 
-  // Smoothly update timeline playhead via requestAnimationFrame while playing.
-  useEffect(() => {
-    if (!isPlaying) return;
-    let rafId = 0;
-    const tick = () => {
-      const vid = videoRef.current;
-      if (vid && !vid.paused) {
-        setCurrentTime(vid.currentTime);
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [isPlaying, mediaReloadNonce]);
-
+  // Seek the video and every stem to the same position.
   const seekAll = useCallback(
     (sec: number) => {
       const clamped = Math.min(Math.max(0, sec), durationSec);
@@ -500,7 +644,13 @@ export function EditorView({
         videoRef.current.currentTime = clamped;
       }
       for (const node of stemNodesRef.current.values()) {
-        node.audio.currentTime = clamped;
+        if (node.audio.readyState < HTMLMediaElement.HAVE_METADATA) continue;
+        try {
+          node.audio.currentTime = clamped;
+        } catch {
+          // Seek on a still-loading stem throws InvalidStateError; ignore it,
+          // the next timeupdate re-syncs the audio.
+        }
       }
     },
     [durationSec]
@@ -514,35 +664,143 @@ export function EditorView({
 
   const syncPlayAllStems = useCallback(
     async (timeSec: number, rate: number) => {
-      if (!stemsReadyRef.current) return;
-      if (videoRef.current) {
-        videoRef.current.muted = true;
-      }
+      if (!stemsReadyRef.current) return false;
+      const nodes = [...stemNodesRef.current.values()];
+      if (nodes.length === 0) return false;
       if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
         await audioCtxRef.current.resume().catch(() => {});
       }
-      for (const node of stemNodesRef.current.values()) {
-        if (
-          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-          Math.abs(node.audio.currentTime - timeSec) > 0.22
-        ) {
-          node.audio.currentTime = timeSec;
+      const results = await Promise.all(
+        nodes.map(async (node) => {
+          if (
+            node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+            Math.abs(node.audio.currentTime - timeSec) > 0.22
+          ) {
+            node.audio.currentTime = timeSec;
+          }
+          node.audio.playbackRate = rate;
+          try {
+            await node.audio.play();
+            return !node.audio.paused;
+          } catch {
+            return false;
+          }
+        })
+      );
+      if (!results.some(Boolean)) {
+        // Never leave the video muted when the Web Audio stems could not
+        // start (autoplay policy, missing/blocked stem file). Fall back to
+        // the MP4's own audio so the first editor open is not silent.
+        videoAudioFallbackRef.current = true;
+        const vid = videoRef.current;
+        if (vid) {
+          vid.muted = false;
+          vid.volume = Math.min(1, Math.max(0, masterVolumeRef.current));
         }
-        node.audio.playbackRate = rate;
-        if (node.audio.paused) {
-          void node.audio.play().catch(() => {});
-        }
+        return false;
       }
+      videoAudioFallbackRef.current = false;
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+      }
+      return true;
     },
     []
   );
+
+  // Reload the <video> element at the current position. WebKitGTK can wedge the
+  // loopback HTTP pipeline mid-playback (frozen frame, later `play()` rejecting
+  // with AbortError); a reload is the only reliable way to revive it.
+  const kickVideoPipeline = useCallback(async () => {
+    const vid = videoRef.current;
+    if (!vid || !vid.getAttribute("src")) return;
+    const lastPos =
+      Number.isFinite(vid.duration) && vid.duration > 0
+        ? Math.max(0, vid.duration - 0.2)
+        : Number.POSITIVE_INFINITY;
+    const pos = Math.min(Math.max(0, vid.currentTime), lastPos);
+    try {
+      vid.load();
+    } catch {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        vid.removeEventListener("loadedmetadata", done);
+        vid.removeEventListener("canplay", done);
+        resolve();
+      };
+      vid.addEventListener("loadedmetadata", done);
+      vid.addEventListener("canplay", done);
+      window.setTimeout(done, 2500);
+    });
+    try {
+      vid.currentTime = pos;
+      await vid.play();
+    } catch {
+      return;
+    }
+    await syncPlayAllStems(vid.currentTime, vid.playbackRate);
+    setIsPlaying(true);
+  }, [syncPlayAllStems]);
+
+  // Playhead RAF loop + A/V stall watchdog: if the picture stops advancing while
+  // the element reports "playing" (decoder/buffer stall), pause the stem audio so
+  // sound never runs ahead of a frozen frame, then try to revive the pipeline.
+  useEffect(() => {
+    if (!isPlaying) return;
+    const guard = stallGuardRef.current;
+    guard.lastTime = videoRef.current?.currentTime ?? 0;
+    guard.since = performance.now();
+    guard.stalled = false;
+    let rafId = 0;
+    let lastUiPush = 0;
+    const uiPushMs = IS_LINUX ? 80 : 48;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !vid.paused) {
+        const now = performance.now();
+        // The whole editor is one large component; pushing the playhead into
+        // React state at 60 Hz made playback stutter on slower GPUs. Linux
+        // WebKitGTK is happier with ~12 Hz UI updates; the video itself stays smooth.
+        if (now - lastUiPush >= uiPushMs) {
+          lastUiPush = now;
+          setCurrentTime(vid.currentTime);
+        }
+        if (Math.abs(vid.currentTime - guard.lastTime) > 0.02) {
+          guard.lastTime = vid.currentTime;
+          guard.since = now;
+          if (guard.stalled) {
+            guard.stalled = false;
+            void syncPlayAllStems(vid.currentTime, vid.playbackRate);
+          }
+        } else if (!guard.stalled && now - guard.since > 1200) {
+          guard.stalled = true;
+          guard.since = now;
+          pauseAllStems();
+          if (recoverAttemptsRef.current < 6) {
+            recoverAttemptsRef.current += 1;
+            void kickVideoPipeline();
+          }
+        }
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, mediaReloadNonce, kickVideoPipeline, pauseAllStems, syncPlayAllStems]);
 
   const togglePlay = useCallback(async () => {
     const vid = videoRef.current;
     if (!vid) return;
 
     if (vid.paused) {
-      const useStems = stemsReadyRef.current;
+      const useStems = stemsReadyRef.current && !videoAudioFallbackRef.current;
       vid.muted = useStems;
       if (!useStems) {
         vid.volume = masterVolume;
@@ -565,6 +823,13 @@ export function EditorView({
         await syncPlayAllStems(vid.currentTime, playbackSpeed);
         setIsPlaying(true);
       } catch (err) {
+        // WebKitGTK aborts play() while the pipeline is settling after a
+        // seek/load, or after it wedged on the loopback HTTP stream. Recover
+        // quietly instead of showing a scary playback error.
+        if ((err as DOMException)?.name === "AbortError") {
+          void kickVideoPipeline();
+          return;
+        }
         onNotify(t.editor.playErrorTitle, String(err), "error");
       }
     } else {
@@ -573,6 +838,7 @@ export function EditorView({
       setIsPlaying(false);
     }
   }, [
+    kickVideoPipeline,
     onNotify,
     pauseAllStems,
     playbackSpeed,
@@ -708,14 +974,23 @@ export function EditorView({
     const t = vid.currentTime;
     setCurrentTime(t);
 
-    if (stemsReadyRef.current && !vid.paused) {
+    if (
+      stemsReadyRef.current &&
+      !videoAudioFallbackRef.current &&
+      !vid.paused
+    ) {
       vid.muted = true;
       for (const node of stemNodesRef.current.values()) {
-        if (
-          node.audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
-          Math.abs(node.audio.currentTime - t) > 0.45
-        ) {
-          node.audio.currentTime = t;
+        const stem = node.audio;
+        if (stem.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) continue;
+        if (Math.abs(stem.currentTime - t) > 0.45) {
+          stem.currentTime = t;
+        }
+        // `waiting`/`stalled` pause the stems and no later `playing` event is
+        // guaranteed, which used to leave the editor silent. While the picture
+        // keeps advancing, make sure every stem is actually running.
+        if (stem.paused) {
+          void stem.play().catch(() => {});
         }
       }
     }
@@ -755,23 +1030,75 @@ export function EditorView({
     return Math.max(0.05, raw / Math.max(0.25, playbackSpeed));
   }, [segments, playbackSpeed]);
 
-  const activeDiscordPreset: DiscordPreset = useMemo(() => {
-    if (discordPresetKind === "mb10") return { preset: "mb10" };
-    if (discordPresetKind === "mb50") return { preset: "mb50" };
-    return { preset: "custom_mb", size_mb: Math.max(1, customDiscordMb) };
-  }, [discordPresetKind, customDiscordMb]);
+  const trimLimitMb = useMemo(() => {
+    const parsed = Number(trimLimitInput.replace(",", "."));
+    return Number.isFinite(parsed) && parsed >= 1
+      ? Math.min(500, parsed)
+      : null;
+  }, [trimLimitInput]);
 
-  const estimatedDiscordBitrateKbps = useMemo(() => {
-    const mb =
-      discordPresetKind === "mb10"
-        ? 10
-        : discordPresetKind === "mb50"
-          ? 50
-          : Math.max(1, customDiscordMb);
-    const safeBytes = mb * 1024 * 1024 * 0.97;
-    const totalKbps = (safeBytes * 8) / totalKeptDurationSec / 1000;
-    return Math.max(100, Math.floor(totalKbps - 128));
-  }, [discordPresetKind, customDiscordMb, totalKeptDurationSec]);
+  useEffect(() => {
+    if (!trimLimitTouchedRef.current) return;
+    const timer = window.setTimeout(() => {
+      const next: AppSettings = {
+        ...settingsRef.current,
+        editor_trim_limit_mb: trimLimitMb ? Math.round(trimLimitMb) : null,
+      };
+      void onSaveSettings(next).catch(() => {
+        // Keep the local value even if saving failed transiently.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [trimLimitMb, onSaveSettings]);
+
+  const hasAudioForExport = useMemo(() => {
+    if (!prepared || prepared.probed.audio_streams.length === 0) return false;
+    if (trackMix.length === 0) return true;
+    return trackMix.some(
+      (tr) =>
+        !tr.muted &&
+        Math.min(5, Math.max(0, tr.volume * masterVolume)) > 0.001
+    );
+  }, [prepared, trackMix, masterVolume]);
+
+  useEffect(() => {
+    const width = prepared?.probed.width || clip?.width || 0;
+    const height = prepared?.probed.height || clip?.height || 0;
+    if (!trimLimitMb || width <= 0 || height <= 0) {
+      setTrimExportEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api
+        .estimateDiscordExportSize({
+          preset: { preset: "custom_mb", size_mb: trimLimitMb },
+          durationSec: totalKeptDurationSec,
+          width,
+          height,
+          hasAudio: hasAudioForExport,
+        })
+        .then((est) => {
+          if (!cancelled) setTrimExportEstimate(est);
+        })
+        .catch(() => {
+          if (!cancelled) setTrimExportEstimate(null);
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    trimLimitMb,
+    clip?.width,
+    clip?.height,
+    prepared?.probed.width,
+    prepared?.probed.height,
+    totalKeptDurationSec,
+    hasAudioForExport,
+  ]);
 
   const liveLevelForTrack = (kind: TrackKind, volume: number, muted: boolean) => {
     if (muted || !prepared) return 0;
@@ -783,6 +1110,27 @@ export function EditorView({
     const raw = wf.peaks[idx] ?? 0;
     return Math.min(100, Math.round(raw * volume * 100));
   };
+
+  const resetMixerToAudioSettings = () => {
+    setMasterVolume(1);
+    setTrackMix((prev) =>
+      prev.map((tr) => ({
+        ...tr,
+        ...resolveTrackDefaults(tr.kind, tr.label, settingsRef.current),
+      }))
+    );
+  };
+
+  const trackLevels = useMemo(() => {
+    const levels: Record<string, { volume: number; muted: boolean }> = {};
+    for (const tr of trackMix) {
+      levels[trackKindKey(tr.kind)] = {
+        volume: tr.volume,
+        muted: tr.muted,
+      };
+    }
+    return levels;
+  }, [trackMix]);
 
   if (!clip) {
     return (
@@ -830,8 +1178,8 @@ export function EditorView({
       node.audio.pause();
       node.audio.removeAttribute("src");
       try {
-        node.source.disconnect();
-        node.gain.disconnect();
+        node.source?.disconnect();
+        node.gain?.disconnect();
       } catch {
         // Ignore disconnected nodes
       }
@@ -847,9 +1195,43 @@ export function EditorView({
     await new Promise((r) => window.setTimeout(r, 120));
   };
 
-  const handleFastTrim = async (replaceOriginal = false) => {
-    const seg = segments[selectedSegmentIdx] ?? segments[0];
-    if (!seg) return;
+  const notifyReplaceResult = (
+    title: string,
+    newPath: string,
+    replaced: ReplacedClipResult | undefined
+  ) => {
+    const trashId = replaced?.trash_id;
+    if (!trashId) {
+      onNotify(title, newPath, "success");
+      return;
+    }
+    onNotify(title, newPath, "success", {
+      label: t.library.undoDelete,
+      onClick: () => {
+        void (async () => {
+          try {
+            const restored = await api.undoClipReplace(trashId, newPath);
+            await onClipCreatedOrUpdated(restored, newPath);
+            setLastOutputPath(null);
+            setPlaybackProxyPath(null);
+            playbackProxyRequestedRef.current = false;
+            playbackProxyTranscodeRef.current = false;
+            setMediaReloadNonce((n) => n + 1);
+            onNotify(t.library.restoredTitle, restored.file_path, "success");
+          } catch (err) {
+            onNotify(t.library.restoreError, String(err), "error");
+          }
+        })();
+      },
+    });
+  };
+
+  const handleFastTrim = async (mode: "replace" | "new" | "copy") => {
+    const replaceOriginal = mode === "replace";
+    const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    if (!first || !last) return;
     setSaveChoiceModal(null);
     setBusyTask(
       replaceOriginal ? t.editor.busyReplacing : t.editor.busyLosslessTrim
@@ -870,8 +1252,12 @@ export function EditorView({
           clip.game_name,
           settings.storage.output_dir
         ),
-        start_sec: seg.start_sec,
-        end_sec: seg.end_sec,
+        start_sec: first.start_sec,
+        end_sec: last.end_sec,
+        segments: sorted.map((s) => ({
+          start_sec: s.start_sec,
+          end_sec: s.end_sec,
+        })),
         audio_mode: (hasCustomMixer
           ? "mix_to_single_track"
           : "keep_separate_tracks") as "mix_to_single_track" | "keep_separate_tracks",
@@ -887,10 +1273,12 @@ export function EditorView({
       };
       let outPath: string;
       let replacedClip: ClipMetadata | undefined;
+      let replacedResult: ReplacedClipResult | undefined;
       const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        replacedClip = await api.replaceClipFastTrim(req);
+        replacedResult = await api.replaceClipFastTrim(req);
+        replacedClip = replacedResult.clip;
         outPath = replacedClip.file_path;
         await onClipCreatedOrUpdated(replacedClip, oldPath);
         const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
@@ -902,15 +1290,22 @@ export function EditorView({
         setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
         setIsReplacing(false);
+      } else if (mode === "copy") {
+        outPath = await api.fastTrimClipCopy(req);
+        await onClipCreatedOrUpdated();
       } else {
         outPath = await api.fastTrimClip(req);
         await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      onNotify(
-        replaceOriginal ? t.editor.replaceDoneTitle : t.editor.trimDoneTitle,
+      notifyReplaceResult(
+        replaceOriginal
+          ? t.editor.replaceDoneTitle
+          : mode === "copy"
+            ? t.editor.copySavedTitle
+            : t.editor.trimDoneTitle,
         outPath,
-        "success"
+        replaceOriginal ? replacedResult : undefined
       );
     } catch (err) {
       setIsReplacing(false);
@@ -920,65 +1315,18 @@ export function EditorView({
     }
   };
 
-  const handleDiscordCompress = async () => {
-    const sorted = [...segments].sort((a, b) => a.start_sec - b.start_sec);
-    const first = sorted[0];
-    const last = sorted[sorted.length - 1];
-    const targetMbLabel =
-      discordPresetKind === "mb10"
-        ? t.editor.preset10Mb
-        : discordPresetKind === "mb50"
-          ? t.editor.preset50Mb
-          : `${customDiscordMb} ${t.mbWord}`;
-    setBusyTask(t.editor.busyDiscord(targetMbLabel));
-    try {
-      const outPath = await api.compressClipForDiscord(
-        {
-          clip_id: clip.id,
-          source_path: clip.file_path,
-          output_path: deriveExportPath(
-            clip.file_path,
-            "discord",
-            "mp4",
-            clip.game_name,
-            settings.storage.output_dir
-          ),
-          preset: activeDiscordPreset,
-          start_sec: first ? first.start_sec : 0,
-          end_sec: last ? last.end_sec : durationSec,
-          audio_bitrate_kbps: 128,
-          mix_audio_tracks: true,
-          game_volume:
-            gameTrack && !gameTrack.muted
-              ? Math.min(5, Math.max(0, gameTrack.volume * masterVolume))
-              : 0,
-          mic_volume:
-            micTrack && !micTrack.muted
-              ? Math.min(5, Math.max(0, micTrack.volume * masterVolume))
-              : 0,
-          track_mix: toTrackMixSpec(),
-        },
-        durationSec
-      );
-      setLastOutputPath(outPath);
-      onNotify(t.editor.discordDoneTitle, outPath, "success");
-      await onClipCreatedOrUpdated();
-    } catch (err) {
-      onNotify(t.editor.discordErrorTitle, String(err), "error");
-    } finally {
-      setBusyTask(null);
-    }
-  };
-
   const handleAdvancedExport = async (opts: {
     gif?: boolean;
     subclip?: boolean;
-    withDiscordLimit?: boolean;
+    customLimitMb?: number;
     replaceOriginal?: boolean;
+    copyNextToOriginal?: boolean;
   }) => {
     const isGif = Boolean(opts.gif);
     const isSubclip = Boolean(opts.subclip);
     const replaceOriginal = Boolean(opts.replaceOriginal) && !isGif && !isSubclip;
+    const copyNextToOriginal =
+      Boolean(opts.copyNextToOriginal) && !isGif && !isSubclip && !replaceOriginal;
     const suffix = isGif ? "gif" : isSubclip ? "subclip" : "edited";
     const ext = isGif ? "gif" : "mp4";
 
@@ -1011,17 +1359,22 @@ export function EditorView({
         fade_in_sec: fadeInSec,
         fade_out_sec: fadeOutSec,
         track_mix: toTrackMixSpec(),
-        discord_preset: opts.withDiscordLimit ? activeDiscordPreset : null,
+        discord_preset:
+          opts.customLimitMb && opts.customLimitMb >= 1
+            ? ({ preset: "custom_mb", size_mb: opts.customLimitMb } as DiscordPreset)
+            : null,
         export_gif: isGif,
         subclip_from_session: isSubclip,
         discord_webhook_url: null,
       };
       let outPath: string;
       let replacedClip: ClipMetadata | undefined;
+      let replacedResult: ReplacedClipResult | undefined;
       const oldPath = clip.file_path;
       if (replaceOriginal) {
         await releaseMediaHandlesForReplace();
-        replacedClip = await api.replaceClipAdvanced(req);
+        replacedResult = await api.replaceClipAdvanced(req);
+        replacedClip = replacedResult.clip;
         outPath = replacedClip.file_path;
         await onClipCreatedOrUpdated(replacedClip, oldPath);
         const newDur = Math.max(replacedClip.duration_sec || 1, 0.2);
@@ -1033,21 +1386,31 @@ export function EditorView({
         setRedoStack([]);
         setMediaReloadNonce((n) => n + 1);
         setIsReplacing(false);
+      } else if (copyNextToOriginal) {
+        outPath = await api.exportAdvancedClipCopy({
+          ...req,
+          output_path: req.output_path,
+        });
+        await onClipCreatedOrUpdated();
       } else {
         outPath = await api.exportAdvancedClip(req);
         await onClipCreatedOrUpdated();
       }
       setLastOutputPath(outPath);
-      onNotify(
+      notifyReplaceResult(
         replaceOriginal
           ? t.editor.replaceDoneTitle
-          : isGif
-            ? t.editor.gifDoneTitle
-            : isSubclip
-              ? t.editor.subclipDoneTitle
-              : t.editor.exportDoneTitle,
+          : opts.customLimitMb
+            ? t.editor.trimLimitDoneTitle
+            : isGif
+              ? t.editor.gifDoneTitle
+              : isSubclip
+                ? t.editor.subclipDoneTitle
+                : copyNextToOriginal
+                  ? t.editor.copySavedTitle
+                  : t.editor.exportDoneTitle,
         outPath,
-        "success"
+        replaceOriginal ? replacedResult : undefined
       );
     } catch (err) {
       setIsReplacing(false);
@@ -1063,21 +1426,6 @@ export function EditorView({
       onNotify(t.editor.copiedCtrlVTitle, filePath, "success");
     } catch (err) {
       onNotify(t.editor.copyErrorTitle, String(err), "error");
-    }
-  };
-
-  const shortTrackLabel = (kind: TrackKind, fallback: string) => {
-    switch (kind) {
-      case "audio_game":
-        return t.editor.gameTrackShort;
-      case "audio_mic":
-        return t.editor.micTrackShort;
-      case "audio_secondary":
-        return t.editor.secTrackShort;
-      case "audio_mixed":
-        return t.editor.mixTrackShort;
-      default:
-        return fallback;
     }
   };
 
@@ -1131,21 +1479,24 @@ export function EditorView({
             }`}
           >
             <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black">
-              {!isReplacing &&
-                (clip.file_path.startsWith("demo://") ? (
-                  <img
-                    src={toAssetUrl(clip.thumbnail_path || clip.file_path)}
-                    alt={clip.title}
-                    className="h-full w-full object-contain"
-                  />
-                ) : (
-                  <video
-                  key={`${clip.file_path}-${mediaReloadNonce}`}
+              {!isReplacing && (clip.file_path.startsWith("demo://") ? (
+                <img
+                  src={toAssetUrl(clip.thumbnail_path || clip.file_path)}
+                  alt={clip.title}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <video
+                  key={`${clip.file_path}-${mediaReloadNonce}-${playbackProxyPath ? "proxy" : "src"}`}
                   ref={videoRef}
-                  preload="auto"
+                  preload={IS_LINUX ? "metadata" : "auto"}
                   playsInline
-                  src={toAssetUrl(clip.file_path)}
-                  muted={stemsReady}
+                  src={
+                    IS_LINUX && !mediaUrlReady
+                      ? undefined
+                      : toMediaUrl(playbackProxyPath ?? clip.file_path)
+                  }
+                  muted={stemsReady && !videoAudioFallbackRef.current}
                   onPlay={() => {
                     setIsPlaying(true);
                     if (videoRef.current) {
@@ -1159,17 +1510,45 @@ export function EditorView({
                     setIsPlaying(false);
                     pauseAllStems();
                   }}
-                  onSeeked={() => {
+                  onWaiting={() => {
+                    pauseAllStems();
+                  }}
+                  onStalled={() => {
+                    pauseAllStems();
+                  }}
+                  onPlaying={() => {
                     if (videoRef.current) {
-                      const tPos = videoRef.current.currentTime;
-                      for (const node of stemNodesRef.current.values()) {
-                        if (
-                          node.audio.readyState >=
-                          HTMLMediaElement.HAVE_CURRENT_DATA
-                        ) {
-                          node.audio.currentTime = tPos;
-                        }
+                      void syncPlayAllStems(
+                        videoRef.current.currentTime,
+                        videoRef.current.playbackRate
+                      );
+                    }
+                  }}
+                  onSeeked={() => {
+                    const vid = videoRef.current;
+                    if (!vid) return;
+                    const tPos = vid.currentTime;
+                    for (const node of stemNodesRef.current.values()) {
+                      if (
+                        node.audio.readyState >=
+                        HTMLMediaElement.HAVE_CURRENT_DATA
+                      ) {
+                        node.audio.currentTime = tPos;
                       }
+                    }
+                    // Seeking fires `waiting` (which pauses the stems) but not always
+                    // `playing`, so a scrub could leave the picture running silently.
+                    if (!vid.paused) {
+                      void syncPlayAllStems(tPos, vid.playbackRate);
+                    }
+                  }}
+                  onCanPlay={() => {
+                    const vid = videoRef.current;
+                    if (vid && !vid.paused) {
+                      void syncPlayAllStems(
+                        vid.currentTime,
+                        vid.playbackRate
+                      );
                     }
                   }}
                   onRateChange={() => {
@@ -1188,6 +1567,12 @@ export function EditorView({
                         prev <= 1 || !prepared ? dur : prev
                       );
                     }
+                    if (proxySwitchSeekRef.current !== null) {
+                      const pos = proxySwitchSeekRef.current;
+                      proxySwitchSeekRef.current = null;
+                      const maxPos = Number.isFinite(dur) && dur > 0.1 ? dur - 0.05 : pos;
+                      e.currentTarget.currentTime = Math.min(pos, maxPos);
+                    }
                   }}
                   onLoadedData={(e) => {
                     if (
@@ -1202,17 +1587,67 @@ export function EditorView({
                       return;
                     }
                     const err = e.currentTarget.error;
+                    // Aborted/network failures come from the loopback HTTP
+                    // server dropping the stream; revive instead of dying.
+                    if (
+                      (err?.code === 1 || err?.code === 2) &&
+                      recoverAttemptsRef.current < 6
+                    ) {
+                      recoverAttemptsRef.current += 1;
+                      setIsPlaying(false);
+                      pauseAllStems();
+                      console.warn(
+                        "Editor <video> stream dropped, reloading:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      window.setTimeout(() => {
+                        void kickVideoPipeline();
+                      }, 400);
+                      return;
+                    }
+                    if (clip && !playbackProxyPath) {
+                      console.warn(
+                        "Editor <video> failed, retrying with playback proxy:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      requestPlaybackProxy(clip.file_path);
+                      return;
+                    }
+                    if (clip && !playbackProxyTranscodeRef.current) {
+                      console.warn(
+                        "Editor playback proxy failed, transcoding:",
+                        err?.code,
+                        e.currentTarget.src
+                      );
+                      requestPlaybackProxy(clip.file_path, true);
+                      return;
+                    }
+                    const codec =
+                      prepared?.probed.video_codec?.trim() || "";
                     const msg = err
-                      ? `code=${err.code}${err.message ? `: ${err.message}` : ""}`
+                      ? `code=${err.code}${codec ? ` (${codec})` : ""}${
+                          err.message ? `: ${err.message}` : ""
+                        }`
                       : "Unknown media error";
                     console.error(
                       "Editor <video> error:",
                       msg,
                       e.currentTarget.src
                     );
+                    const codecHint =
+                      err?.code === 4 &&
+                      navigator.userAgent.includes("Linux")
+                        ? ` — ${t.editor.playErrorCodecHint}`
+                        : "";
                     setIsPlaying(false);
                     pauseAllStems();
-                    onNotify(t.editor.playErrorTitle, msg, "error");
+                    onNotify(
+                      t.editor.playErrorTitle,
+                      `${msg}${codecHint}`,
+                      "error"
+                    );
                   }}
                   onEnded={() => {
                     setIsPlaying(false);
@@ -1222,7 +1657,7 @@ export function EditorView({
                   onDoubleClick={() => void toggleFullscreen()}
                   className="h-full w-full cursor-pointer object-contain"
                 />
-                ))}
+              ))}
             </div>
 
             {/* Unified YouTube/Medal Bottom Control Bar */}
@@ -1250,7 +1685,7 @@ export function EditorView({
                 className="ikoch-slider mb-2 w-full"
               />
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
                 {/* Transport & Time */}
                 <div className="flex items-center gap-2.5">
                   <button
@@ -1277,115 +1712,6 @@ export function EditorView({
                   <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                     {t.editor.keptDuration(totalKeptDurationSec.toFixed(1))}
                   </span>
-                </div>
-
-                {/* Inline Track Audio Sliders */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {trackMix.length > 0 ? (
-                    trackMix.map((track) => {
-                      const meterPct = liveLevelForTrack(
-                        track.kind,
-                        track.volume,
-                        track.muted
-                      );
-                      const meterColor =
-                        track.kind === "audio_mic"
-                          ? "bg-emerald-400"
-                          : track.kind === "audio_secondary"
-                            ? "bg-violet-400"
-                            : "bg-sky-400";
-
-                      const tKey = trackKindKey(track.kind);
-                      return (
-                        <div
-                          key={tKey}
-                          className="relative flex items-center gap-1.5 overflow-hidden rounded-lg bg-white/[0.05] px-2 py-1"
-                          title={`${trackDisplayName(track.kind, track.label, lang)}: ${
-                            track.muted
-                              ? t.editor.mutedShort
-                              : `${Math.round(track.volume * 100)}%`
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setTrackMix((prev) =>
-                                prev.map((tr) =>
-                                  trackKindKey(tr.kind) === tKey
-                                    ? { ...tr, muted: !tr.muted }
-                                    : tr
-                                )
-                              )
-                            }
-                            title={
-                              track.muted
-                                ? t.editor.unmuteHint
-                                : t.editor.muteHint
-                            }
-                            className={`transition ${
-                              track.muted
-                                ? "text-rose-400"
-                                : "text-slate-300 hover:text-white"
-                            }`}
-                          >
-                            {track.muted ? (
-                              <VolumeX className="h-3.5 w-3.5" />
-                            ) : (
-                              <Volume2 className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <span className="text-[11px] font-medium text-slate-300">
-                            {shortTrackLabel(track.kind, track.label)}
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={5}
-                            step={0.05}
-                            value={track.volume}
-                            disabled={track.muted}
-                            onChange={(e) => {
-                              const v = Number(e.target.value);
-                              setTrackMix((prev) =>
-                                prev.map((tr) =>
-                                  trackKindKey(tr.kind) === tKey
-                                    ? { ...tr, volume: v }
-                                    : tr
-                                )
-                              );
-                            }}
-                            style={sliderFillStyle(
-                              track.muted ? 0 : track.volume,
-                              0,
-                              5
-                            )}
-                            className="ikoch-slider w-14"
-                          />
-                          <div
-                            className={`absolute bottom-0 left-0 h-[2px] transition-all duration-75 ${meterColor}`}
-                            style={{ width: `${meterPct}%` }}
-                          />
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2 py-1">
-                      <Volume2 className="h-3.5 w-3.5 text-slate-300" />
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={masterVolume}
-                        onChange={(e) =>
-                          setMasterVolume(Number(e.target.value))
-                        }
-                        title={t.editor.masterVolumeHint}
-                        style={sliderFillStyle(masterVolume, 0, 1)}
-                        className="ikoch-slider w-16"
-                      />
-                    </div>
-                  )}
                 </div>
 
                 {/* Speed Pills + Fullscreen */}
@@ -1440,6 +1766,8 @@ export function EditorView({
             segments={segments}
             selectedSegmentIdx={selectedSegmentIdx}
             loadingMedia={loadingMedia}
+            trackLevels={trackLevels}
+            highlightedTrackKey={hoveredTrackKey}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
             onUndo={handleUndo}
@@ -1453,10 +1781,10 @@ export function EditorView({
         </div>
 
         {/* Compact 2-Tab Right Sidebar (~292px) */}
-        <aside className="flex w-[292px] shrink-0 flex-col gap-3 overflow-y-auto border-l border-white/[0.06] bg-[var(--bg-panel)] p-3.5">
+        <aside className="flex w-[292px] shrink-0 flex-col gap-3 overflow-hidden border-l border-white/[0.06] bg-[var(--bg-panel)] p-3.5">
           {/* Busy Progress Card */}
           {busyTask && (
-            <div className="rounded-xl bg-[rgb(var(--accent-rgb)/0.15)] p-3 ring-1 ring-[rgb(var(--accent-rgb)/0.35)]">
+            <div className="shrink-0 rounded-xl bg-[rgb(var(--accent-rgb)/0.15)] p-3 ring-1 ring-[rgb(var(--accent-rgb)/0.35)]">
               <div className="flex items-center justify-between text-xs font-semibold text-white">
                 <span className="flex items-center gap-2 truncate">
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent-hover)]" />
@@ -1475,7 +1803,7 @@ export function EditorView({
 
           {/* Last Exported Result Actions */}
           {lastOutputPath && (
-            <div className="rounded-xl bg-emerald-500/10 p-3 ring-1 ring-emerald-500/25">
+            <div className="shrink-0 rounded-xl bg-emerald-500/10 p-3 ring-1 ring-emerald-500/25">
               <div className="text-xs font-bold text-emerald-300">
                 {t.editor.fileReady}
               </div>
@@ -1505,86 +1833,78 @@ export function EditorView({
             </div>
           )}
 
-          <div className="space-y-3">
+          <div className="shrink-0 space-y-3">
             {/* Trim */}
             <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                 {t.editor.trimAndSubclip}
               </div>
 
-              <button
-                type="button"
-                disabled={Boolean(busyTask)}
-                onClick={() => setSaveChoiceModal("trim")}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600/90 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
-              >
-                <Scissors className="h-3.5 w-3.5" />
-                {t.editor.trimLosslessBtn}
-              </button>
-            </div>
-
-            {/* Compress for Discord */}
-            <div className="space-y-2.5 rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  {t.editor.forDiscord}
-                </span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  ~{estimatedDiscordBitrateKbps} kbps
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={trimLimitInput}
+                  onChange={(e) => {
+                    trimLimitTouchedRef.current = true;
+                    setTrimLimitInput(e.target.value);
+                  }}
+                  placeholder="10"
+                  className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
+                />
+                <span className="text-[11px] leading-tight text-slate-400">
+                  {t.editor.trimWeightLimitLabel}
                 </span>
               </div>
 
               <div className="flex gap-1.5">
-                {(
-                  [
-                    ["mb10", t.editor.preset10Mb],
-                    ["mb50", t.editor.preset50Mb],
-                    ["custom_mb", t.editor.presetCustom],
-                  ] as const
-                ).map(([presetId, label]) => (
+                {(["10", "50"] as const).map((preset) => (
                   <button
-                    key={presetId}
+                    key={preset}
                     type="button"
-                    onClick={() => setDiscordPresetKind(presetId)}
+                    onClick={() => {
+                      trimLimitTouchedRef.current = true;
+                      setTrimLimitInput(preset);
+                    }}
                     className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                      discordPresetKind === presetId
-                        ? "bg-[#5865F2] text-white"
+                      trimLimitMb === Number(preset)
+                        ? "bg-emerald-600 text-white"
                         : "bg-white/[0.05] text-slate-400 hover:text-white"
                     }`}
                   >
-                    {label}
+                    {preset === "10"
+                      ? t.editor.preset10Mb
+                      : t.editor.preset50Mb}
                   </button>
                 ))}
               </div>
 
-              {discordPresetKind === "custom_mb" && (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={2}
-                    max={500}
-                    value={customDiscordMb}
-                    onChange={(e) =>
-                      setCustomDiscordMb(
-                        Math.max(1, Number(e.target.value) || 10)
-                      )
-                    }
-                    className="w-20 rounded-lg bg-black/40 px-2.5 py-1 text-xs text-white ring-1 ring-white/[0.08]"
-                  />
-                  <span className="text-xs text-slate-400">
-                    {t.editor.mbLimit}
-                  </span>
+              {trimLimitMb && trimExportEstimate && (
+                <div className="rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[10px] leading-snug text-slate-400">
+                  {`≈ ${formatBytes(trimExportEstimate.estimated_bytes, lang)} · ${trimExportEstimate.width}×${trimExportEstimate.height}`}
+                  {trimExportEstimate.downscaled && (
+                    <div className="mt-0.5 text-amber-300/80">
+                      {t.editor.autoDownscaleNote(
+                        `${trimExportEstimate.width}×${trimExportEstimate.height}`
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
               <button
                 type="button"
                 disabled={Boolean(busyTask)}
-                onClick={() => void handleDiscordCompress()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#5865F2] py-2 text-xs font-semibold text-white transition hover:bg-[#4752C4] disabled:opacity-40"
+                onClick={() =>
+                  setSaveChoiceModal(trimLimitMb ? "trimLimit" : "trim")
+                }
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600/90 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
               >
-                <Download className="h-3.5 w-3.5" />
-                {t.editor.compressDiscordBtn}
+                <Scissors className="h-3.5 w-3.5" />
+                {trimLimitMb
+                  ? t.editor.trimLimitBtn(`${trimLimitMb}`)
+                  : t.editor.trimLosslessBtn}
               </button>
 
               <button
@@ -1595,6 +1915,174 @@ export function EditorView({
                 <ClipboardCopy className="h-3.5 w-3.5" />
                 {t.editor.copySourceCtrlV}
               </button>
+            </div>
+          </div>
+
+          {/* Mixer: scrollable track list */}
+          <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-white/[0.03] ring-1 ring-white/[0.06]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  {t.editor.mixer}
+                </span>
+                {trackMix.length > 0 && (
+                  <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400">
+                    {trackMix.length}
+                  </span>
+                )}
+              </div>
+              {trackMix.length > 0 && (
+                <button
+                  type="button"
+                  onClick={resetMixerToAudioSettings}
+                  title={t.editor.resetMixerAllHint}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/[0.05] px-2 py-1 text-[10px] font-semibold text-slate-300 transition hover:bg-white/[0.12] hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {t.editor.resetMixer}
+                </button>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+              {trackMix.length === 0 ? (
+                <div className="flex h-full min-h-[80px] flex-col items-center justify-center gap-1.5 rounded-xl bg-white/[0.02] p-3 text-center text-[11px] text-slate-500">
+                  <Volume2 className="h-4 w-4 text-slate-500" />
+                  {t.editor.mixerSubtitle}
+                </div>
+              ) : (
+                trackMix.map((track, idx) => {
+                  const tKey = trackKindKey(track.kind);
+                  const pct = Math.round(track.volume * 100);
+                  const isBoost = track.volume > 1.001;
+                  const isHovered = hoveredTrackKey === tKey;
+                  const fullName = trackDisplayName(track.kind, track.label, lang);
+                  const meterPct = liveLevelForTrack(
+                    track.kind,
+                    track.volume,
+                    track.muted
+                  );
+                  const meterColor =
+                    track.kind === "audio_mic"
+                      ? "bg-emerald-400"
+                      : track.kind === "audio_secondary"
+                        ? "bg-violet-400"
+                        : track.kind === "audio_game"
+                          ? "bg-sky-400"
+                          : "bg-cyan-400";
+                  const setTrack = (patch: Partial<TrackMixState>) =>
+                    setTrackMix((prev) =>
+                      prev.map((tr) =>
+                        trackKindKey(tr.kind) === tKey
+                          ? { ...tr, ...patch }
+                          : tr
+                      )
+                    );
+                  return (
+                    <div
+                      key={tKey}
+                      onMouseEnter={() => setHoveredTrackKey(tKey)}
+                      onMouseLeave={() =>
+                        setHoveredTrackKey((cur) => (cur === tKey ? null : cur))
+                      }
+                      onFocus={() => setHoveredTrackKey(tKey)}
+                      onBlur={() =>
+                        setHoveredTrackKey((cur) => (cur === tKey ? null : cur))
+                      }
+                      title={`${fullName} · #${idx + 1}: ${
+                        track.muted ? t.editor.mutedShort : `${pct}%`
+                      }. ${t.editor.resetMixerHint}`}
+                      className={`relative overflow-hidden rounded-xl p-2 ring-1 transition-colors ${
+                        track.muted
+                          ? "bg-rose-500/[0.07] ring-rose-500/20"
+                          : isHovered
+                            ? "bg-white/[0.08] ring-white/20"
+                            : "bg-white/[0.04] ring-white/[0.06]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="shrink-0 rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-slate-400">
+                            #{idx + 1}
+                          </span>
+                          <span
+                            className="truncate text-[11px] font-semibold text-slate-200"
+                            title={`${fullName} (#${idx + 1})`}
+                          >
+                            {fullName}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setTrack({ muted: !track.muted })}
+                          title={
+                            track.muted
+                              ? t.editor.unmuteHint
+                              : t.editor.muteHint
+                          }
+                          aria-pressed={track.muted}
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[10px] font-bold transition ${
+                            track.muted
+                              ? "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/40"
+                              : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12] hover:text-white"
+                          }`}
+                        >
+                          M
+                        </button>
+                      </div>
+                      <div className="mt-2 flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={200}
+                          step={1}
+                          value={volumeToMixerSlider(track.volume)}
+                          disabled={track.muted}
+                          onChange={(e) =>
+                            setTrack({
+                              volume: mixerSliderToVolume(
+                                Number(e.target.value)
+                              ),
+                            })
+                          }
+                          onDoubleClick={() =>
+                            setTrack(
+                              resolveTrackDefaults(
+                                track.kind,
+                                track.label,
+                                settingsRef.current
+                              )
+                            )
+                          }
+                          title={t.editor.resetMixerHint}
+                          style={sliderFillStyle(
+                            track.muted ? 0 : volumeToMixerSlider(track.volume),
+                            0,
+                            200
+                          )}
+                          className="ikoch-slider mixer-slider min-w-0 flex-1"
+                        />
+                        <span
+                          className={`w-9 shrink-0 text-right font-mono text-[10px] font-semibold ${
+                            track.muted
+                              ? "text-rose-300"
+                              : isBoost
+                                ? "text-amber-300"
+                                : "text-slate-300"
+                          }`}
+                        >
+                          {track.muted ? t.editor.mutedShort : `${pct}%`}
+                        </span>
+                      </div>
+                      <div
+                        className={`absolute bottom-0 left-0 h-[2px] transition-all duration-75 ${meterColor}`}
+                        style={{ width: `${meterPct}%` }}
+                      />
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </aside>
@@ -1613,10 +2101,14 @@ export function EditorView({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-white">
-                  {t.editor.saveChoiceTitle}
+                  {saveChoiceModal === "trimLimit"
+                    ? t.editor.discordSaveChoiceTitle
+                    : t.editor.saveChoiceTitle}
                 </h3>
                 <p className="mt-1 text-xs text-slate-400">
-                  {t.editor.saveChoiceDesc}
+                  {saveChoiceModal === "trimLimit"
+                    ? `${t.editor.discordSaveChoiceDesc} ${t.editor.discordTrimNote}`
+                    : t.editor.saveChoiceDesc}
                 </p>
               </div>
               <button
@@ -1633,7 +2125,12 @@ export function EditorView({
                 type="button"
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
-                    void handleFastTrim(true);
+                    void handleFastTrim("replace");
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      replaceOriginal: true,
+                    });
                   } else {
                     void handleAdvancedExport({ replaceOriginal: true });
                   }
@@ -1655,7 +2152,12 @@ export function EditorView({
                 type="button"
                 onClick={() => {
                   if (saveChoiceModal === "trim") {
-                    void handleFastTrim(false);
+                    void handleFastTrim("new");
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      replaceOriginal: false,
+                    });
                   } else {
                     void handleAdvancedExport({ replaceOriginal: false });
                   }
@@ -1669,6 +2171,33 @@ export function EditorView({
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-300">
                     {t.editor.saveAsNewDesc}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (saveChoiceModal === "trim") {
+                    void handleFastTrim("copy");
+                  } else if (saveChoiceModal === "trimLimit" && trimLimitMb) {
+                    void handleAdvancedExport({
+                      customLimitMb: trimLimitMb,
+                      copyNextToOriginal: true,
+                    });
+                  } else {
+                    void handleAdvancedExport({ copyNextToOriginal: true });
+                  }
+                }}
+                className="flex w-full items-start gap-3 rounded-xl bg-white/[0.05] p-3 text-left ring-1 ring-white/[0.1] transition hover:bg-white/[0.1]"
+              >
+                <Copy className="mt-0.5 h-4 w-4 shrink-0 text-slate-300" />
+                <div>
+                  <div className="text-xs font-bold text-white">
+                    {t.editor.saveCopyBtn}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-300">
+                    {t.editor.saveCopyDesc}
                   </div>
                 </div>
               </button>

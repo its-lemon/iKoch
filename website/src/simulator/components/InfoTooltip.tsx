@@ -115,7 +115,7 @@ export function InfoTooltip({ text }: InfoTooltipProps) {
               width: Math.min(280, Math.max(200, window.innerWidth - 24)),
               transform: coords.showAbove ? "translateY(-100%)" : undefined,
             }}
-            className="z-[9999] rounded-xl border border-white/15 bg-slate-950/95 px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-2xl backdrop-blur-md"
+            className="z-[9999] rounded-xl border border-white/15 bg-[#0d111a] px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-2xl"
           >
             {text}
           </div>,

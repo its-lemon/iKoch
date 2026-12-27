@@ -138,6 +138,8 @@ export interface AppAudioSlotConfig {
   volume: number;
   muted: boolean;
   enabled: boolean;
+  /** Keep this channel out of the first "all sounds" mixed track (music, etc.). */
+  exclude_from_mix?: boolean;
 }
 
 export type MicDeviceConfig =
@@ -252,12 +254,16 @@ export interface CustomThemeColors {
 
 export type UiCornerRadius = "sharp" | "medium" | "soft";
 export type UiDensity = "compact" | "normal";
+export type UiSidebarMode = "expanded" | "compact";
+export type UiScrollbarWidth = "thin" | "normal" | "wide";
 
 export interface UiSettings {
   corner_radius: UiCornerRadius;
   density: UiDensity;
   glass_panels: boolean;
   show_card_specs: boolean;
+  sidebar_mode: UiSidebarMode;
+  scrollbar_width: UiScrollbarWidth;
 }
 
 export type CacheCleanupMode = "on_close" | "timer_and_limit" | "manual";
@@ -281,6 +287,7 @@ export interface StorageSettings {
   auto_remux_fmp4: boolean;
   max_storage_gb: number | null;
   max_age_days: number | null;
+  trash_retention_days: number | null;
   discord_webhook_url: string | null;
   editor_cache: EditorCacheSettings;
 }
@@ -300,6 +307,7 @@ export interface AppSettings {
   hotkeys: HotkeySettings;
   notifications: NotificationSettings;
   storage: StorageSettings;
+  editor_trim_limit_mb?: number | null;
 }
 
 export type SoundNotificationKind =
@@ -419,6 +427,8 @@ export interface TrimRequest {
   game_volume: number;
   mic_volume: number;
   track_mix?: TrackMixSpec[];
+  /** Ordered timeline fragments; when set, save keeps every kept segment. */
+  segments?: SegmentRange[];
 }
 
 export type DiscordPreset =
@@ -438,6 +448,19 @@ export interface DiscordCompressRequest {
   game_volume: number;
   mic_volume: number;
   track_mix?: TrackMixSpec[];
+  segments?: SegmentRange[];
+  playback_speed?: number;
+}
+
+/** Preview of a size-limited export: estimated file size, bitrate and resulting resolution. */
+export interface ExportSizeEstimate {
+  target_bytes: number;
+  estimated_bytes: number;
+  video_kbps: number;
+  audio_kbps: number;
+  width: number;
+  height: number;
+  downscaled: boolean;
 }
 
 export interface SegmentRange {
@@ -466,6 +489,11 @@ export interface TrackMixSpec {
   muted: boolean;
 }
 
+export interface ReplacedClipResult {
+  clip: ClipMetadata;
+  trash_id: string;
+}
+
 export interface AdvancedExportRequest {
   clip_id: string;
   source_path: string;
@@ -488,6 +516,14 @@ export interface FrameScreenshotRequest {
   source_path: string;
   output_png_path: string;
   timestamp_sec: number;
+}
+
+export interface PlatformInfo {
+  os: "windows" | "linux";
+  display_server: "windows" | "wayland" | "x11";
+  settings_path: string;
+  output_dir: string;
+  autostart_description: string;
 }
 
 export type RecorderCommand =

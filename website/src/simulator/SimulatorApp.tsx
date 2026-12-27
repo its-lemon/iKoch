@@ -3,7 +3,7 @@ import { EditorView } from "./components/EditorView";
 import { LibraryView, type LibraryPersistedState } from "./components/LibraryView";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar, type AppTab } from "./components/Sidebar";
-import { ToastBanner, type UiToast } from "./components/ToastBanner";
+import { ToastBanner, type UiToast, type UiToastAction } from "./components/ToastBanner";
 import { TopStatusBar } from "./components/TopStatusBar";
 import { getTranslations, I18nProvider } from "./i18n";
 import { api, subscribeMockRecorderEvents } from "./mockApi";
@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import {
   applyThemeToDocument,
+  DEFAULT_UI_SETTINGS,
   loadStoredLanguage,
   loadStoredTheme,
   saveStoredLanguage,
@@ -73,6 +74,7 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
     sortOrder: "newest",
   });
   const libraryScrollTopRef = useRef(0);
+  const libraryVisibleCountRef = useRef(36);
 
   const [toasts, setToasts] = useState<UiToast[]>([]);
 
@@ -121,13 +123,20 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
     (
       title: string,
       message = "",
-      variant: "success" | "error" | "info" = "info"
+      variant: "success" | "error" | "info" = "info",
+      action?: UiToastAction
     ) => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, message, variant }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 4200);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { id, title, message, variant, action },
+      ]);
+      window.setTimeout(
+        () => {
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+        },
+        action ? 9000 : 4200
+      );
     },
     []
   );
@@ -262,6 +271,39 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
     setPreviewLang(null);
   };
 
+  const handleClipCreatedOrUpdated = useCallback(
+    async (updatedClip?: ClipMetadata, oldFilePath?: string) => {
+      if (updatedClip) {
+        const matchPath = oldFilePath ?? updatedClip.file_path;
+        setSelectedClip((prev) =>
+          prev && prev.file_path === matchPath ? updatedClip : prev
+        );
+        setClips((prev) =>
+          prev.map((c) => (c.file_path === matchPath ? updatedClip : c))
+        );
+      }
+      await refreshClips();
+    },
+    [refreshClips]
+  );
+
+  const handleToggleSidebarMode = useCallback(() => {
+    const baseUi = previewUi ?? settings?.ui ?? DEFAULT_UI_SETTINGS;
+    const nextMode: UiSettings["sidebar_mode"] =
+      baseUi.sidebar_mode === "compact" ? "expanded" : "compact";
+    setPreviewUi({ ...baseUi, sidebar_mode: nextMode });
+    if (!settings) return;
+    const next: AppSettings = {
+      ...settings,
+      ui: { ...settings.ui, sidebar_mode: nextMode },
+    };
+    setSettings(next);
+    void api
+      .saveSettings(next)
+      .then((saved) => setSettings(saved))
+      .catch(() => {});
+  }, [previewUi, settings]);
+
   const handleOpenFolder = () => {
     notify(
       t.library.openFolder,
@@ -292,6 +334,8 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
           <Sidebar
             activeTab={activeTab}
             onSelectTab={setActiveTab}
+            compact={activeUi?.sidebar_mode === "compact"}
+            onToggleCompact={handleToggleSidebarMode}
             daemon={daemon}
             selectedClip={selectedClip}
             clipCount={clips.length}
@@ -306,6 +350,7 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
                 persistedState={libraryState}
                 onPersistedStateChange={setLibraryState}
                 scrollTopRef={libraryScrollTopRef}
+                visibleCountRef={libraryVisibleCountRef}
                 onRefresh={refreshClips}
                 onOpenEditor={(clip) => {
                   setSelectedClip(clip);
@@ -341,8 +386,9 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
                 clip={selectedClip ?? clips[0] ?? null}
                 settings={settings}
                 onBackToLibrary={() => setActiveTab("library")}
-                onClipCreatedOrUpdated={refreshClips}
+                onClipCreatedOrUpdated={handleClipCreatedOrUpdated}
                 onOpenFolder={handleOpenFolder}
+                onSaveSettings={handleSaveSettings}
                 onNotify={notify}
               />
             )}

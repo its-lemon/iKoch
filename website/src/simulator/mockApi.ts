@@ -8,13 +8,17 @@ import type {
   ClipMetadata,
   DaemonStateSnapshot,
   DiscordCompressRequest,
+  DiscordPreset,
   EditorCacheStats,
+  ExportSizeEstimate,
   FrameScreenshotRequest,
   GalleryFilter,
   MonitorInfo,
+  PlatformInfo,
   PreparedEditorMedia,
   RecorderCommand,
   RecorderEvent,
+  ReplacedClipResult,
   SessionMarker,
   SoundNotificationKind,
   TrackWaveform,
@@ -45,7 +49,7 @@ let mockSettings: AppSettings = {
   schema_version: 2,
   launch_at_startup: true,
   check_updates_on_startup: true,
-  language: "ru",
+  language: "en",
   theme: "ikoch_dark",
   custom_theme: { ...DEFAULT_CUSTOM_THEME },
   ui: { ...DEFAULT_UI_SETTINGS },
@@ -151,6 +155,7 @@ let mockSettings: AppSettings = {
     auto_remux_fmp4: true,
     max_storage_gb: 50,
     max_age_days: 30,
+    trash_retention_days: 30,
     discord_webhook_url: null,
     editor_cache: {
       mode: "timer_and_limit",
@@ -461,7 +466,30 @@ export function toAssetUrl(
   return filePath;
 }
 
+export function toMediaUrl(
+  filePath: string,
+  cacheBuster?: string | number
+): string {
+  return toAssetUrl(filePath, cacheBuster);
+}
+
+export function initMediaServerBaseUrl(): Promise<string | null> {
+  return Promise.resolve(null);
+}
+
+export function hasMediaServerBaseUrl(): boolean {
+  return false;
+}
+
 export const api = {
+  getPlatformInfo: async (): Promise<PlatformInfo> => ({
+    os: "windows",
+    display_server: "windows",
+    settings_path: "C:\\Users\\Gamer\\AppData\\Roaming\\iKoch\\settings.json",
+    output_dir: mockSettings.storage.output_dir,
+    autostart_description: "Start iKoch when Windows starts",
+  }),
+
   getDaemonState: async (): Promise<DaemonStateSnapshot> => ({ ...mockDaemon }),
 
   getSettings: async (): Promise<AppSettings> =>
@@ -742,11 +770,24 @@ export const api = {
     return updated;
   },
 
-  deleteClip: async (videoPath: string): Promise<void> => {
+  deleteClip: async (videoPath: string): Promise<string> => {
     mockClips = mockClips.filter((c) => c.file_path !== videoPath);
+    return `trash_${Date.now()}`;
   },
 
+  restoreTrashEntry: async (_trashId: string): Promise<void> => {},
+
+  emptyClipTrashNow: async (): Promise<[number, number]> => [0, 0],
+
   runStorageCleanupNow: async (): Promise<[number, number]> => [0, 0],
+
+  ensureClipThumbnail: async (
+    videoPath: string,
+    _timestampSec?: number | null
+  ): Promise<string> => {
+    const clip = mockClips.find((c) => c.file_path === videoPath);
+    return clip?.thumbnail_path ?? videoPath;
+  },
 
   prepareEditorMedia: async (
     videoPath: string,
@@ -801,30 +842,76 @@ export const api = {
 
   fastTrimClip: async (req: TrimRequest): Promise<string> => req.output_path,
 
-  replaceClipFastTrim: async (req: TrimRequest): Promise<ClipMetadata> => {
+  fastTrimClipCopy: async (req: TrimRequest): Promise<string> =>
+    req.output_path,
+
+  replaceClipFastTrim: async (req: TrimRequest): Promise<ReplacedClipResult> => {
     const found = mockClips.find((c) => c.file_path === req.source_path) ?? mockClips[0];
     return {
-      ...found,
-      duration_sec: Math.max(0.2, req.end_sec - req.start_sec),
-      is_edited: true,
+      clip: {
+        ...found,
+        duration_sec: Math.max(0.2, req.end_sec - req.start_sec),
+        is_edited: true,
+      },
+      trash_id: `trash_${Date.now()}`,
     };
   },
+
+  undoClipReplace: async (
+    _trashId: string,
+    _newVideoPath: string
+  ): Promise<ClipMetadata> => mockClips[0],
+
+  ensureEditorPlaybackProxy: async (
+    videoPath: string,
+    _forceTranscode = false
+  ): Promise<string> => videoPath,
 
   compressClipForDiscord: async (
     req: DiscordCompressRequest,
     _durationSec: number
   ): Promise<string> => req.output_path,
 
+  estimateDiscordExportSize: async (args: {
+    preset: DiscordPreset;
+    durationSec: number;
+    width: number;
+    height: number;
+    hasAudio: boolean;
+  }): Promise<ExportSizeEstimate> => {
+    const sizeMb =
+      typeof args.preset === "object" && "size_mb" in args.preset
+        ? args.preset.size_mb
+        : 10;
+    const targetBytes = Math.round(sizeMb * 1024 * 1024);
+    const kbps = Math.max(400, Math.round((targetBytes * 8) / 1000 / Math.max(args.durationSec, 1)));
+    return {
+      target_bytes: targetBytes,
+      estimated_bytes: targetBytes,
+      video_kbps: Math.max(300, kbps - (args.hasAudio ? 128 : 0)),
+      audio_kbps: args.hasAudio ? 128 : 0,
+      width: args.width,
+      height: args.height,
+      downscaled: false,
+    };
+  },
+
   exportAdvancedClip: async (req: AdvancedExportRequest): Promise<string> =>
     req.output_path,
 
-  replaceClipAdvanced: async (req: AdvancedExportRequest): Promise<ClipMetadata> => {
+  exportAdvancedClipCopy: async (req: AdvancedExportRequest): Promise<string> =>
+    req.output_path,
+
+  replaceClipAdvanced: async (req: AdvancedExportRequest): Promise<ReplacedClipResult> => {
     const found = mockClips.find((c) => c.file_path === req.source_path) ?? mockClips[0];
     const total = req.segments.reduce((s, seg) => s + Math.max(0, seg.end_sec - seg.start_sec), 0);
     return {
-      ...found,
-      duration_sec: Math.max(0.2, total || found.duration_sec),
-      is_edited: true,
+      clip: {
+        ...found,
+        duration_sec: Math.max(0.2, total || found.duration_sec),
+        is_edited: true,
+      },
+      trash_id: `trash_${Date.now()}`,
     };
   },
 
@@ -859,6 +946,8 @@ export const api = {
     "C:\\Users\\Gamer\\Music\\custom_notify.wav",
 
   getSupportedCodecs: async (): Promise<VideoCodec[]> => ["h264", "hevc", "av1"],
+
+  pollLinuxMicLevel: async (): Promise<number> => 0.35,
 
   checkForUpdates: async (): Promise<UpdateInfo> => ({
     has_update: false,

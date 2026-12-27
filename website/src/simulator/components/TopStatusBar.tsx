@@ -78,7 +78,13 @@ export function TopStatusBar({
       },
       ...monitors.map((m) => ({
         key: `monitor:${m.monitor_id}`,
-        label: t.topBar.monitorPrefix(m.name),
+        label: t.topBar.monitorPrefix(
+          `${m.name}${
+            m.is_primary && !/primary|основной/i.test(m.name)
+              ? t.topBar.monitorPrimarySuffix
+              : ""
+          }`
+        ),
         target: {
           kind: "monitor",
           monitor_id: m.monitor_id,
@@ -191,7 +197,7 @@ export function TopStatusBar({
           className="pointer-events-none flex items-center gap-2 pr-1"
         >
           <img
-            src={`${import.meta.env.BASE_URL}32x32.png`}
+            src="/32x32.png"
             alt="iKoch"
             className="h-5 w-5 shrink-0 rounded-md object-contain"
           />

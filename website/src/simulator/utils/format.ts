@@ -182,6 +182,14 @@ export function cleanExportPrefix(
   return stripped || "Screen";
 }
 
+function pathSeparator(sample: string): "\\" | "/" {
+  if (sample.includes("\\")) return "\\";
+  if (sample.includes("/")) return "/";
+  const isWindows =
+    typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  return isWindows ? "\\" : "/";
+}
+
 export function deriveExportPath(
   sourcePath: string,
   suffix: string,
@@ -196,12 +204,17 @@ export function deriveExportPath(
     now.getDate()
   )}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
 
+  // Use the separator native to the path we were given: Linux paths (`/mnt/...`) must
+  // never be rewritten with backslashes, or ffmpeg treats them as relative filenames
+  // inside the read-only AppImage mount and fails with "Read-only file system".
+  const sep = pathSeparator(outputDir?.trim() || sourcePath);
+  const trailingSep = sep === "\\" ? /\\+$/ : /\/+$/;
   const cleanOut = outputDir
     ?.trim()
-    .replace(/\//g, "\\")
-    .replace(/\\+$/, "");
+    .replace(/[\\/]+/g, sep)
+    .replace(trailingSep, "");
   if (cleanOut) {
-    return `${cleanOut}\\Edited\\${prefix}_${stamp}_${suffix}.${ext}`;
+    return `${cleanOut}${sep}Edited${sep}${prefix}_${stamp}_${suffix}.${ext}`;
   }
 
   const slashIdx = Math.max(
@@ -212,7 +225,7 @@ export function deriveExportPath(
   if (/[\\/]Edited[\\/]$/i.test(dir)) {
     return `${dir}${prefix}_${stamp}_${suffix}.${ext}`;
   }
-  return `${dir}Edited\\${prefix}_${stamp}_${suffix}.${ext}`;
+  return `${dir}Edited${sep}${prefix}_${stamp}_${suffix}.${ext}`;
 }
 
 export function localizeGameName(
