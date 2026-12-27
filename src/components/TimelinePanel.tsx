@@ -586,7 +586,7 @@ export function TimelinePanel({
           </div>
 
           {/* Kept Segments Track with Embedded Exact Times, Drag Handles & Inline Delete */}
-          <div className="relative mb-2 h-8 overflow-hidden rounded-lg bg-white/[0.03]">
+          <div className="relative mb-2 h-8 rounded-lg bg-white/[0.03]">
             {segments.map((seg, idx) => {
               const leftPct = Math.max(0, (seg.start_sec / safeDur) * 100);
               const widthPct = Math.max(
@@ -604,10 +604,10 @@ export function TimelinePanel({
                     onSeek(timeFromClientX(e.clientX));
                   }}
                   style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  className={`absolute inset-y-0.5 flex items-center justify-between overflow-hidden rounded-md transition ${
+                  className={`absolute inset-y-0.5 flex items-center justify-between overflow-hidden rounded-none transition ${
                     isSelected
-                      ? "bg-[rgb(var(--accent-rgb)/0.34)] text-white ring-1 ring-[var(--accent-hover)]"
-                      : "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35 hover:bg-emerald-500/30"
+                      ? "bg-[rgb(var(--accent-rgb)/0.34)] text-white ring-1 ring-inset ring-[var(--accent-hover)]"
+                      : "bg-emerald-500/20 text-emerald-200 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/30"
                   }`}
                 >
                   {/* Left trim drag handle */}
@@ -619,9 +619,9 @@ export function TimelinePanel({
                       dragRef.current = { type: "edge_start", idx };
                     }}
                     title={t.timeline.resizeStartHint}
-                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center bg-white/15 hover:bg-[var(--accent)]"
+                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center border-r border-white/20 bg-white/10 hover:bg-[var(--accent)]"
                   >
-                    <div className="h-3 w-[2px] rounded-full bg-white" />
+                    <div className="h-full w-[2px] bg-white/80" />
                   </div>
 
                   <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1.5 font-mono text-[10px] font-semibold">
@@ -655,9 +655,9 @@ export function TimelinePanel({
                       dragRef.current = { type: "edge_end", idx };
                     }}
                     title={t.timeline.resizeEndHint}
-                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center bg-white/15 hover:bg-[var(--accent)]"
+                    className="flex h-full w-2.5 shrink-0 cursor-ew-resize items-center justify-center border-l border-white/20 bg-white/10 hover:bg-[var(--accent)]"
                   >
-                    <div className="h-3 w-[2px] rounded-full bg-white" />
+                    <div className="h-full w-[2px] bg-white/80" />
                   </div>
                 </div>
               );
