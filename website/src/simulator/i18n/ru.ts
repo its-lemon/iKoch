@@ -308,6 +308,8 @@ export const ru = {
     noAudioNotice:
       "В ролике нет аудиодорожек или волны ещё строятся",
     segmentOutOfClip: (sec: string) => `Вне клипа (${sec}с)`,
+    collapseTrackHint: "Свернуть дорожку",
+    expandTrackHint: "Развернуть дорожку",
   },
 
   // Settings View

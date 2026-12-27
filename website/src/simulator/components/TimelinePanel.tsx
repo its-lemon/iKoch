@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
+  ChevronDown,
+  ChevronRight,
   Plus,
   Redo2,
   Scissors,
@@ -14,10 +16,15 @@ import type {
   AppLanguage,
   SegmentRange,
   SessionMarker,
-  TrackKind,
   TrackWaveform,
 } from "../types";
 import { formatTimePrecise, trackDisplayName, trackKindKey } from "../utils/format";
+import {
+  MUTED_WAVEFORM_STOPS,
+  trackTheme,
+  waveformHeightScale,
+  type TrackTheme,
+} from "../utils/trackTheme";
 import { sliderFillStyle } from "./AccentSlider";
 
 interface TimelinePanelProps {
@@ -41,29 +48,20 @@ interface TimelinePanelProps {
   onSplitAtPlayhead: () => void;
 }
 
-function waveformStops(kind: TrackKind): [string, string, string] {
-  switch (kind) {
-    case "audio_game":
-      return ["#2563eb", "#38bdf8", "#67e8f9"];
-    case "audio_mic":
-      return ["#059669", "#34d399", "#5eead4"];
-    case "audio_secondary":
-      return ["#7c3aed", "#e879f9", "#f9a8d4"];
-    default:
-      return ["#0891b2", "#22d3ee", "#7dd3fc"];
-  }
-}
-
 // Canvas waveforms avoid hundreds of DOM nodes being reconciled on every
 // playhead tick (20 Hz); WebKitGTK on Linux benefits the most from this.
 function WaveformCanvas({
   peaks,
-  kind,
+  theme,
   scale,
+  muted,
+  height,
 }: {
   peaks: number[];
-  kind: TrackKind;
+  theme: TrackTheme;
   scale: number;
+  muted: boolean;
+  height: number;
 }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -75,7 +73,6 @@ function WaveformCanvas({
 
     const draw = () => {
       const width = Math.max(1, Math.floor(wrap.clientWidth));
-      const height = 24;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pixelWidth = Math.max(1, Math.round(width * dpr));
       const pixelHeight = Math.max(1, Math.round(height * dpr));
@@ -92,7 +89,8 @@ function WaveformCanvas({
       for (const v of peaks) {
         if (v > trackMax) trackMax = v;
       }
-      const [bottom, mid, top] = waveformStops(kind);
+      const [bottom, mid, top] = muted ? MUTED_WAVEFORM_STOPS : theme.stops;
+      ctx.globalAlpha = muted ? 0.4 : 1;
       const grad = ctx.createLinearGradient(0, height, 0, 0);
       grad.addColorStop(0, bottom);
       grad.addColorStop(0.55, mid);
@@ -108,7 +106,10 @@ function WaveformCanvas({
           trackMax > 0.0005
             ? Math.pow(Math.max(0, amp) / trackMax, 0.55)
             : 0;
-        const barHeight = Math.max(2, Math.min(height, norm * height * scale));
+        const barHeight =
+          scale <= 0.001
+            ? 1
+            : Math.max(1, Math.min(height, norm * height * scale));
         const x = i * slot + (slot - barWidth) / 2;
         const y = (height - barHeight) / 2;
         ctx.fillRect(x, y, barWidth, barHeight);
@@ -127,11 +128,80 @@ function WaveformCanvas({
       observer?.disconnect();
       if (!observer) window.removeEventListener("resize", draw);
     };
-  }, [peaks, kind, scale]);
+  }, [peaks, theme, scale, muted, height]);
 
   return (
-    <div ref={wrapRef} className="h-6 w-full overflow-hidden">
-      <canvas ref={canvasRef} className="block h-6 w-full" />
+    <div
+      ref={wrapRef}
+      style={{ height }}
+      className="w-full overflow-hidden"
+    >
+      <canvas ref={canvasRef} style={{ height }} className="block w-full" />
+    </div>
+  );
+}
+
+interface MaskSpan {
+  left: number;
+  width: number;
+}
+
+// Time ranges outside every kept segment, expressed as percentages of the clip.
+function outsideSegmentSpans(
+  segments: SegmentRange[],
+  durationSec: number
+): MaskSpan[] {
+  const dur = Math.max(durationSec, 0.001);
+  const kept = segments
+    .map((seg) => {
+      const start = Math.max(0, Math.min(dur, seg.start_sec));
+      const end = Math.max(0, Math.min(dur, seg.end_sec));
+      return [start, end] as [number, number];
+    })
+    .filter(([start, end]) => end > start)
+    .sort((a, b) => a[0] - b[0]);
+
+  const merged: [number, number][] = [];
+  for (const span of kept) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] <= last[1]) {
+      last[1] = Math.max(last[1], span[1]);
+    } else {
+      merged.push([span[0], span[1]]);
+    }
+  }
+
+  const gaps: MaskSpan[] = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor) {
+      gaps.push({
+        left: (cursor / dur) * 100,
+        width: ((start - cursor) / dur) * 100,
+      });
+    }
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < dur) {
+    gaps.push({
+      left: (cursor / dur) * 100,
+      width: ((dur - cursor) / dur) * 100,
+    });
+  }
+  return gaps;
+}
+
+function KeptRegionMask({ spans }: { spans: MaskSpan[] }) {
+  if (spans.length === 0) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      {spans.map((gap, idx) => (
+        <div
+          key={idx}
+          style={{ left: `${gap.left}%`, width: `${gap.width}%` }}
+          className="absolute inset-y-0 bg-black/65"
+        />
+      ))}
     </div>
   );
 }
@@ -139,22 +209,35 @@ function WaveformCanvas({
 const WaveformLanes = memo(function WaveformLanes({
   waveforms,
   lang,
+  segments,
+  durationSec,
   loadingMedia,
   loadingLabel,
   noAudioLabel,
+  collapseHint,
+  expandHint,
   trackLevels,
   highlightedTrackKey,
 }: {
   waveforms: TrackWaveform[];
   lang: AppLanguage;
+  segments: SegmentRange[];
+  durationSec: number;
   loadingMedia: boolean;
   loadingLabel: string;
   noAudioLabel: string;
+  collapseHint: string;
+  expandHint: string;
   trackLevels?: Record<string, { volume: number; muted: boolean }>;
   highlightedTrackKey?: string | null;
 }) {
   const lanesRef = useRef<HTMLDivElement | null>(null);
   const hasManyTracks = waveforms.length > 3;
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const outsideSpans = useMemo(
+    () => outsideSegmentSpans(segments, durationSec),
+    [segments, durationSec]
+  );
 
   // Reset to the first track when loading another clip or media.
   useEffect(() => {
@@ -184,6 +267,10 @@ const WaveformLanes = memo(function WaveformLanes({
     }
   }, [highlightedTrackKey, hasManyTracks]);
 
+  const toggleCollapsed = (key: string) => {
+    setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   return (
     <div
       ref={lanesRef}
@@ -196,21 +283,22 @@ const WaveformLanes = memo(function WaveformLanes({
           {loadingMedia ? loadingLabel : noAudioLabel}
         </div>
       ) : (
-        waveforms.map((wf) => {
+        waveforms.map((wf, idx) => {
           const key = trackKindKey(wf.kind);
+          const theme = trackTheme(idx);
           const level = trackLevels?.[key];
-          const scale = level
-            ? level.muted
-              ? 0
-              : Math.min(1, Math.max(0, level.volume))
-            : 1;
+          const muted = Boolean(level?.muted);
+          const scale = level ? waveformHeightScale(level.volume) : 1;
+          const isCollapsed = Boolean(collapsed[key]);
           const isHighlighted = highlightedTrackKey === key;
           const isDimmed = Boolean(highlightedTrackKey) && !isHighlighted;
           return (
             <div
               key={`${wf.stream_ordinal}-${JSON.stringify(wf.kind)}`}
               data-track-key={key}
-              className={`rounded-lg px-2 py-1 transition-all ${
+              className={`rounded-lg px-2 transition-colors ${
+                isCollapsed ? "py-0.5" : "py-1"
+              } ${
                 isHighlighted
                   ? "bg-[rgb(var(--accent-rgb)/0.2)] ring-1 ring-[var(--accent-hover)]"
                   : isDimmed
@@ -218,13 +306,53 @@ const WaveformLanes = memo(function WaveformLanes({
                     : "bg-white/[0.025]"
               }`}
             >
-              <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-slate-400">
-                <span>{trackDisplayName(wf.kind, wf.label, lang)}</span>
-                <span className="font-mono text-[9px] text-slate-500">
-                  Track {wf.stream_ordinal + 1}
+              <div
+                className={`flex items-center justify-between gap-1.5 text-[10px] font-medium ${
+                  isCollapsed ? "" : "mb-0.5"
+                }`}
+              >
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleCollapsed(key);
+                  }}
+                  title={isCollapsed ? expandHint : collapseHint}
+                  aria-expanded={!isCollapsed}
+                  className="flex min-w-0 items-center gap-1 rounded px-0.5 text-left text-slate-300 transition-colors hover:text-white"
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" />
+                  )}
+                  <span
+                    className={`truncate ${
+                      muted ? "text-slate-500" : ""
+                    }`}
+                  >
+                    {trackDisplayName(wf.kind, wf.label, lang)}
+                  </span>
+                </button>
+                <span
+                  className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold ring-1 ${theme.badge} ${
+                    muted ? "opacity-65" : ""
+                  }`}
+                >
+                  #{idx + 1}
                 </span>
               </div>
-              <WaveformCanvas peaks={wf.peaks} kind={wf.kind} scale={scale} />
+              <div className="relative">
+                <WaveformCanvas
+                  peaks={wf.peaks}
+                  theme={theme}
+                  scale={scale}
+                  muted={muted}
+                  height={isCollapsed ? 6 : 24}
+                />
+                <KeptRegionMask spans={outsideSpans} />
+              </div>
             </div>
           );
         })
@@ -677,9 +805,13 @@ export function TimelinePanel({
           <WaveformLanes
             waveforms={displayWaveforms}
             lang={lang}
+            segments={segments}
+            durationSec={safeDur}
             loadingMedia={loadingMedia}
             loadingLabel={t.timeline.loadingWaveforms}
             noAudioLabel={t.timeline.noAudioNotice}
+            collapseHint={t.timeline.collapseTrackHint}
+            expandHint={t.timeline.expandTrackHint}
             trackLevels={trackLevels}
             highlightedTrackKey={highlightedTrackKey}
           />

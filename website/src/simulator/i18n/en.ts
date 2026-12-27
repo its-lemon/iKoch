@@ -300,6 +300,8 @@ export const en: Translations = {
     deleteSegmentHint: "Delete this segment (Del)",
     noAudioNotice: "No audio tracks found or waveforms still loading",
     segmentOutOfClip: (sec: string) => `Out of range (${sec}s)`,
+    collapseTrackHint: "Collapse track",
+    expandTrackHint: "Expand track",
   },
 
   settings: {
