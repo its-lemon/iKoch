@@ -24,7 +24,7 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 - **One app for both platforms:** Windows and Linux builds share the same recorder core, settings and editor.
 
 <p align="center">
-  <img src="docs/screenshots/preview-en.png" alt="Lemix clips and sessions library" width="920" />
+  <img src="docs/screenshots/library-en.png" alt="Lemix clips and sessions library" width="920" />
   <br />
   <sub>Clips &amp; Sessions library: filters, game tags, duration and size on every card, one-click editor.</sub>
 </p>
@@ -41,6 +41,23 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 | **Microphone chain** | RNNoise denoise (`nnnoiseless`), noise gate, soft limiter, push-to-talk / push-to-mute. |
 | **Editor** | Multi-track mixer with waveforms, multi-segment cut, replace-the-original or save-as-new, `0.25x–4x` speed, Discord compression presets (10 / 50 / custom MB), GIF and PNG export, copy file to clipboard. |
 | **Housekeeping** | 8 themes plus a custom accent builder, RU/EN UI, autostart, disk quota and age limits, editor cache cleanup, updates from GitHub Releases. |
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/editor-en.png" alt="Lemix editor with timeline and audio mixer" width="920" />
+  <br />
+  <sub><b>Editor</b>: multi-track timeline, audio mixer with waveforms, trimming and quick exports.</sub>
+</p>
+
+| Settings | |
+|---|---|
+| <img src="docs/screenshots/settings-recording-en.png" alt="Recording settings" width="440" /> | <img src="docs/screenshots/settings-audio-en.png" alt="Audio and microphone settings" width="440" /> |
+| **Recording** — replay buffer, session recording, quality, codec and FPS. | **Audio &amp; Mic** — per-app audio tracks, microphone chain and volume controls. |
+| <img src="docs/screenshots/settings-appearance-en.png" alt="Appearance settings" width="440" /> | <img src="docs/screenshots/settings-keys-disk-en.png" alt="Hotkeys and disk settings" width="440" /> |
+| **Appearance** — themes, accent color and interface language. | **Keys &amp; Disk** — hotkeys, clip folder, storage limits and trash. |
+| <img src="docs/screenshots/settings-system-en.png" alt="System and updates settings" width="440" /> | |
+| **System &amp; Updates** — autostart, tray behavior, diagnostics and updates. | |
 
 ## Platform support
 
