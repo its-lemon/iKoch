@@ -1,0 +1,27 @@
+﻿{
+  "name": "lemix-promo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion promo video for Lemix",
+  "scripts": {
+    "prep": "node scripts/prepare-assets.mjs && node scripts/gen-audio.mjs",
+    "gen-audio": "node scripts/gen-audio.mjs",
+    "prestudio": "node scripts/prepare-assets.mjs && node scripts/gen-audio.mjs",
+    "studio": "remotion studio src/index.ts",
+    "prerender": "node scripts/prepare-assets.mjs && node scripts/gen-audio.mjs",
+    "render": "remotion render src/index.ts LemixPromo out/lemix-promo.mp4",
+    "prestill": "node scripts/prepare-assets.mjs && node scripts/gen-audio.mjs",
+    "still": "remotion still src/index.ts LemixPromo out/still.png"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.8.3"
+  }
+}
