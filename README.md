@@ -8,7 +8,7 @@
 [![Platforms](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-0078D6?style=flat-square)](#platform-support)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-[Download](https://github.com/its-lemon/Lemix/releases/latest) • [Русский](README.ru.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
+[Download](https://github.com/its-lemon/Lemix/releases/latest) • [Promo video](https://github.com/its-lemon/Lemix/releases/download/v1.0.0/lemix-promo.mp4) • [Русский](README.ru.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
 
 </div>
 
