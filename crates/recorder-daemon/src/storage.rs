@@ -134,7 +134,9 @@ pub fn cleanup_expired_clip_trash(trash_root: &Path, retention_days: Option<u32>
         }
         let manifest_created = fs::read_to_string(dir.join("manifest.json"))
             .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|raw| {
+                serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{feff}')).ok()
+            })
             .and_then(|v| v.get("created_at_unix").and_then(serde_json::Value::as_u64));
         let created = manifest_created.or_else(|| {
             fs::metadata(&dir)
@@ -1235,14 +1237,22 @@ mod tests {
     fn cleanup_expired_clip_trash_respects_retention_and_manifest_age() -> Result<(), String> {
         let trash_root = std::env::temp_dir().join(format!("lemix_trash_{}", Uuid::new_v4()));
         let expired = trash_root.join("expired");
+        let expired_bom = trash_root.join("expired_bom");
         let fresh = trash_root.join("fresh");
         let damaged = trash_root.join("damaged");
         fs::create_dir_all(&expired).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&expired_bom).map_err(|e| e.to_string())?;
         fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
         fs::create_dir_all(&damaged).map_err(|e| e.to_string())?;
         fs::write(expired.join("clip.mp4"), vec![0u8; 2048]).map_err(|e| e.to_string())?;
         fs::write(expired.join("manifest.json"), r#"{"created_at_unix": 0}"#)
             .map_err(|e| e.to_string())?;
+        fs::write(expired_bom.join("clip.mp4"), vec![0u8; 256]).map_err(|e| e.to_string())?;
+        fs::write(
+            expired_bom.join("manifest.json"),
+            "\u{feff}{\"created_at_unix\": 0}",
+        )
+        .map_err(|e| e.to_string())?;
         fs::write(fresh.join("clip.mp4"), vec![0u8; 1024]).map_err(|e| e.to_string())?;
         fs::write(damaged.join("clip.mp4"), vec![0u8; 512]).map_err(|e| e.to_string())?;
         fs::write(damaged.join("manifest.json"), "{not json").map_err(|e| e.to_string())?;
@@ -1261,9 +1271,16 @@ mod tests {
         assert!(expired.exists());
 
         let (files, bytes) = cleanup_expired_clip_trash(&trash_root, Some(7));
-        assert_eq!(files, 2);
-        assert!(bytes >= 2048, "freed bytes should include both trash files");
+        assert_eq!(files, 4);
+        assert!(
+            bytes >= 2304,
+            "freed bytes should include all expired trash files"
+        );
         assert!(!expired.exists(), "expired trash entry should be removed");
+        assert!(
+            !expired_bom.exists(),
+            "expired trash entry with BOM-prefixed manifest should be removed"
+        );
         assert!(fresh.exists(), "fresh trash entry should remain");
         assert!(damaged.exists(), "fresh entry with damaged manifest should remain");
 

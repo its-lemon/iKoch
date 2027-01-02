@@ -291,6 +291,25 @@ fn copy_missing_tree(
     (copied, ok)
 }
 
+fn remove_legacy_trash_copies(base: &Path) {
+    for legacy in ["iKoch", "RustClip", "Ferrix"] {
+        let legacy_trash = base.join(legacy).join("cache").join("trash");
+        if !legacy_trash.is_dir() {
+            continue;
+        }
+        match fs::remove_dir_all(&legacy_trash) {
+            Ok(()) => info!(
+                "Removed migrated legacy trash copy '{}'",
+                legacy_trash.display()
+            ),
+            Err(err) => warn!(
+                "Failed to remove migrated legacy trash copy '{}': {err}",
+                legacy_trash.display()
+            ),
+        }
+    }
+}
+
 fn migrate_legacy_cache_root_to(new_root: &Path) {
     let Some(app_dir) = new_root.parent() else {
         return;
@@ -300,6 +319,9 @@ fn migrate_legacy_cache_root_to(new_root: &Path) {
     };
     let marker = app_dir.join(".legacy_cache_migrated");
     if marker.exists() {
+        // Old trash entries now live under `Lemix\cache\trash`; drop the copied legacy folder
+        // so emptied/auto-cleaned trash does not keep stale duplicate files on disk.
+        remove_legacy_trash_copies(base);
         return;
     }
     let mut found_any = false;
@@ -345,8 +367,11 @@ fn migrate_legacy_cache_root_to(new_root: &Path) {
                 "Failed to write cache migration marker '{}': {err}",
                 marker.display()
             );
-        } else if total_copied == 0 {
-            info!("Legacy cache roots already present in '{}'", new_root.display());
+        } else {
+            if total_copied == 0 {
+                info!("Legacy cache roots already present in '{}'", new_root.display());
+            }
+            remove_legacy_trash_copies(base);
         }
     }
 }
@@ -804,6 +829,9 @@ mod tests {
                 .and_then(serde_json::Value::as_str),
             Some(expected_thumb.as_str())
         );
+
+        // Migrated legacy trash copy is removed so emptied/auto-cleaned trash does not leave duplicates.
+        assert!(!ikoch_root.join("trash").exists());
 
         // Marker blocks re-running migration, so later changes in legacy data do not leak in.
         assert!(fs::write(ikoch_meta.join("late.json"), "late").is_ok());
