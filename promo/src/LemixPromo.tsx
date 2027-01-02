@@ -1197,17 +1197,6 @@ const SceneAudio: React.FC = () => {
 // Scene 6 — Editor & export (840–1016)
 // ---------------------------------------------------------------------------
 
-const THEME_SWATCHES = [
-  "#6366F1",
-  "#4F6EF7",
-  "#06B6D4",
-  "#E11D48",
-  "#10B981",
-  "#38BDF8",
-  "#A855F7",
-  "#F59E0B",
-];
-
 const SceneEditor: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -1217,18 +1206,14 @@ const SceneEditor: React.FC = () => {
     fps,
     config: { damping: 16, mass: 0.7, stiffness: 120 },
   });
-  const themeCard = spring({
-    frame: f - 94,
-    fps,
-    config: { damping: 15, mass: 0.6, stiffness: 170 },
-  });
+  const rightIn = easeOut(f, 18, 34);
 
   const features = [
-    { text: "0.25x – 4x speed", accent: C.cyan, delay: 22 },
-    { text: "Discord compress · 10 / 50 MB", accent: C.amber, delay: 36 },
-    { text: "GIF & PNG export", accent: C.violet, delay: 50 },
-    { text: "Replace original or save as new", accent: C.indigo, delay: 64 },
-    { text: "Copy clip to clipboard", accent: C.green, delay: 78 },
+    "0.25x – 4x speed",
+    "Discord compress · 10 / 50 MB",
+    "GIF & PNG export",
+    "Replace original or save as new",
+    "Copy clip to clipboard",
   ];
 
   return (
@@ -1273,48 +1258,15 @@ const SceneEditor: React.FC = () => {
         <WindowShot src="editor-en.png" width={1120} />
       </div>
 
-      {/* Feature chips */}
+      {/* Plain feature list + real Appearance settings screenshot */}
       <div
         style={{
           position: "absolute",
           left: 1236,
-          top: 294,
+          top: 292,
           width: 590,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "flex-start",
-          gap: 15,
-        }}
-      >
-        {features.map((item) => (
-          <Chip
-            key={item.text}
-            frame={f}
-            delay={item.delay}
-            accent={item.accent}
-            style={{ fontSize: 25, padding: "13px 22px" }}
-          >
-            {item.text}
-          </Chip>
-        ))}
-      </div>
-
-      {/* Theme swatches card */}
-      <div
-        style={{
-          position: "absolute",
-          left: 1236,
-          top: 664,
-          width: 570,
-          padding: "22px 26px",
-          borderRadius: 22,
-          backgroundColor: "rgba(17,21,42,0.82)",
-          border: "1px solid rgba(255,255,255,0.11)",
-          boxShadow: "0 30px 80px rgba(0,0,0,0.4)",
-          opacity: themeCard,
-          transform: `translateY(${(1 - themeCard) * 26}px) scale(${
-            0.94 + 0.06 * themeCard
-          })`,
+          opacity: rightIn,
+          transform: `translateY(${(1 - rightIn) * 24}px)`,
         }}
       >
         <div
@@ -1326,36 +1278,61 @@ const SceneEditor: React.FC = () => {
             color: C.muted,
           }}
         >
-          8 THEMES + CUSTOM ACCENT
+          WHAT'S INSIDE
         </div>
-        <div style={{ display: "flex", gap: 14, marginTop: 18 }}>
-          {THEME_SWATCHES.map((color, i) => {
-            const p = spring({
-              frame: f - 100 - i * 3,
-              fps,
-              config: { damping: 12, stiffness: 220, mass: 0.5 },
-            });
-            return (
+        <div style={{ marginTop: 12, display: "flex", flexDirection: "column" }}>
+          {features.map((text) => (
+            <div
+              key={text}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 16,
+                height: 52,
+                borderBottom: "1px solid rgba(255,255,255,0.08)",
+                fontSize: 27,
+                fontWeight: 500,
+                letterSpacing: "-0.015em",
+                color: C.ink,
+              }}
+            >
               <span
-                key={color}
                 style={{
-                  width: 38,
-                  height: 38,
+                  width: 8,
+                  height: 8,
                   borderRadius: 999,
-                  backgroundColor: color,
-                  boxShadow:
-                    i === 0
-                      ? `0 0 0 3px #12162B, 0 0 0 5px ${color}, 0 0 26px ${color}`
-                      : `0 8px 20px rgba(0,0,0,0.35)`,
-                  transform: `scale(${p})`,
-                  opacity: p,
+                  backgroundColor: C.indigo,
+                  boxShadow: `0 0 12px ${C.indigo}`,
+                  flexShrink: 0,
                 }}
               />
-            );
-          })}
+              {text}
+            </div>
+          ))}
         </div>
-        <div style={{ marginTop: 16, fontSize: 22, color: C.soft, fontWeight: 500 }}>
-          Pick a theme, dial in your accent.
+
+        <div
+          style={{
+            marginTop: 26,
+            fontFamily: MONO,
+            fontSize: 15,
+            letterSpacing: 3,
+            fontWeight: 600,
+            color: C.muted,
+          }}
+        >
+          8 THEMES · SETTINGS → APPEARANCE
+        </div>
+        <div style={{ marginTop: 12, position: "relative" }}>
+          <WindowShot
+            src="settings-appearance-en.png"
+            width={520}
+            style={{
+              position: "relative",
+              borderRadius: 14,
+              boxShadow: "0 28px 70px rgba(0,0,0,0.5)",
+            }}
+          />
         </div>
       </div>
     </AbsoluteFill>
