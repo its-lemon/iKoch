@@ -132,7 +132,14 @@ npm ci
 npx tauri build
 ```
 
-`tauri-build` expects FFmpeg sidecars in `src-tauri/binaries/` (`ffmpeg-<target-triple>` and `ffprobe-<target-triple>`, `.exe` on Windows) — they are not committed because of GitHub's 100 MiB file limit. Empty placeholders are enough for `cargo check`; real static FFmpeg builds are used for releases.
+`tauri-build` expects FFmpeg sidecars in `src-tauri/binaries/` (`ffmpeg-<target-triple>` and `ffprobe-<target-triple>`, `.exe` on Windows) — they are not committed because of GitHub's 100 MiB file limit. Fetch real static FFmpeg builds with the helper scripts (empty placeholders are enough for `cargo check`):
+
+```bash
+bash scripts/fetch-ffmpeg.sh   # Linux x86_64
+pwsh scripts/fetch-ffmpeg.ps1  # Windows x64
+```
+
+Releases are built by `.github/workflows/release.yml` on `v*` tags; the release assets include `SHA256SUMS`, which the in-app updater and `install.sh` verify before installing.
 
 Checks used by CI:
 

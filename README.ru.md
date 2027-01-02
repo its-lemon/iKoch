@@ -132,7 +132,14 @@ npm ci
 npx tauri build
 ```
 
-`tauri-build` ожидает сайдкары FFmpeg в `src-tauri/binaries/` (`ffmpeg-<target-triple>` и `ffprobe-<target-triple>`, с `.exe` на Windows) — они не коммитятся из-за лимита GitHub в 100 МиБ. Пустых заглушек достаточно для `cargo check`; в релизах используются настоящие статические сборки FFmpeg.
+`tauri-build` ожидает сайдкары FFmpeg в `src-tauri/binaries/` (`ffmpeg-<target-triple>` и `ffprobe-<target-triple>`, с `.exe` на Windows) — они не коммитятся из-за лимита GitHub в 100 МиБ. Скачать настоящие статические сборки FFmpeg помогут скрипты (пустых заглушек достаточно для `cargo check`):
+
+```bash
+bash scripts/fetch-ffmpeg.sh   # Linux x86_64
+pwsh scripts/fetch-ffmpeg.ps1  # Windows x64
+```
+
+Релизы собирает `.github/workflows/release.yml` по тегам `v*`; к ассетам релиза прикладывается `SHA256SUMS`, который встроенный апдейтер и `install.sh` проверяют перед установкой.
 
 Проверки, которые гоняет CI:
 

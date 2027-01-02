@@ -110,6 +110,8 @@ pub fn save_settings(
             tracing::error!("save_settings UpdateSettings failed: {e}");
             e
         })?;
+    // Apply a changed trash retention right away instead of waiting for the next periodic sweep.
+    let _ = cleanup_expired_clip_trash(&settings.storage);
     if let Some(tray) = app.try_state::<crate::tray::TrayController>() {
         tray.refresh_with_language(&app, &state.state_snapshot(), lang);
     }

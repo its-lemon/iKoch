@@ -217,7 +217,7 @@ export function TopStatusBar({
   return (
     <header
       data-tauri-drag-region
-      className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-white/[0.06] bg-[var(--bg-panel)] pl-3.5 pr-1.5"
+      className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-white/[0.06] bg-[var(--bg-panel)] pl-3.5 pr-0"
     >
       {/* Left minimalist iKoch brand emblem + Live Status (draggable) */}
       <div
@@ -260,10 +260,10 @@ export function TopStatusBar({
       />
 
       {/* Quick actions + Native-feeling frameless window controls */}
-      <div className="flex shrink-0 items-center gap-1.5">
-        <div className="flex items-center rounded-xl bg-white/[0.04] ring-1 ring-white/[0.06] transition focus-within:ring-[rgb(var(--accent-rgb)/0.6)]">
+      <div className="flex h-full shrink-0 items-center gap-1.5">
+        <div className="relative flex h-10 items-center rounded-xl bg-white/[0.04] ring-1 ring-white/[0.06] transition focus-within:ring-[rgb(var(--accent-rgb)/0.6)]">
           <div
-            className="flex items-center pl-2.5 text-slate-400"
+            className="flex h-full items-center pl-2.5 text-slate-400"
             title={t.topBar.captureSourceTooltip}
           >
             <Monitor className="h-3.5 w-3.5" />
@@ -279,7 +279,8 @@ export function TopStatusBar({
               const found = targetOptions.find((o) => o.key === val);
               if (found) onSelectTarget(found.target);
             }}
-            className="w-[180px]"
+            className="h-full w-[180px]"
+            triggerClassName="relative h-full before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-['']"
             menuMinWidth={260}
             title={t.topBar.captureSourceSelectTitle}
           />
@@ -288,7 +289,7 @@ export function TopStatusBar({
             onClick={onRefreshSources}
             disabled={refreshingSources}
             title={t.topBar.refreshSources}
-            className="border-l border-white/[0.06] px-2 py-1 text-slate-400 transition hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+            className="relative h-full border-l border-white/[0.06] px-2.5 py-0 text-slate-400 transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${refreshingSources ? "animate-spin" : ""}`}
@@ -310,7 +311,7 @@ export function TopStatusBar({
                   )
                 : t.topBar.saveClipHintEmpty
           }
-          className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`relative inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 py-0 text-xs font-semibold transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
             canSaveClip
               ? "bg-[var(--accent)] text-white shadow-sm hover:bg-[var(--accent-hover)]"
               : "bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200"
@@ -332,7 +333,7 @@ export function TopStatusBar({
               ? t.topBar.stopSessionHint(hotkeys.toggle_session)
               : t.topBar.startSessionHint(hotkeys.toggle_session)
           }
-          className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`relative inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 py-0 text-xs font-semibold transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 ${
             isRecording
               ? "bg-rose-600 text-white shadow-sm hover:bg-rose-500"
               : "bg-white/[0.05] text-slate-200 hover:bg-rose-500/20 hover:text-white"
@@ -356,7 +357,7 @@ export function TopStatusBar({
         <button
           type="button"
           onClick={onAddBookmark}
-          className="inline-flex items-center gap-1 rounded-xl bg-white/[0.05] px-2 py-1 text-xs font-medium text-amber-300 transition hover:bg-amber-500/15"
+          className="relative inline-flex h-10 items-center gap-1 rounded-xl bg-white/[0.05] px-2 py-0 text-xs font-medium text-amber-300 transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] hover:bg-amber-500/15"
           title={t.topBar.addBookmarkHint(hotkeys.add_bookmark)}
         >
           <Bookmark className="h-3.5 w-3.5" />
@@ -366,7 +367,7 @@ export function TopStatusBar({
         <button
           type="button"
           onClick={onToggleMicMute}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-medium transition ${
+          className={`relative inline-flex h-10 items-center gap-1 rounded-xl px-2 py-0 text-xs font-medium transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] ${
             daemon.mic_muted
               ? "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
               : "bg-white/[0.05] text-slate-200 hover:bg-emerald-500/15"
@@ -387,7 +388,7 @@ export function TopStatusBar({
         <button
           type="button"
           onClick={onTogglePrivacy}
-          className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-medium transition ${
+          className={`relative inline-flex h-10 items-center gap-1 rounded-xl px-2 py-0 text-xs font-medium transition before:absolute before:inset-x-0 before:-top-1 before:h-1 before:content-[''] ${
             daemon.privacy_mode
               ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-500/50"
               : "bg-white/[0.05] text-slate-400 hover:bg-white/[0.1] hover:text-slate-200"
@@ -402,13 +403,13 @@ export function TopStatusBar({
         </button>
 
         {/* Window Caption Controls */}
-        <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.08] pl-1.5">
+        <div className="ml-1 flex h-full items-stretch border-l border-white/[0.08]">
           <button
             type="button"
             onClick={() => void getCurrentWindow().minimize()}
             title={t.topBar.minimize}
             aria-label={t.topBar.minimize}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+            className="flex h-full w-11 items-center justify-center text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
@@ -417,7 +418,7 @@ export function TopStatusBar({
             onClick={handleToggleMax}
             title={isMaximized ? t.topBar.restore : t.topBar.maximize}
             aria-label={isMaximized ? t.topBar.restore : t.topBar.maximize}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
+            className="flex h-full w-11 items-center justify-center text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
           >
             {isMaximized ? (
               <Copy className="h-3 w-3 rotate-90" />
@@ -430,7 +431,7 @@ export function TopStatusBar({
             onClick={() => void getCurrentWindow().close()}
             title={t.topBar.closeToTray}
             aria-label={t.topBar.closeToTray}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-rose-600 hover:text-white"
+            className="flex h-full w-11 items-center justify-center text-slate-400 transition hover:bg-rose-600 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>

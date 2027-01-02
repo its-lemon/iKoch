@@ -5,6 +5,7 @@
 //! On Linux, `MediaServerState` binds `127.0.0.1:0` with a random per-launch token and streams
 //! authorized local media files with `206 Partial Content` / `Accept-Ranges: bytes`.
 
+use crossbeam_channel::bounded;
 use parking_lot::RwLock;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -15,6 +16,13 @@ use std::thread;
 use std::time::Duration;
 use tracing::{info, warn};
 use uuid::Uuid;
+
+const WORKER_THREADS: usize = 8;
+const CONNECTION_QUEUE_CAPACITY: usize = 64;
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_LINES: usize = 64;
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct MediaServerState {
@@ -54,8 +62,26 @@ impl MediaServerState {
             }
         }
         let allowed_dirs = Arc::new(RwLock::new(canon_dirs));
-        let dirs_bg = Arc::clone(&allowed_dirs);
-        let token_bg = token.clone();
+        let (conn_tx, conn_rx) = bounded::<TcpStream>(CONNECTION_QUEUE_CAPACITY);
+
+        // Bounded worker pool: slow clients cannot spawn unbounded threads.
+        for idx in 0..WORKER_THREADS {
+            let conn_rx = conn_rx.clone();
+            let token_worker = token.clone();
+            let dirs_worker = Arc::clone(&allowed_dirs);
+            if let Err(err) = thread::Builder::new()
+                .name(format!("ikoch-media-worker-{idx}"))
+                .spawn(move || {
+                    while let Ok(stream) = conn_rx.recv() {
+                        handle_connection(stream, &token_worker, &dirs_worker);
+                    }
+                })
+            {
+                warn!("Failed to spawn Linux media server worker: {err}");
+                return None;
+            }
+        }
+        drop(conn_rx);
 
         if let Err(err) = thread::Builder::new()
             .name("ikoch-linux-media-server".to_string())
@@ -64,13 +90,8 @@ impl MediaServerState {
                     let Ok(stream) = stream_res else {
                         continue;
                     };
-                    let token_conn = token_bg.clone();
-                    let dirs_conn = Arc::clone(&dirs_bg);
-                    let _ = thread::Builder::new()
-                        .name("ikoch-media-conn".to_string())
-                        .spawn(move || {
-                            handle_connection(stream, &token_conn, &dirs_conn);
-                        });
+                    // Drop excess connections instead of queuing without bound.
+                    let _ = conn_tx.try_send(stream);
                 }
             })
         {
@@ -114,28 +135,32 @@ fn handle_connection(
     // writer thread would sit blocked in `write_all` forever holding the file
     // open; a stalled connection must not accumulate.
     let _ = stream.set_nodelay(true);
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    // Bound both directions so a silently idle peer cannot hold a worker open.
+    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
 
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+    let Ok(Some(request_line)) = read_http_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
         return;
-    }
+    };
 
     let mut range_header: Option<String> = None;
+    let mut header_count = 0usize;
     loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let trimmed = line.trim_end_matches(['\r', '\n']);
-                if trimmed.is_empty() {
-                    break;
-                }
-                if let Some((name, val)) = trimmed.split_once(':') {
-                    if name.trim().eq_ignore_ascii_case("range") {
-                        range_header = Some(val.trim().to_string());
-                    }
-                }
+        let Ok(Some(line)) = read_http_line(&mut reader, MAX_HEADER_LINE_BYTES) else {
+            return;
+        };
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        header_count += 1;
+        if header_count > MAX_HEADER_LINES {
+            write_simple_response(&mut stream, "431 Request Header Fields Too Large", "Too Many Headers");
+            return;
+        }
+        if let Some((name, val)) = trimmed.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(val.trim().to_string());
             }
         }
     }
@@ -283,6 +308,28 @@ fn handle_connection(
         }
     }
     let _ = stream.flush();
+}
+
+/// Reads a single HTTP line without letting a peer grow the buffer without bound.
+fn read_http_line(
+    reader: &mut BufReader<TcpStream>,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(max_bytes as u64)
+        .read_until(b'\n', &mut buf)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if !buf.ends_with(b"\n") {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "HTTP header line too long",
+        ));
+    }
+    Ok(Some(String::from_utf8_lossy(&buf).into_owned()))
 }
 
 fn write_simple_response(stream: &mut TcpStream, status: &str, body: &str) {

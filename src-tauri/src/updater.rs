@@ -4,13 +4,14 @@
 #[cfg(any(windows, target_os = "linux"))]
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read as _;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(any(windows, target_os = "linux"))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::AppHandle;
 #[cfg(any(windows, target_os = "linux"))]
@@ -60,10 +61,23 @@ pub struct UpdateInfo {
     pub html_url: String,
 }
 
+/// Private per-user working directory for temporary updater files.
+fn updater_work_dir() -> PathBuf {
+    let dir = core_types::ikoch_cache_root_dir().join("tmp");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+/// Unpredictable temp file path inside the user's private cache directory, so
+/// another local user cannot pre-create symlinks in the shared system temp dir.
+fn unique_temp_path(prefix: &str, suffix: &str) -> PathBuf {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    updater_work_dir().join(format!("{prefix}-{id}{suffix}"))
+}
+
 /// Queries GitHub Releases for the latest `iKoch` version and compares against `current_version`.
 pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
-    let resp_path =
-        std::env::temp_dir().join(format!("ikoch_update_check_{}.json", std::process::id()));
+    let resp_path = unique_temp_path("update-check", ".json");
 
     let mut cmd = curl_command();
     cmd.arg("-sS")
@@ -179,7 +193,10 @@ pub fn download_and_install_update(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("iKoch.AppImage");
-    let part_path = parent.join(format!(".{file_name}.update-{}", std::process::id()));
+    let part_path = parent.join(format!(
+        ".{file_name}.update-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
     let _ = fs::remove_file(&part_path);
 
     let mut cmd = curl_command();
@@ -209,6 +226,11 @@ pub fn download_and_install_update(
     if meta.len() < 1024 * 1024 {
         let _ = fs::remove_file(&part_path);
         return Err("Downloaded AppImage is unexpectedly small or corrupted".to_string());
+    }
+
+    if let Err(err) = verify_download_sha256(download_url, &part_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
     }
 
     let mut perms = meta.permissions();
@@ -258,8 +280,12 @@ pub fn download_and_install_update(
     }
 
     let filename = sanitize_installer_name(installer_name.unwrap_or("iKoch-setup.exe"));
-    let target_path: PathBuf = std::env::temp_dir().join(&filename);
-    let part_path: PathBuf = std::env::temp_dir().join(format!("{filename}.part"));
+    let work_dir = std::env::temp_dir().join("iKoch-updater");
+    fs::create_dir_all(&work_dir)
+        .map_err(|e| format!("Failed to create updater temp folder: {e}"))?;
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let target_path: PathBuf = work_dir.join(format!("{token}-{filename}"));
+    let part_path: PathBuf = work_dir.join(format!("{token}-{filename}.part"));
     let _ = fs::remove_file(&part_path);
 
     let mut cmd = curl_command();
@@ -289,6 +315,11 @@ pub fn download_and_install_update(
     if meta.len() < 100 * 1024 {
         let _ = fs::remove_file(&part_path);
         return Err("Downloaded installer file is unexpectedly small or corrupted".to_string());
+    }
+
+    if let Err(err) = verify_download_sha256(download_url, &part_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
     }
 
     if target_path.exists() {
@@ -326,6 +357,123 @@ fn normalize_version_str(raw: &str) -> String {
     raw.trim().trim_start_matches(['v', 'V']).to_string()
 }
 
+fn release_asset_file_name(download_url: &str) -> Option<&str> {
+    let path_part = download_url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(download_url);
+    path_part
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+}
+
+/// Builds the `SHA256SUMS` URL next to a release asset, keeping the same release tag.
+fn release_checksum_url(download_url: &str) -> Result<String, String> {
+    const MARKER: &str = "/releases/download/";
+    let idx = download_url
+        .find(MARKER)
+        .ok_or_else(|| "Update URL is not a GitHub release asset".to_string())?;
+    let tail = &download_url[idx + MARKER.len()..];
+    let (tag, asset) = tail
+        .split_once('/')
+        .ok_or_else(|| "Update URL has no release asset name".to_string())?;
+    if tag.is_empty() || asset.is_empty() || asset.contains('/') {
+        return Err("Update URL has an unexpected release asset path".to_string());
+    }
+    let url = format!("https://github.com/its-lemon/iKoch/releases/download/{tag}/SHA256SUMS");
+    if !is_allowed_github_download_url(&url) {
+        return Err("Checksum URL is not an allowed GitHub release URL".to_string());
+    }
+    Ok(url)
+}
+
+fn is_hex_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Finds the SHA-256 for `file_name` in the `sha256sum`-style `SHA256SUMS` file.
+fn parse_sha256sums(sums: &str, file_name: &str) -> Option<String> {
+    for line in sums.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(name) = parts.next() else { continue };
+        let name = name.strip_prefix('*').unwrap_or(name);
+        let name = name.strip_prefix("./").unwrap_or(name);
+        if name == file_name && is_hex_sha256(hash) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn sha256_hex_file(path: &Path) -> Result<String, String> {
+    let mut file = fs::File::open(path)
+        .map_err(|e| format!("Failed to open '{}' for checksum: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .map_err(|e| format!("Failed to read '{}' for checksum: {e}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn fetch_expected_sha256(download_url: &str, file_name: &str) -> Result<String, String> {
+    let checksum_url = release_checksum_url(download_url)?;
+    let sums_path = unique_temp_path("update-sums", ".txt");
+    let mut cmd = curl_command();
+    cmd.arg("-fsSL")
+        .arg("--connect-timeout")
+        .arg("10")
+        .arg("--max-time")
+        .arg("30")
+        .arg("-H")
+        .arg("User-Agent: iKoch-Updater")
+        .arg("-o")
+        .arg(&sums_path)
+        .arg(&checksum_url);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to launch curl for SHA256SUMS: {e}"))?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&sums_path);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Failed to download SHA256SUMS for update verification; refusing to install an unverified update: {stderr}"
+        ));
+    }
+    let sums = fs::read_to_string(&sums_path).unwrap_or_default();
+    let _ = fs::remove_file(&sums_path);
+    parse_sha256sums(&sums, file_name).ok_or_else(|| {
+        format!("Release SHA256SUMS has no entry for '{file_name}'; refusing to install an unverified update")
+    })
+}
+
+/// Verifies the downloaded update file against the release `SHA256SUMS` asset.
+fn verify_download_sha256(download_url: &str, part_path: &Path) -> Result<(), String> {
+    let asset_name = release_asset_file_name(download_url)
+        .ok_or_else(|| "Update URL has no file name".to_string())?;
+    let expected = fetch_expected_sha256(download_url, asset_name)?;
+    let actual = sha256_hex_file(part_path)?;
+    if actual != expected {
+        return Err(format!(
+            "Checksum mismatch for '{asset_name}': expected {expected}, got {actual}. Update was not installed."
+        ));
+    }
+    Ok(())
+}
+
 fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
     let core = normalize_version_str(raw);
     let base = core.split(['-', '+']).next().unwrap_or(&core);
@@ -340,7 +488,8 @@ fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
     match (parse_semver_tuple(latest), parse_semver_tuple(current)) {
         (Some(l), Some(c)) => l > c,
-        _ => normalize_version_str(latest) != normalize_version_str(current),
+        // Never offer an update when either version cannot be parsed.
+        _ => false,
     }
 }
 
@@ -359,15 +508,14 @@ fn select_update_asset(_json: &serde_json::Value) -> (Option<String>, Option<Str
     (None, None)
 }
 
-/// Prefers the full AppImage over the .deb so the in-app updater can replace itself.
-#[cfg(target_os = "linux")]
-fn select_linux_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
+/// Finds the first release asset whose lowercase file name matches `matches`.
+fn select_matching_asset(
+    json: &serde_json::Value,
+    matches: impl Fn(&str) -> bool,
+) -> (Option<String>, Option<String>) {
     let Some(assets) = json.get("assets").and_then(|a| a.as_array()) else {
         return (None, None);
     };
-
-    let mut fallback_deb: Option<(String, String)> = None;
-
     for asset in assets {
         let name = asset
             .get("name")
@@ -380,54 +528,32 @@ fn select_linux_update_asset(json: &serde_json::Value) -> (Option<String>, Optio
         if name.is_empty() || url.is_empty() {
             continue;
         }
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".appimage") {
+        if matches(&name.to_ascii_lowercase()) {
             return (Some(name.to_string()), Some(url.to_string()));
         }
-        if lower.ends_with(".deb") && fallback_deb.is_none() {
-            fallback_deb = Some((name.to_string(), url.to_string()));
-        }
     }
+    (None, None)
+}
 
-    match fallback_deb {
-        Some((name, url)) => (Some(name), Some(url)),
-        None => (None, None),
-    }
+/// Prefers the full AppImage over the .deb so the in-app updater can replace itself.
+#[cfg(target_os = "linux")]
+fn select_linux_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
+    select_matching_asset(json, |name| {
+        name.starts_with("ikoch_") && name.ends_with("_amd64.appimage")
+    })
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn select_windows_installer_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
-    let Some(assets) = json.get("assets").and_then(|a| a.as_array()) else {
-        return (None, None);
-    };
-
-    let mut fallback_msi: Option<(String, String)> = None;
-
-    for asset in assets {
-        let name = asset
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        let url = asset
-            .get("browser_download_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        if name.is_empty() || url.is_empty() {
-            continue;
-        }
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".exe") {
-            return (Some(name.to_string()), Some(url.to_string()));
-        }
-        if lower.ends_with(".msi") && fallback_msi.is_none() {
-            fallback_msi = Some((name.to_string(), url.to_string()));
-        }
+    let setup_exe = select_matching_asset(json, |name| {
+        name.starts_with("ikoch_") && name.ends_with("_x64-setup.exe")
+    });
+    if setup_exe.0.is_some() {
+        return setup_exe;
     }
-
-    match fallback_msi {
-        Some((name, url)) => (Some(name), Some(url)),
-        None => (None, None),
-    }
+    select_matching_asset(json, |name| {
+        name.starts_with("ikoch_") && name.ends_with("_x64_en-us.msi")
+    })
 }
 
 fn is_allowed_github_download_url(url: &str) -> bool {
@@ -525,5 +651,56 @@ mod tests {
         assert!(!is_allowed_github_download_url(
             "https://evil.example.com/setup.exe"
         ));
+    }
+
+    #[test]
+    fn ignores_other_executables_in_release_assets() {
+        let json = serde_json::json!({
+            "assets": [
+                {
+                    "name": "iKoch_0.6.0_x64-portable.exe",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-portable.exe"
+                },
+                {
+                    "name": "symbols.zip",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/symbols.zip"
+                },
+                {
+                    "name": "iKoch_0.6.0_x64-setup.exe",
+                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-setup.exe"
+                }
+            ]
+        });
+        let (name, _) = select_windows_installer_asset(&json);
+        assert_eq!(name.as_deref(), Some("iKoch_0.6.0_x64-setup.exe"));
+    }
+
+    #[test]
+    fn unparseable_versions_never_offer_an_update() {
+        assert!(!is_newer_version("nightly", "0.5.0"));
+        assert!(!is_newer_version("v", "0.5.0"));
+        assert!(!is_newer_version("0.5.0", "not-a-version"));
+    }
+
+    #[test]
+    fn derives_checksum_url_and_matches_sha256sums_entry() {
+        let url = release_checksum_url(
+            "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-setup.exe",
+        );
+        assert_eq!(
+            url.ok().as_deref(),
+            Some("https://github.com/its-lemon/iKoch/releases/download/v0.6.0/SHA256SUMS")
+        );
+        let hash = "a".repeat(64);
+        let sums = format!(
+            "{}  iKoch_0.6.0_amd64.deb\n{} *iKoch_0.6.0_x64-setup.exe\n",
+            "b".repeat(64),
+            hash
+        );
+        assert_eq!(
+            parse_sha256sums(&sums, "iKoch_0.6.0_x64-setup.exe").as_deref(),
+            Some(hash.as_str())
+        );
+        assert!(parse_sha256sums(&sums, "other.exe").is_none());
     }
 }
