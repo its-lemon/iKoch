@@ -39,7 +39,7 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 | **Game detection** | Whitelist / blacklist based auto-detection, auto-pause when the game loses focus, manual target selection (game / window / monitor). |
 | **Per-app audio** | Game, voice chat, music/browser and microphone recorded into separate MP4 tracks (WASAPI process loopback on Windows, PipeWire/PulseAudio on Linux), with per-track volume and mute. |
 | **Microphone chain** | RNNoise denoise (`nnnoiseless`), noise gate, soft limiter, push-to-talk / push-to-mute. |
-| **Editor** | Multi-track mixer with waveforms, multi-segment cut, replace-the-original or save-as-new, `0.25x–4x` speed, Discord compression presets (10 / 50 / custom MB), GIF and PNG export, copy file to clipboard. |
+| **Editor** | Multi-track mixer with waveforms, multi-segment cut, replace-the-original or save-as-new, `0.25x–4x` speed, Discord compression presets (10 / 50 / custom MB), copy file to clipboard. |
 | **Housekeeping** | 8 themes plus a custom accent builder, RU/EN UI, autostart, disk quota and age limits, editor cache cleanup, updates from GitHub Releases. |
 
 ## Screenshots

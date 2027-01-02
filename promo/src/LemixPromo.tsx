@@ -3,6 +3,7 @@ import {
   AbsoluteFill,
   Html5Audio,
   Img,
+  OffthreadVideo,
   Sequence,
   interpolate,
   spring,
@@ -27,17 +28,19 @@ import {
 } from "./components";
 
 export const PROMO_FPS = 30;
-export const PROMO_DURATION = 1440; // 48 s
+// 24 bars at 124 BPM (Brain Dance by Kevin MacLeod) -> 46.47 s
+export const PROMO_DURATION = 1394;
 
-const SCENES = {
+const CUT = {
   hook: 0,
-  close: 120,
-  f9: 300,
-  keys: 480,
-  audio: 660,
-  editor: 840,
-  yours: 1020,
-  outro: 1200,
+  close: 116,
+  f9: 290,
+  library: 465,
+  audio: 639,
+  editor: 813,
+  yours: 987,
+  outro: 1161,
+  end: 1394,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -161,7 +164,7 @@ const TrayBar: React.FC<{ frame: number; appearFrame: number }> = ({
 };
 
 // ---------------------------------------------------------------------------
-// Scene 1 — Hook (0–116)
+// Scene 1 — Hook: 70 MB + comparison with Medal (0–116)
 // ---------------------------------------------------------------------------
 
 const SceneHook: React.FC = () => {
@@ -169,12 +172,19 @@ const SceneHook: React.FC = () => {
   const { fps } = useVideoConfig();
 
   const reveal = spring({
-    frame: f - 58,
+    frame: f - 54,
     fps,
     config: { damping: 13, mass: 0.7, stiffness: 130 },
   });
-  const labelOpacity = smooth(f, 60, 74);
-  const subOpacity = smooth(f, 76, 90);
+  const phase2In = smooth(f, 52, 58);
+  const labelOpacity = smooth(f, 58, 70);
+  const panelIn = smooth(f, 58, 72);
+  const subOpacity = smooth(f, 74, 88);
+  const medalFill = easeOut(f, 60, 84);
+  const lemixFill = easeOut(f, 64, 86);
+
+  const MEDAL_GB = 1000;
+  const LEMIX_MB = 70;
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
@@ -183,7 +193,7 @@ const SceneHook: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          top: 80,
+          top: 62,
           left: 0,
           right: 0,
           display: "flex",
@@ -229,7 +239,7 @@ const SceneHook: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          top: 352,
+          top: 336,
           left: 0,
           right: 0,
           display: "flex",
@@ -240,11 +250,11 @@ const SceneHook: React.FC = () => {
         <WordsReveal
           text="How much RAM for"
           frame={f}
-          delay={2}
-          stagger={3}
-          exitFrame={50}
+          delay={0}
+          stagger={2}
+          exitFrame={44}
           style={{
-            fontSize: 124,
+            fontSize: 118,
             fontWeight: 700,
             lineHeight: 1.02,
             letterSpacing: "-0.045em",
@@ -254,13 +264,13 @@ const SceneHook: React.FC = () => {
         <WordsReveal
           text="instant replay?"
           frame={f}
-          delay={11}
-          stagger={3}
+          delay={8}
+          stagger={2}
           accentWords={["instant", "replay?"]}
           accentColor={C.indigoLight}
-          exitFrame={50}
+          exitFrame={44}
           style={{
-            fontSize: 124,
+            fontSize: 118,
             fontWeight: 700,
             lineHeight: 1.02,
             letterSpacing: "-0.045em",
@@ -269,34 +279,34 @@ const SceneHook: React.FC = () => {
         />
       </div>
 
-      {/* Phase 2: 70 MB reveal */}
+      {/* Phase 2: 70 MB + comparison */}
       <div
         style={{
           position: "absolute",
-          top: 292,
+          top: 232,
           left: 0,
           right: 0,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          opacity: smooth(f, 58, 66),
+          opacity: phase2In,
         }}
       >
         <div
           style={{
             position: "absolute",
-            width: 1100,
+            width: 1150,
             height: 420,
-            top: 40,
+            top: 10,
             background:
-              "radial-gradient(ellipse, rgba(99,102,241,0.4), rgba(139,92,246,0.16) 45%, transparent 70%)",
+              "radial-gradient(ellipse, rgba(99,102,241,0.36), rgba(139,92,246,0.14) 45%, transparent 70%)",
             filter: "blur(30px)",
           }}
         />
         <div
           style={{
             fontFamily: MONO,
-            fontSize: 22,
+            fontSize: 21,
             fontWeight: 600,
             letterSpacing: 5,
             color: C.muted,
@@ -304,13 +314,13 @@ const SceneHook: React.FC = () => {
             transform: `translateY(${(1 - labelOpacity) * 14}px)`,
           }}
         >
-          LEMIX IN THE TRAY · WHILE RECORDING
+          REPLAY BUFFER · WHILE RECORDING
         </div>
         <div
           style={{
             fontFamily: DISPLAY,
-            marginTop: 6,
-            fontSize: 340,
+            marginTop: 2,
+            fontSize: 268,
             fontWeight: 700,
             lineHeight: 0.95,
             letterSpacing: "-0.06em",
@@ -319,33 +329,134 @@ const SceneHook: React.FC = () => {
             backgroundClip: "text",
             color: "transparent",
             transform: `scale(${0.62 + 0.38 * reveal})`,
-            opacity: Math.min(1, reveal * 1.4),
+            opacity: Math.min(1, reveal * 1.5),
           }}
         >
           70 MB
         </div>
+
+        {/* RAM comparison: Medal vs Lemix */}
         <div
           style={{
-            marginTop: 26,
-            fontSize: 40,
+            marginTop: 18,
+            width: 1080,
+            padding: "20px 30px",
+            borderRadius: 24,
+            backgroundColor: "rgba(17,22,44,0.75)",
+            border: "1px solid rgba(255,255,255,0.1)",
+            boxShadow: "0 30px 80px rgba(0,0,0,0.4)",
+            opacity: panelIn,
+            transform: `translateY(${(1 - panelIn) * 22}px)`,
+            boxSizing: "border-box",
+          }}
+        >
+          {[
+            {
+              label: "MEDAL",
+              value: "~1 GB",
+              fill: 1,
+              progress: medalFill,
+              fillBg: "linear-gradient(90deg, #4A5175, #646C92)",
+              labelColor: C.muted,
+              valueColor: C.muted,
+            },
+            {
+              label: "LEMIX",
+              value: "70 MB",
+              fill: LEMIX_MB / MEDAL_GB,
+              progress: lemixFill,
+              fillBg: "linear-gradient(90deg, #6366F1, #8B5CF6)",
+              labelColor: C.indigoLight,
+              valueColor: C.ink,
+            },
+          ].map((row) => (
+            <div
+              key={row.label}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 22,
+                height: 42,
+              }}
+            >
+              <span
+                style={{
+                  width: 104,
+                  fontFamily: MONO,
+                  fontSize: 19,
+                  fontWeight: 700,
+                  letterSpacing: 3,
+                  color: row.labelColor,
+                }}
+              >
+                {row.label}
+              </span>
+              <span
+                style={{
+                  flex: 1,
+                  height: 16,
+                  borderRadius: 999,
+                  backgroundColor: "rgba(255,255,255,0.07)",
+                  overflow: "hidden",
+                }}
+              >
+                <span
+                  style={{
+                    display: "block",
+                    height: "100%",
+                    width: `${row.fill * row.progress * 100}%`,
+                    borderRadius: 999,
+                    background: row.fillBg,
+                    boxShadow:
+                      row.label === "LEMIX"
+                        ? "0 0 20px rgba(99,102,241,0.7)"
+                        : undefined,
+                  }}
+                />
+              </span>
+              <span
+                style={{
+                  width: 110,
+                  textAlign: "right",
+                  fontFamily: DISPLAY,
+                  fontSize: 30,
+                  fontWeight: 700,
+                  letterSpacing: "-0.02em",
+                  color: row.valueColor,
+                  opacity: row.progress,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div
+          style={{
+            marginTop: 18,
+            fontSize: 32,
             fontWeight: 500,
             color: C.soft,
             letterSpacing: "-0.015em",
             opacity: subOpacity,
-            transform: `translateY(${(1 - subOpacity) * 20}px)`,
+            transform: `translateY(${(1 - subOpacity) * 16}px)`,
           }}
         >
-          Capture, replay buffer and tray — all in about 70 MB.
+          About{" "}
+          <b style={{ color: C.indigoLight, fontWeight: 700 }}>14× less RAM</b>{" "}
+          than Medal.
         </div>
       </div>
 
-      <TrayBar frame={f} appearFrame={86} />
+      <TrayBar frame={f} appearFrame={70} />
     </AbsoluteFill>
   );
 };
 
 // ---------------------------------------------------------------------------
-// Scene 2 — Close the window (120–296)
+// Scene 2 — Close the window (116–290)
 // ---------------------------------------------------------------------------
 
 const SceneClose: React.FC = () => {
@@ -368,7 +479,7 @@ const SceneClose: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
-      <Backdrop frame={f + 120} />
+      <Backdrop frame={f + 116} />
 
       {/* Heading */}
       <div style={{ position: "absolute", top: 52, left: 0, right: 0 }}>
@@ -376,10 +487,10 @@ const SceneClose: React.FC = () => {
           text="Close the window."
           frame={f}
           delay={0}
-          stagger={4}
+          stagger={3}
           exitFrame={54}
           style={{
-            fontSize: 98,
+            fontSize: 96,
             fontWeight: 700,
             letterSpacing: "-0.04em",
             lineHeight: 1.05,
@@ -402,7 +513,7 @@ const SceneClose: React.FC = () => {
             accentWords={["keeps", "recording."]}
             accentColor={C.indigoLight}
             style={{
-              fontSize: 98,
+              fontSize: 96,
               fontWeight: 700,
               letterSpacing: "-0.04em",
               lineHeight: 1.05,
@@ -412,12 +523,12 @@ const SceneClose: React.FC = () => {
         </div>
       </div>
 
-      {/* App window */}
+      {/* Live library window */}
       <div
         style={{
           position: "absolute",
           left: 292,
-          top: 252,
+          top: 248,
           width: 1180,
           transformOrigin: "center center",
           transform: `translate(${collapse * 88}px, ${(1 - open) * 60 + collapse * 420}px) rotate(${
@@ -426,7 +537,23 @@ const SceneClose: React.FC = () => {
           opacity: Math.min(1, open * 1.3) * (1 - collapse * 0.98),
         }}
       >
-        <WindowShot src="library-en.png" width={1180} />
+        <div
+          style={{
+            borderRadius: 18,
+            overflow: "hidden",
+            border: "1px solid rgba(255,255,255,0.16)",
+            boxShadow: "0 55px 130px rgba(0,0,0,0.6), 0 16px 40px rgba(0,0,0,0.45)",
+            backgroundColor: "#0c0f1c",
+            lineHeight: 0,
+          }}
+        >
+          <OffthreadVideo
+            src={staticFile("rec-editor.mp4")}
+            startFrom={48}
+            muted
+            style={{ width: "100%", display: "block" }}
+          />
+        </div>
       </div>
 
       {/* RAM HUD */}
@@ -477,7 +604,7 @@ const SceneClose: React.FC = () => {
           >
             {Math.round(ramValue)}
           </span>
-          <span style={{ fontSize: 30, fontWeight: 700, color: C.muted }}>
+          <span style={{ fontSize: 28, fontWeight: 700, color: C.muted }}>
             MB
           </span>
         </div>
@@ -505,7 +632,7 @@ const SceneClose: React.FC = () => {
             display: "flex",
             alignItems: "center",
             gap: 10,
-            fontSize: 22,
+            fontSize: 21,
             fontWeight: 600,
             color: C.soft,
           }}
@@ -540,46 +667,68 @@ const SceneClose: React.FC = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Scene 3 — F9 Instant replay (300–476)
+// Scene 3 — F9 instant replay with gameplay clip (290–465)
 // ---------------------------------------------------------------------------
+
+const F9_LIST = [
+  "15 s – 5 min replay buffer",
+  "Instant save — no waiting",
+  "Optional reset after each save",
+];
 
 const SceneF9: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const pressFrame = 26;
-  const phaseOut = smooth(f, 54, 63);
-
-  // Phase B
-  const shotIn = spring({
-    frame: f - 64,
+  const pressFrame = 28;
+  const shrink = spring({
+    frame: f - 60,
     fps,
-    config: { damping: 16, mass: 0.7, stiffness: 120 },
+    config: { damping: 20, mass: 0.9, stiffness: 95 },
   });
-  const highlight = smooth(f, 92, 104);
-  const highlightPulse = 0.65 + 0.35 * Math.sin(f / 5);
+
+  const cardW = interpolate(shrink, [0, 1], [1920, 1020], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const cardH = cardW * (1080 / 1920);
+  const cardL = interpolate(shrink, [0, 1], [0, 800], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const cardT = interpolate(shrink, [0, 1], [0, 290], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const radius = interpolate(shrink, [0, 1], [0, 18], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const dim = 1 - shrink;
+  const leftIn = smooth(f, 70, 86);
+  const badgeIn = smooth(f, 94, 106);
 
   return (
-    <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
-      <Backdrop frame={f + 300} />
+    <AbsoluteFill style={{ fontFamily: FONT, color: C.ink, backgroundColor: C.bg }}>
+      <Backdrop frame={f + 290} />
 
-      <div style={{ position: "absolute", top: 62, left: 0, right: 0 }}>
-        <div style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-          <WordsReveal
-            text="Didn't hit record?"
-            frame={f}
-            delay={0}
-            stagger={3}
-            exitFrame={52}
-            style={{
-              fontSize: 108,
-              fontWeight: 700,
-              letterSpacing: "-0.04em",
-              lineHeight: 1.05,
-              color: C.ink,
-            }}
-          />
-        </div>
+      {/* Heading A */}
+      <div style={{ position: "absolute", top: 54, left: 0, right: 0, zIndex: 3 }}>
+        <WordsReveal
+          text="Didn't hit record?"
+          frame={f}
+          delay={0}
+          stagger={3}
+          exitFrame={54}
+          style={{
+            fontSize: 108,
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
+            lineHeight: 1.05,
+            color: C.ink,
+            textShadow: "0 8px 40px rgba(0,0,0,0.6)",
+          }}
+        />
         <div style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
           <WordsReveal
             text="You didn't need to."
@@ -594,160 +743,164 @@ const SceneF9: React.FC = () => {
               letterSpacing: "-0.04em",
               lineHeight: 1.05,
               color: C.ink,
+              textShadow: "0 8px 40px rgba(0,0,0,0.6)",
             }}
           />
         </div>
       </div>
 
-      {/* Phase A: big centered F9 */}
+      {/* Gameplay video that morphs from full-bleed into a card */}
+      <div
+        style={{
+          position: "absolute",
+          left: cardL,
+          top: cardT,
+          width: cardW,
+          height: cardH,
+          borderRadius: radius,
+          overflow: "hidden",
+          border:
+            shrink > 0.02
+              ? "1px solid rgba(255,255,255,0.16)"
+              : "1px solid transparent",
+          boxShadow: `0 ${44 * shrink}px ${110 * shrink}px rgba(0,0,0,${
+            0.6 * shrink
+          })`,
+          zIndex: 1,
+          backgroundColor: "#000",
+        }}
+      >
+        <OffthreadVideo
+          src={staticFile("gameplay.mp4")}
+          muted
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+        {/* readability gradient while full-bleed */}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: `linear-gradient(180deg, rgba(5,7,18,${
+              0.74 * dim
+            }) 0%, rgba(5,7,18,${0.22 * dim}) 42%, rgba(5,7,18,${
+              0.8 * dim
+            }) 100%)`,
+          }}
+        />
+        {/* badge on the clip card */}
+        <div
+          style={{
+            position: "absolute",
+            left: 22,
+            top: 20,
+            padding: "9px 16px",
+            borderRadius: 999,
+            background: "linear-gradient(90deg, #6366F1, #8B5CF6)",
+            color: "#FFFFFF",
+            fontFamily: MONO,
+            fontSize: 17,
+            fontWeight: 700,
+            letterSpacing: 2,
+            lineHeight: 1,
+            boxShadow: "0 12px 34px rgba(99,102,241,0.5)",
+            opacity: badgeIn * shrink,
+            transform: `translateY(${(1 - badgeIn) * 14}px) scale(${
+              0.9 + 0.1 * badgeIn
+            })`,
+          }}
+        >
+          NEW CLIP · 00:30
+        </div>
+      </div>
+
+      {/* Phase A: big F9 keycap */}
       <div
         style={{
           position: "absolute",
           inset: 0,
-          opacity: 1 - phaseOut,
-          transform: `translateY(${-50 * phaseOut}px) scale(${1 - phaseOut * 0.06})`,
+          zIndex: 2,
+          opacity: 1 - smooth(f, 52, 62),
+          transform: `translateY(${-40 * smooth(f, 52, 62)}px)`,
         }}
       >
         <Keycap
           label="F9"
           frame={f}
           pressFrame={pressFrame}
-          size={270}
+          size={250}
           accent={C.indigo}
           appearFrame={2}
-          style={{ left: 825, top: 330 }}
+          style={{ left: 835, top: 438 }}
         />
         <div
           style={{
             position: "absolute",
-            top: 650,
+            top: 720,
             left: 0,
             right: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
+            textAlign: "center",
+            fontSize: 40,
+            fontWeight: 600,
+            letterSpacing: "-0.015em",
+            color: "#FFFFFF",
+            textShadow: "0 6px 30px rgba(0,0,0,0.65)",
             opacity: smooth(f, 28, 40),
-            transform: `translateY(${(1 - smooth(f, 28, 40)) * 20}px)`,
+            transform: `translateY(${(1 - smooth(f, 28, 40)) * 16}px)`,
           }}
         >
-          <div style={{ fontSize: 42, fontWeight: 600, color: C.ink, letterSpacing: "-0.015em" }}>
-            F9 saves the last 15 s to 5 min.
-          </div>
-          <div
-            style={{
-              marginTop: 14,
-              fontFamily: MONO,
-              fontSize: 20,
-              letterSpacing: 4,
-              color: C.muted,
-              fontWeight: 600,
-            }}
-          >
-            NO RECORDING NEEDED · REPLAY BUFFER IN RAM
-          </div>
+          F9 saves the last 15 s to 5 min.
         </div>
       </div>
 
-      {/* Phase B: bullets left + library screenshot right */}
+      {/* Phase B: plain bullet list left */}
       <div
         style={{
           position: "absolute",
           left: 104,
-          top: 292,
-          width: 660,
-          opacity: smooth(f, 64, 78),
-          transform: `translateY(${(1 - smooth(f, 64, 78)) * 30}px)`,
+          top: 286,
+          width: 610,
+          zIndex: 2,
+          opacity: leftIn,
+          transform: `translateY(${(1 - leftIn) * 26}px)`,
         }}
       >
         <Keycap
           label="F9"
           frame={f}
-          size={132}
+          size={120}
           accent={C.indigo}
-          appearFrame={64}
+          appearFrame={68}
           style={{ position: "relative", left: 0, top: 0 }}
         />
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 16, marginTop: 44 }}>
-          <Chip frame={f} delay={84} accent={C.indigo} style={{ fontSize: 25 }}>
-            <b style={{ color: C.ink, fontWeight: 700 }}>15 s – 5 min</b>
-            &nbsp;replay buffer
-          </Chip>
-          <Chip frame={f} delay={96} accent={C.cyan} style={{ fontSize: 25 }}>
-            Instant save — no waiting
-          </Chip>
-          <Chip frame={f} delay={108} accent={C.violet} style={{ fontSize: 25 }}>
-            Optional reset after each save
-          </Chip>
-        </div>
-      </div>
-
-      <div
-        style={{
-          position: "absolute",
-          left: 800,
-          top: 288,
-          width: 1020,
-          transformOrigin: "left top",
-          transform: `translateY(${(1 - shotIn) * 90}px) translateX(${
-            (1 - shotIn) * 120
-          }px) rotate(${1.4 * shotIn}deg) scale(${0.93 + 0.07 * shotIn})`,
-          opacity: Math.min(1, shotIn * 1.4),
-        }}
-      >
-        <div
-          style={{
-            position: "relative",
-            borderRadius: 18,
-            overflow: "hidden",
-            border: "1px solid rgba(255,255,255,0.16)",
-            boxShadow: "0 55px 130px rgba(0,0,0,0.6), 0 16px 40px rgba(0,0,0,0.45)",
-            lineHeight: 0,
-            backgroundColor: "#0c0f1c",
-          }}
-        >
-          <Img
-            src={staticFile("library-en.png")}
-            style={{ width: "100%", display: "block" }}
-          />
-          {/* highlight first clip card */}
-          <div
-            style={{
-              position: "absolute",
-              left: "4.55%",
-              top: "22.5%",
-              width: "14.45%",
-              height: "22.6%",
-              borderRadius: 14,
-              border: `${3}px solid #A5B4FC`,
-              boxShadow: `0 0 ${24 + highlightPulse * 34}px rgba(99,102,241,${
-                0.45 + highlightPulse * 0.35
-              }), inset 0 0 26px rgba(99,102,241,0.22)`,
-              opacity: highlight,
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              left: "4.9%",
-              top: "15.4%",
-              padding: "8px 16px",
-              borderRadius: 999,
-              background: "linear-gradient(90deg, #6366F1, #8B5CF6)",
-              color: "#FFFFFF",
-              fontFamily: MONO,
-              fontSize: 18,
-              fontWeight: 700,
-              letterSpacing: 2,
-              lineHeight: 1,
-              boxShadow: "0 12px 34px rgba(99,102,241,0.5)",
-              opacity: highlight,
-              transform: `translateY(${(1 - highlight) * 14}px) scale(${
-                0.9 + 0.1 * highlight
-              })`,
-            }}
-          >
-            NEW CLIP · 00:30
-          </div>
+        <div style={{ marginTop: 40 }}>
+          {F9_LIST.map((item) => (
+            <div
+              key={item}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 16,
+                height: 56,
+                borderBottom: "1px solid rgba(255,255,255,0.09)",
+                fontSize: 25,
+                fontWeight: 500,
+                letterSpacing: "-0.015em",
+                color: C.ink,
+              }}
+            >
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 999,
+                  backgroundColor: C.indigo,
+                  boxShadow: `0 0 12px ${C.indigo}`,
+                  flexShrink: 0,
+                }}
+              />
+              {item}
+            </div>
+          ))}
         </div>
       </div>
     </AbsoluteFill>
@@ -755,32 +908,33 @@ const SceneF9: React.FC = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Scene 4 — F10 / F8 (480–656)
+// Scene 4 — Library + F10/F8 (465–639)
 // ---------------------------------------------------------------------------
 
-const SceneKeys: React.FC = () => {
+const SceneLibrary: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const shotIn = spring({
-    frame: f - 24,
+  const cardIn = spring({
+    frame: f - 4,
     fps,
     config: { damping: 16, mass: 0.7, stiffness: 120 },
   });
-  const row2 = smooth(f, 70, 86);
-  const toast = spring({
-    frame: f - 96,
-    fps,
-    config: { damping: 15, mass: 0.6, stiffness: 170 },
-  });
+  const stripIn = smooth(f, 38, 54);
+
+  const hints: { key: string; text: string }[] = [
+    { key: "F10", text: "Record full sessions" },
+    { key: "F8", text: "Bookmark the moment" },
+    { key: "F9", text: "Instant replay" },
+  ];
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
-      <Backdrop frame={f + 480} />
+      <Backdrop frame={f + 465} />
 
-      <div style={{ position: "absolute", top: 58, left: 0, right: 0 }}>
+      <div style={{ position: "absolute", top: 42, left: 0, right: 0 }}>
         <MonoTab frame={f} delay={0} style={{ textAlign: "center" }}>
-          Sessions &amp; bookmarks
+          Library · Sessions · Bookmarks
         </MonoTab>
         <WordsReveal
           text="Replays are just the start."
@@ -790,8 +944,8 @@ const SceneKeys: React.FC = () => {
           accentWords={["just", "the", "start."]}
           accentColor={C.indigoLight}
           style={{
-            marginTop: 16,
-            fontSize: 94,
+            marginTop: 12,
+            fontSize: 88,
             fontWeight: 700,
             letterSpacing: "-0.04em",
             lineHeight: 1.05,
@@ -800,164 +954,127 @@ const SceneKeys: React.FC = () => {
         />
       </div>
 
-      {/* Row 1: F10 */}
-      <div style={{ position: "absolute", left: 100, top: 292, opacity: smooth(f, 14, 26) }}>
-        <Keycap
-          label="F10"
-          frame={f}
-          pressFrame={10}
-          size={128}
-          accent={C.rose}
-          appearFrame={0}
-          style={{ position: "relative", left: 0, top: 0 }}
-        />
+      {/* Live library footage */}
+      <div
+        style={{
+          position: "absolute",
+          left: 270,
+          top: 224,
+          width: 1380,
+          transformOrigin: "center center",
+          transform: `translateY(${(1 - cardIn) * 60}px) scale(${
+            0.94 + 0.06 * cardIn
+          } * ${1 + 0.022 * smooth(f, 0, 174)})`,
+          opacity: Math.min(1, cardIn * 1.4),
+        }}
+      >
         <div
           style={{
-            position: "absolute",
-            left: 170,
-            top: 18,
-            width: 545,
-            opacity: smooth(f, 16, 26),
+            borderRadius: 18,
+            overflow: "hidden",
+            border: "1px solid rgba(255,255,255,0.16)",
+            boxShadow: "0 50px 120px rgba(0,0,0,0.55), 0 14px 36px rgba(0,0,0,0.4)",
+            backgroundColor: "#0c0f1c",
+            lineHeight: 0,
           }}
         >
-          <div
-            style={{
-              fontFamily: DISPLAY,
-              fontSize: 43,
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-            }}
-          >
-            Record the whole session.
-          </div>
-          <div style={{ marginTop: 12, fontSize: 24, color: C.muted, lineHeight: 1.35 }}>
-            Survives a crash. Saves as a{" "}
-            <span style={{ color: C.soft, fontWeight: 600 }}>faststart MP4</span>.
-          </div>
+          <OffthreadVideo
+            src={staticFile("rec-editor.mp4")}
+            startFrom={162}
+            muted
+            style={{ width: "100%", display: "block" }}
+          />
         </div>
       </div>
 
-      {/* Row 2: F8 */}
+      {/* Shortcut strip */}
       <div
         style={{
           position: "absolute",
-          left: 100,
-          top: 496,
-          opacity: row2,
-          transform: `translateY(${(1 - row2) * 26}px)`,
+          left: 0,
+          right: 0,
+          top: 996,
+          display: "flex",
+          justifyContent: "center",
+          opacity: stripIn,
+          transform: `translateY(${(1 - stripIn) * 18}px)`,
         }}
       >
-        <Keycap
-          label="F8"
-          frame={f}
-          pressFrame={84}
-          size={128}
-          accent={C.amber}
-          appearFrame={70}
-          style={{ position: "relative", left: 0, top: 0 }}
-        />
-        <div style={{ position: "absolute", left: 170, top: 18, width: 545 }}>
-          <div
-            style={{
-              fontFamily: DISPLAY,
-              fontSize: 43,
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-            }}
-          >
-            Tag the exact moment.
-          </div>
-          <div style={{ marginTop: 12, fontSize: 24, color: C.muted, lineHeight: 1.35 }}>
-            Bookmarks land on the timeline and card.
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: extras */}
-      <div style={{ position: "absolute", left: 100, top: 700 }}>
-        <Chip frame={f} delay={112} accent={C.green}>
-          Auto game detection · auto-pause when unfocused
-        </Chip>
-      </div>
-
-      {/* Editor screenshot right */}
-      <div
-        style={{
-          position: "absolute",
-          left: 810,
-          top: 286,
-          width: 1020,
-          transformOrigin: "center center",
-          transform: `translateY(${(1 - shotIn) * 100}px) translateX(${
-            (1 - shotIn) * 110
-          }px) rotate(${1.4 * shotIn}deg) scale(${0.93 + 0.07 * shotIn})`,
-          opacity: Math.min(1, shotIn * 1.4),
-        }}
-      >
-        <WindowShot src="editor-en.png" width={1020} />
-      </div>
-
-      {/* bookmark toast */}
-      <div
-        style={{
-          position: "absolute",
-          left: 1520,
-          top: 226,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 12,
-          padding: "12px 20px",
-          borderRadius: 16,
-          backgroundColor: "rgba(34,26,16,0.92)",
-          border: "1px solid rgba(245,158,11,0.45)",
-          boxShadow: "0 20px 50px rgba(0,0,0,0.45), 0 0 34px rgba(245,158,11,0.18)",
-          fontFamily: MONO,
-          fontSize: 19,
-          fontWeight: 600,
-          color: "#FCD34D",
-          opacity: toast,
-          transform: `translateY(${(1 - toast) * 20}px) scale(${0.9 + 0.1 * toast})`,
-        }}
-      >
-        <span
+        <div
           style={{
-            width: 12,
-            height: 12,
-            backgroundColor: C.amber,
-            transform: "rotate(45deg)",
-            borderRadius: 2,
-            boxShadow: `0 0 14px ${C.amber}`,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 26,
+            padding: "12px 26px",
+            borderRadius: 18,
+            backgroundColor: "rgba(15,19,38,0.85)",
+            border: "1px solid rgba(255,255,255,0.11)",
+            boxShadow: "0 24px 60px rgba(0,0,0,0.4)",
           }}
-        />
-        Bookmark · 00:12.4
+        >
+          {hints.map((h, i) => (
+            <React.Fragment key={h.key}>
+              {i > 0 && (
+                <span
+                  style={{
+                    width: 4,
+                    height: 4,
+                    borderRadius: 999,
+                    backgroundColor: C.dim,
+                  }}
+                />
+              )}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    height: 34,
+                    padding: "0 11px",
+                    borderRadius: 9,
+                    background: "linear-gradient(180deg, #2C3360, #191E3E)",
+                    border: "1px solid rgba(255,255,255,0.18)",
+                    boxShadow: "0 3px 0 #070913",
+                    fontFamily: DISPLAY,
+                    fontWeight: 700,
+                    fontSize: 17,
+                    color: C.ink,
+                  }}
+                >
+                  {h.key}
+                </span>
+                <span style={{ fontSize: 21, fontWeight: 500, color: C.soft }}>
+                  {h.text}
+                </span>
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
       </div>
     </AbsoluteFill>
   );
 };
 
 // ---------------------------------------------------------------------------
-// Scene 5 — Audio tracks (660–836)
+// Scene 5 — Audio: real 4-track editor (639–813)
 // ---------------------------------------------------------------------------
-
-const WAVE_TRACKS = [
-  { label: "Game", color: C.amber, muteAt: 9999, seed: 1.3 },
-  { label: "Voice chat", color: C.cyan, muteAt: 68, seed: 3.7 },
-  { label: "Music", color: C.violet, muteAt: 108, seed: 6.1 },
-  { label: "Microphone", color: C.green, muteAt: 9999, seed: 9.4 },
-];
 
 const SceneAudio: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const panelIn = easeOut(f, 0, 16);
-  const bars = 82;
+  const cardIn = spring({
+    frame: f - 4,
+    fps,
+    config: { damping: 16, mass: 0.7, stiffness: 120 },
+  });
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
-      <Backdrop frame={f + 660} />
+      <Backdrop frame={f + 639} />
 
-      <div style={{ position: "absolute", left: 110, top: 72 }}>
+      <div style={{ position: "absolute", left: 110, top: 44 }}>
         <MonoTab frame={f} delay={0}>
           Separate audio tracks
         </MonoTab>
@@ -969,9 +1086,9 @@ const SceneAudio: React.FC = () => {
           accentWords={["Zero", "bleed."]}
           accentColor={C.indigoLight}
           style={{
-            marginTop: 14,
+            marginTop: 12,
             justifyContent: "flex-start",
-            fontSize: 94,
+            fontSize: 86,
             fontWeight: 700,
             letterSpacing: "-0.04em",
             lineHeight: 1.05,
@@ -980,8 +1097,8 @@ const SceneAudio: React.FC = () => {
         />
         <div
           style={{
-            marginTop: 16,
-            fontSize: 28,
+            marginTop: 14,
+            fontSize: 27,
             color: C.muted,
             opacity: smooth(f, 20, 34),
           }}
@@ -990,237 +1107,105 @@ const SceneAudio: React.FC = () => {
         </div>
       </div>
 
-      {/* Mixer panel */}
+      {/* Real editor footage: timeline with 4 tracks + mixer */}
       <div
         style={{
           position: "absolute",
-          left: 110,
-          top: 316,
-          width: 1700,
-          height: 486,
-          padding: "26px 40px 24px",
-          borderRadius: 30,
-          backgroundColor: "rgba(17,21,42,0.86)",
-          border: "1px solid rgba(255,255,255,0.11)",
-          boxShadow: "0 45px 110px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.06)",
-          opacity: panelIn,
-          transform: `translateY(${(1 - panelIn) * 50}px)`,
-          overflow: "hidden",
-          boxSizing: "border-box",
+          left: 230,
+          top: 238,
+          width: 1460,
+          transformOrigin: "58% 58%",
+          transform: `translateY(${(1 - cardIn) * 60}px) scale(${
+            0.95 + 0.05 * cardIn
+          } * ${1 + 0.028 * smooth(f, 4, 174)})`,
+          opacity: Math.min(1, cardIn * 1.4),
         }}
       >
-        {/* header */}
         <div
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            paddingBottom: 16,
-            borderBottom: "1px solid rgba(255,255,255,0.07)",
-            fontFamily: MONO,
-            fontSize: 17,
-            letterSpacing: 3,
-            fontWeight: 600,
-            color: C.muted,
+            position: "relative",
+            borderRadius: 20,
+            overflow: "hidden",
+            border: "1px solid rgba(255,255,255,0.16)",
+            boxShadow: "0 55px 130px rgba(0,0,0,0.6), 0 16px 40px rgba(0,0,0,0.45)",
+            backgroundColor: "#0c0f1c",
+            lineHeight: 0,
           }}
         >
-          <span>LEMIX EDITOR · MIXER</span>
-          <span style={{ color: C.dim }}>4 TRACKS · SYNCED</span>
-        </div>
-
-        {/* playhead */}
-        <div
-          style={{
-            position: "absolute",
-            top: 72,
-            bottom: 26,
-            left: 40 + 250 + 28 + ((f * 3.1 + 140) % 1110),
-            width: 2,
-            backgroundColor: "rgba(255,255,255,0.55)",
-            boxShadow: "0 0 12px rgba(255,255,255,0.35)",
-            opacity: panelIn * 0.8,
-          }}
-        />
-
-        {WAVE_TRACKS.map((tr, ti) => {
-          const mute = smooth(f, tr.muteAt, tr.muteAt + 10);
-          const muted = mute > 0.5;
-          const rowIn = smooth(f, 8 + ti * 5, 22 + ti * 5);
-          return (
-            <div
-              key={tr.label}
+          <OffthreadVideo
+            src={staticFile("rec-editor.mp4")}
+            startFrom={393}
+            muted
+            style={{ width: "100%", display: "block" }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              left: 18,
+              top: 18,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "9px 14px",
+              borderRadius: 12,
+              backgroundColor: "rgba(10,13,28,0.82)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              fontFamily: MONO,
+              fontSize: 15,
+              fontWeight: 600,
+              letterSpacing: 2,
+              color: C.soft,
+              lineHeight: 1,
+              boxShadow: "0 10px 30px rgba(0,0,0,0.4)",
+            }}
+          >
+            <span
               style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 28,
-                height: 96,
-                opacity: rowIn,
+                width: 8,
+                height: 8,
+                borderRadius: 999,
+                backgroundColor: C.green,
+                boxShadow: `0 0 10px ${C.green}`,
               }}
-            >
-              <div
-                style={{
-                  width: 250,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  flexShrink: 0,
-                }}
-              >
-                <span
-                  style={{
-                    width: 12,
-                    height: 12,
-                    borderRadius: 999,
-                    backgroundColor: tr.color,
-                    boxShadow: `0 0 14px ${tr.color}`,
-                    opacity: 1 - mute * 0.65,
-                  }}
-                />
-                <span
-                  style={{
-                    fontSize: 26,
-                    fontWeight: 700,
-                    color: muted ? C.dim : C.soft,
-                    letterSpacing: "-0.01em",
-                  }}
-                >
-                  {tr.label}
-                </span>
-              </div>
-
-              <div
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 5,
-                  height: 72,
-                  opacity: 1 - mute * 0.72,
-                }}
-              >
-                {Array.from({ length: bars }).map((_, i) => {
-                  const base =
-                    0.18 +
-                    0.82 *
-                      Math.abs(
-                        Math.sin(i * 0.33 + tr.seed) *
-                          Math.cos(i * 0.115 + tr.seed * 0.7)
-                      );
-                  const pulse =
-                    0.82 +
-                    0.18 * Math.sin(f * 0.32 + i * 0.55 + tr.seed * 2);
-                  const h = Math.max(4, base * pulse * 62 * (1 - mute * 0.55));
-                  return (
-                    <span
-                      key={i}
-                      style={{
-                        width: 8,
-                        height: h,
-                        borderRadius: 4,
-                        backgroundColor: tr.color,
-                        flexShrink: 0,
-                      }}
-                    />
-                  );
-                })}
-              </div>
-
-              <div
-                style={{
-                  width: 88,
-                  textAlign: "right",
-                  fontFamily: MONO,
-                  fontSize: 22,
-                  fontWeight: 600,
-                  color: muted ? C.dim : C.muted,
-                  flexShrink: 0,
-                }}
-              >
-                {Math.round(100 * (1 - mute))}%
-              </div>
-
-              <div
-                style={{
-                  width: 50,
-                  height: 50,
-                  borderRadius: 14,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: muted
-                    ? "rgba(251,113,133,0.18)"
-                    : "rgba(255,255,255,0.05)",
-                  border: `1.5px solid ${
-                    muted ? C.rose : "rgba(255,255,255,0.13)"
-                  }`,
-                  color: muted ? C.rose : C.soft,
-                  fontFamily: FONT,
-                  fontWeight: 700,
-                  fontSize: 20,
-                  flexShrink: 0,
-                  transform: `scale(${1 + 0.1 * Math.sin(Math.min(1, mute) * Math.PI)})`,
-                  boxShadow: muted ? `0 0 24px rgba(251,113,133,0.28)` : undefined,
-                }}
-              >
-                M
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          top: 842,
-          display: "flex",
-          justifyContent: "center",
-        }}
-      >
-        <Chip
-          frame={f}
-          delay={124}
-          accent={C.green}
-          style={{ fontSize: 26, padding: "14px 24px" }}
-          icon={<span style={{ color: C.green, fontWeight: 700, fontSize: 24 }}>✓</span>}
-        >
-          Friends too loud? Mute or boost any track after the clip is saved.
-        </Chip>
+            />
+            REAL SESSION · 4 SEPARATE TRACKS
+          </div>
+        </div>
       </div>
     </AbsoluteFill>
   );
 };
 
 // ---------------------------------------------------------------------------
-// Scene 6 — Editor & export (840–1016)
+// Scene 6 — Editor, trim & export (813–987)
 // ---------------------------------------------------------------------------
+
+const EDITOR_FEATURES = [
+  "0.25x – 4x speed",
+  "Multi-segment cut & fast trim",
+  "Discord compress · 10 / 50 MB",
+  "Replace original or save as new",
+  "Copy clip to clipboard",
+];
 
 const SceneEditor: React.FC = () => {
   const f = useCurrentFrame();
   const { fps } = useVideoConfig();
 
   const shotIn = spring({
-    frame: f - 4,
+    frame: f - 2,
     fps,
     config: { damping: 16, mass: 0.7, stiffness: 120 },
   });
   const rightIn = easeOut(f, 18, 34);
 
-  const features = [
-    "0.25x – 4x speed",
-    "Discord compress · 10 / 50 MB",
-    "GIF & PNG export",
-    "Replace original or save as new",
-    "Copy clip to clipboard",
-  ];
+  const phase = f < 44 ? "Trim & compress" : f < 65 ? "Compressing…" : "Replaced original";
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink }}>
-      <Backdrop frame={f + 840} />
+      <Backdrop frame={f + 813} />
 
-      <div style={{ position: "absolute", top: 56, left: 0, right: 0 }}>
+      <div style={{ position: "absolute", top: 46, left: 0, right: 0 }}>
         <MonoTab frame={f} delay={0} style={{ textAlign: "center" }}>
           Editor &amp; export
         </MonoTab>
@@ -1232,8 +1217,8 @@ const SceneEditor: React.FC = () => {
           accentWords={["leaving", "Lemix."]}
           accentColor={C.indigoLight}
           style={{
-            marginTop: 14,
-            fontSize: 92,
+            marginTop: 12,
+            fontSize: 88,
             fontWeight: 700,
             letterSpacing: "-0.04em",
             lineHeight: 1.05,
@@ -1242,20 +1227,136 @@ const SceneEditor: React.FC = () => {
         />
       </div>
 
+      {/* Live trim & compress flow */}
       <div
         style={{
           position: "absolute",
           left: 58,
-          top: 290,
+          top: 272,
           width: 1120,
           transformOrigin: "center center",
-          transform: `translateY(${(1 - shotIn) * 100}px) rotate(${
-            (-1.3 + (1 - shotIn) * 1.5) * shotIn
-          }deg) scale(${(0.93 + 0.07 * shotIn) * (1 + 0.035 * smooth(f, 10, 180))})`,
+          transform: `translateY(${(1 - shotIn) * 80}px) rotate(${
+            (-1.2 + (1 - shotIn) * 1.4) * shotIn
+          }deg) scale(${(0.94 + 0.06 * shotIn) * (1 + 0.02 * smooth(f, 10, 174))})`,
           opacity: Math.min(1, shotIn * 1.4),
         }}
       >
-        <WindowShot src="editor-en.png" width={1120} />
+        <div
+          style={{
+            position: "relative",
+            borderRadius: 18,
+            overflow: "hidden",
+            border: "1px solid rgba(255,255,255,0.16)",
+            boxShadow: "0 50px 120px rgba(0,0,0,0.55), 0 14px 36px rgba(0,0,0,0.4)",
+            backgroundColor: "#0c0f1c",
+            lineHeight: 0,
+          }}
+        >
+          <Sequence from={6} durationInFrames={38} layout="none">
+            <OffthreadVideo
+              src={staticFile("rec-editor.mp4")}
+              startFrom={786}
+              muted
+              style={{ width: "100%", display: "block" }}
+            />
+          </Sequence>
+          <Sequence from={44} durationInFrames={21} layout="none">
+            <OffthreadVideo
+              src={staticFile("rec-editor.mp4")}
+              startFrom={825}
+              playbackRate={3}
+              muted
+              style={{ width: "100%", display: "block" }}
+            />
+          </Sequence>
+          <Sequence from={65} durationInFrames={109} layout="none">
+            <OffthreadVideo
+              src={staticFile("rec-editor.mp4")}
+              startFrom={891}
+              muted
+              style={{ width: "100%", display: "block" }}
+            />
+          </Sequence>
+
+          {/* current action badge */}
+          <div
+            style={{
+              position: "absolute",
+              left: 16,
+              top: 16,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "9px 14px",
+              borderRadius: 12,
+              backgroundColor: "rgba(10,13,28,0.86)",
+              border: "1px solid rgba(255,255,255,0.14)",
+              fontFamily: MONO,
+              fontSize: 16,
+              fontWeight: 600,
+              letterSpacing: 1.5,
+              color: C.soft,
+              lineHeight: 1,
+              boxShadow: "0 10px 30px rgba(0,0,0,0.4)",
+            }}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 999,
+                backgroundColor: f < 65 ? C.amber : C.green,
+                boxShadow: `0 0 10px ${f < 65 ? C.amber : C.green}`,
+              }}
+            />
+            {phase}
+          </div>
+
+          {/* cover the real toast (it contains a local file path) */}
+          <div
+            style={{
+              position: "absolute",
+              right: 0,
+              bottom: 0,
+              width: 310,
+              height: 64,
+              borderRadius: "14px 0 0 0",
+              backgroundColor: "rgba(15,19,38,0.98)",
+              borderLeft: "1px solid rgba(255,255,255,0.12)",
+              borderTop: "1px solid rgba(255,255,255,0.12)",
+              boxSizing: "border-box",
+              padding: "0 18px",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "center",
+              gap: 2,
+              boxShadow: "-10px -10px 30px rgba(0,0,0,0.35)",
+            }}
+          >
+            <span
+              style={{
+                fontFamily: FONT,
+                fontSize: 18,
+                fontWeight: 700,
+                color: "#6EE7B7",
+                lineHeight: 1.2,
+              }}
+            >
+              ✓ Clip replaced
+            </span>
+            <span
+              style={{
+                fontFamily: FONT,
+                fontSize: 14,
+                fontWeight: 500,
+                color: C.muted,
+                lineHeight: 1.2,
+              }}
+            >
+              Trim &amp; compress · saved
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Plain feature list + real Appearance settings screenshot */}
@@ -1263,7 +1364,7 @@ const SceneEditor: React.FC = () => {
         style={{
           position: "absolute",
           left: 1236,
-          top: 292,
+          top: 286,
           width: 590,
           opacity: rightIn,
           transform: `translateY(${(1 - rightIn) * 24}px)`,
@@ -1280,17 +1381,17 @@ const SceneEditor: React.FC = () => {
         >
           WHAT'S INSIDE
         </div>
-        <div style={{ marginTop: 12, display: "flex", flexDirection: "column" }}>
-          {features.map((text) => (
+        <div style={{ marginTop: 10, display: "flex", flexDirection: "column" }}>
+          {EDITOR_FEATURES.map((text) => (
             <div
               key={text}
               style={{
                 display: "flex",
                 alignItems: "center",
                 gap: 16,
-                height: 52,
+                height: 50,
                 borderBottom: "1px solid rgba(255,255,255,0.08)",
-                fontSize: 27,
+                fontSize: 26,
                 fontWeight: 500,
                 letterSpacing: "-0.015em",
                 color: C.ink,
@@ -1313,7 +1414,7 @@ const SceneEditor: React.FC = () => {
 
         <div
           style={{
-            marginTop: 26,
+            marginTop: 22,
             fontFamily: MONO,
             fontSize: 15,
             letterSpacing: 3,
@@ -1323,7 +1424,7 @@ const SceneEditor: React.FC = () => {
         >
           8 THEMES · SETTINGS → APPEARANCE
         </div>
-        <div style={{ marginTop: 12, position: "relative" }}>
+        <div style={{ marginTop: 10, position: "relative" }}>
           <WindowShot
             src="settings-appearance-en.png"
             width={520}
@@ -1340,7 +1441,7 @@ const SceneEditor: React.FC = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Scene 7 — Yours (light) (1020–1196)
+// Scene 7 — Yours (light) (987–1161)
 // ---------------------------------------------------------------------------
 
 const YOURS_LIST = [
@@ -1380,7 +1481,7 @@ const SceneYours: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.paperInk }}>
-      <Backdrop frame={f + 1020} variant="paper" />
+      <Backdrop frame={f + 987} variant="paper" />
 
       <div style={{ position: "absolute", left: 110, top: 92 }}>
         <MonoTab frame={f} delay={0} color="#4F46E5">
@@ -1482,7 +1583,7 @@ const SceneYours: React.FC = () => {
                   alignItems: "center",
                   justifyContent: "center",
                   fontSize: 20,
-                  fontWeight: 800,
+                  fontWeight: 700,
                   flexShrink: 0,
                 }}
               >
@@ -1543,7 +1644,7 @@ const SceneYours: React.FC = () => {
               alignItems: "center",
               justifyContent: "center",
               fontSize: 20,
-              fontWeight: 800,
+              fontWeight: 700,
             }}
           >
             ↗
@@ -1572,7 +1673,6 @@ const SceneYours: React.FC = () => {
           color: C.ink,
         }}
       >
-        {/* window chrome */}
         <div
           style={{
             display: "flex",
@@ -1597,7 +1697,6 @@ const SceneYours: React.FC = () => {
           </span>
         </div>
 
-        {/* brand row */}
         <div
           style={{
             display: "flex",
@@ -1643,7 +1742,6 @@ const SceneYours: React.FC = () => {
           </span>
         </div>
 
-        {/* terminal body */}
         <div
           style={{
             padding: "24px 28px 28px",
@@ -1696,7 +1794,7 @@ const SceneYours: React.FC = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Scene 8 — Outro (1200–1440)
+// Scene 8 — Outro (1161–1394)
 // ---------------------------------------------------------------------------
 
 const SceneOutro: React.FC = () => {
@@ -1715,7 +1813,8 @@ const SceneOutro: React.FC = () => {
     config: { damping: 15, mass: 0.6, stiffness: 170 },
   });
   const foot = smooth(f, 94, 110);
-  const fadeOut = interpolate(f, [226, 240], [1, 0], {
+  const credit = smooth(f, 130, 150);
+  const fadeOut = interpolate(f, [218, 233], [1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -1723,14 +1822,14 @@ const SceneOutro: React.FC = () => {
 
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.ink, opacity: fadeOut }}>
-      <Backdrop frame={f + 1200} glowStrength={1.25} />
+      <Backdrop frame={f + 1161} glowStrength={1.25} />
 
       <AbsoluteFill
         style={{
           alignItems: "center",
           justifyContent: "center",
           flexDirection: "column",
-          paddingBottom: 26,
+          paddingBottom: 20,
         }}
       >
         {/* icon + rotating halo */}
@@ -1892,6 +1991,23 @@ const SceneOutro: React.FC = () => {
           PRESS F9 TO KEEP THE MOMENT
         </div>
       </AbsoluteFill>
+
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 26,
+          textAlign: "center",
+          fontFamily: MONO,
+          fontSize: 13,
+          letterSpacing: 1,
+          color: C.muted,
+          opacity: credit * 0.72,
+        }}
+      >
+        Music: "Brain Dance" — Kevin MacLeod (incompetech.com) · CC BY 4.0
+      </div>
     </AbsoluteFill>
   );
 };
@@ -1903,44 +2019,38 @@ const SceneOutro: React.FC = () => {
 export const LemixPromo: React.FC = () => {
   return (
     <AbsoluteFill style={{ backgroundColor: C.bg, overflow: "hidden" }}>
-      <Html5Audio src={staticFile("music.wav")} volume={0.85} />
+      <Html5Audio src={staticFile("music.mp3")} volume={0.82} />
 
       {/* whooshes before scene cuts */}
-      {[112, 292, 472, 652, 832, 1012, 1192].map((at) => (
-        <Sfx key={at} at={at} src="whoosh.wav" volume={0.32} />
+      {[94, 268, 443, 617, 791, 965, 1139].map((at) => (
+        <Sfx key={at} at={at} src="whoosh.wav" volume={0.22} />
       ))}
-      <Sfx at={60} src="impact.wav" volume={0.5} />
-      <Sfx at={1204} src="impact.wav" volume={0.42} />
+      <Sfx at={58} src="impact.wav" volume={0.45} />
+      <Sfx at={1164} src="impact.wav" volume={0.38} />
+      <Sfx at={318} src="click.wav" volume={0.5} />
 
-      {/* key presses & mixer clicks */}
-      <Sfx at={326} src="click.wav" volume={0.55} />
-      <Sfx at={490} src="click.wav" volume={0.5} />
-      <Sfx at={564} src="click.wav" volume={0.5} />
-      <Sfx at={728} src="click.wav" volume={0.45} />
-      <Sfx at={768} src="click.wav" volume={0.45} />
-
-      <Sequence from={SCENES.hook} durationInFrames={116}>
+      <Sequence from={CUT.hook} durationInFrames={116}>
         <SceneHook />
       </Sequence>
-      <Sequence from={SCENES.close} durationInFrames={180}>
+      <Sequence from={CUT.close} durationInFrames={174}>
         <SceneClose />
       </Sequence>
-      <Sequence from={SCENES.f9} durationInFrames={180}>
+      <Sequence from={CUT.f9} durationInFrames={175}>
         <SceneF9 />
       </Sequence>
-      <Sequence from={SCENES.keys} durationInFrames={180}>
-        <SceneKeys />
+      <Sequence from={CUT.library} durationInFrames={174}>
+        <SceneLibrary />
       </Sequence>
-      <Sequence from={SCENES.audio} durationInFrames={180}>
+      <Sequence from={CUT.audio} durationInFrames={174}>
         <SceneAudio />
       </Sequence>
-      <Sequence from={SCENES.editor} durationInFrames={180}>
+      <Sequence from={CUT.editor} durationInFrames={174}>
         <SceneEditor />
       </Sequence>
-      <Sequence from={SCENES.yours} durationInFrames={180}>
+      <Sequence from={CUT.yours} durationInFrames={174}>
         <SceneYours />
       </Sequence>
-      <Sequence from={SCENES.outro} durationInFrames={240}>
+      <Sequence from={CUT.outro} durationInFrames={233}>
         <SceneOutro />
       </Sequence>
     </AbsoluteFill>

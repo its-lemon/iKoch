@@ -420,11 +420,14 @@ function writeWav(path, left, right) {
   writeFileSync(path, buf);
 }
 
-writeWav(
-  resolve(outDir, "music.wav"),
-  track.l.map((v) => v * gain),
-  track.r.map((v) => v * gain)
-);
+// The promo uses a licensed track (`public/music.mp3`); the synth bed is opt-in.
+if (process.argv.includes("--music")) {
+  writeWav(
+    resolve(outDir, "music.wav"),
+    track.l.map((v) => v * gain),
+    track.r.map((v) => v * gain)
+  );
+}
 
 // ---------------------------------------------------------------------------
 // UI sound effects
@@ -509,4 +512,4 @@ normalizeAndWrite(makeClick(), "click.wav", 0.85);
 normalizeAndWrite(makeWhoosh(), "whoosh.wav", 0.6);
 normalizeAndWrite(makeImpact(), "impact.wav", 0.85);
 
-console.log(`Generated ${DURATION}s soundtrack + SFX in ${outDir}`);
+console.log(`Generated UI sound effects in ${outDir}`);

@@ -3,3 +3,5 @@ out/
 dist/
 public/*.png
 public/*.wav
+public/*.mp3
+public/*.mp4
