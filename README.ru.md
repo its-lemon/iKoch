@@ -8,17 +8,17 @@
 [![Платформы](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-0078D6?style=flat-square)](#поддержка-платформ)
 [![Лицензия](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-[Скачать](https://github.com/its-lemon/Lemix/releases/latest) • [Промо-видео](docs/video/lemix-promo.mp4) • [English](README.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
+[Скачать](https://github.com/its-lemon/Lemix/releases/latest) • [Промо-видео](#промо-видео) • [English](README.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
 
 </div>
 
 ---
 
-<p align="center">
-  <img src="docs/video/lemix-promo.gif" alt="Промо-видео Lemix (46 с)" width="760" />
-  <br />
-  <sub>▶ <a href="docs/video/lemix-promo.mp4">Смотреть 46-секундное промо со звуком</a> (MP4, 6 МБ)</sub>
-</p>
+## Промо-видео
+
+https://github.com/user-attachments/assets/d9bb46e1-398c-4a83-9700-b39f61d0b4b7
+
+<p align="center"><sub>46-секундное промо Lemix · со звуком</sub></p>
 
 ## Почему Lemix
 
