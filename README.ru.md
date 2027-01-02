@@ -50,12 +50,27 @@
   <sub><b>Редактор</b>: многодорожечный таймлайн, аудиомикшер с волнами, нарезка и быстрый экспорт.</sub>
 </p>
 
-| Настройки | |
-|---|---|
-| <img src="docs/screenshots/settings-recording-en.png" alt="Настройки записи" width="440" /> | <img src="docs/screenshots/settings-audio-en.png" alt="Настройки звука и микрофона" width="440" /> |
-| **Запись** — буфер повтора, запись сессии, качество, кодек и FPS. | **Звук и микрофон** — дорожки по приложениям, цепочка микрофона и громкость. |
-| <img src="docs/screenshots/settings-appearance-en.png" alt="Настройки оформления" width="440" /> | <img src="docs/screenshots/settings-keys-disk-en.png" alt="Настройки горячих клавиш и диска" width="440" /> |
-| **Оформление** — темы, акцентный цвет и язык интерфейса. | **Клавиши и диск** — горячие клавиши, папка клипов, лимиты хранения и корзина. |
+<table align="center">
+  <tr>
+    <th colspan="2" align="center">Настройки</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings-recording-en.png" alt="Настройки записи" width="440" /></td>
+    <td><img src="docs/screenshots/settings-audio-en.png" alt="Настройки звука и микрофона" width="440" /></td>
+  </tr>
+  <tr>
+    <td><b>Запись</b> — буфер повтора, запись сессии, качество, кодек и FPS.</td>
+    <td><b>Звук и микрофон</b> — дорожки по приложениям, цепочка микрофона и громкость.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings-appearance-en.png" alt="Настройки оформления" width="440" /></td>
+    <td><img src="docs/screenshots/settings-keys-disk-en.png" alt="Настройки горячих клавиш и диска" width="440" /></td>
+  </tr>
+  <tr>
+    <td><b>Оформление</b> — темы и акцентный цвет.</td>
+    <td><b>Клавиши и диск</b> — горячие клавиши, папка клипов, лимиты хранения и корзина.</td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="docs/screenshots/settings-system-en.png" alt="Настройки системы и обновлений" width="440" />

@@ -50,12 +50,27 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
   <sub><b>Editor</b>: multi-track timeline, audio mixer with waveforms, trimming and quick exports.</sub>
 </p>
 
-| Settings | |
-|---|---|
-| <img src="docs/screenshots/settings-recording-en.png" alt="Recording settings" width="440" /> | <img src="docs/screenshots/settings-audio-en.png" alt="Audio and microphone settings" width="440" /> |
-| **Recording** — replay buffer, session recording, quality, codec and FPS. | **Audio &amp; Mic** — per-app audio tracks, microphone chain and volume controls. |
-| <img src="docs/screenshots/settings-appearance-en.png" alt="Appearance settings" width="440" /> | <img src="docs/screenshots/settings-keys-disk-en.png" alt="Hotkeys and disk settings" width="440" /> |
-| **Appearance** — themes, accent color and interface language. | **Keys &amp; Disk** — hotkeys, clip folder, storage limits and trash. |
+<table align="center">
+  <tr>
+    <th colspan="2" align="center">Settings</th>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings-recording-en.png" alt="Recording settings" width="440" /></td>
+    <td><img src="docs/screenshots/settings-audio-en.png" alt="Audio and microphone settings" width="440" /></td>
+  </tr>
+  <tr>
+    <td><b>Recording</b> — replay buffer, session recording, quality, codec and FPS.</td>
+    <td><b>Audio &amp; Mic</b> — per-app audio tracks, microphone chain and volume controls.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/settings-appearance-en.png" alt="Appearance settings" width="440" /></td>
+    <td><img src="docs/screenshots/settings-keys-disk-en.png" alt="Hotkeys and disk settings" width="440" /></td>
+  </tr>
+  <tr>
+    <td><b>Appearance</b> — themes and accent color.</td>
+    <td><b>Keys &amp; Disk</b> — hotkeys, clip folder, storage limits and trash.</td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="docs/screenshots/settings-system-en.png" alt="System and updates settings" width="440" />
