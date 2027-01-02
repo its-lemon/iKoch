@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="its-lemon/iKoch"
+REPO="its-lemon/Lemix"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 
 FORCE_APPIMAGE=0
@@ -12,14 +12,14 @@ for arg in "$@"; do
       ;;
     -h|--help)
       cat <<'EOF'
-iKoch Linux quick installer
+Lemix Linux quick installer
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash
   bash install.sh [--appimage]
 
 Options:
-  --appimage   Install the universal .AppImage to ~/.local/bin/ikoch even on Debian/Ubuntu
+  --appimage   Install the universal .AppImage to ~/.local/bin/lemix even on Debian/Ubuntu
 EOF
       exit 0
       ;;
@@ -38,7 +38,7 @@ if [ "$ARCH" != "x86_64" ] && [ "$ARCH" != "amd64" ]; then
 fi
 
 if ! command -v curl >/dev/null 2>&1; then
-  echo "Error: 'curl' is required to download iKoch." >&2
+  echo "Error: 'curl' is required to download Lemix." >&2
   exit 1
 fi
 if ! command -v sha256sum >/dev/null 2>&1; then
@@ -46,8 +46,8 @@ if ! command -v sha256sum >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Fetching latest iKoch release from GitHub..."
-RELEASE_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: iKoch-Installer" "$API_URL")"
+echo "==> Fetching latest Lemix release from GitHub..."
+RELEASE_JSON="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: Lemix-Installer" "$API_URL")"
 TAG="$(printf '%s\n' "$RELEASE_JSON" \
   | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' \
   | head -n1 | cut -d'"' -f4)"
@@ -112,7 +112,7 @@ if [ "$FORCE_APPIMAGE" -eq 0 ] && [ -f /etc/debian_version ] && command -v apt >
   verify_sha256 "$TMP_DEB" "$DEB_URL"
   echo "==> Installing via sudo apt install..."
   sudo apt install -y "$TMP_DEB"
-  echo "==> iKoch installed! Launch 'ikoch' from your terminal or application menu."
+  echo "==> Lemix installed! Launch 'lemix' from your terminal or application menu."
   exit 0
 fi
 
@@ -125,13 +125,13 @@ fi
 BIN_DIR="${HOME}/.local/bin"
 APP_DIR="${HOME}/.local/share/applications"
 ICON_DIR="${HOME}/.local/share/icons/hicolor/128x128/apps"
-INSTALL_BIN="${BIN_DIR}/ikoch"
-DESKTOP_FILE="${APP_DIR}/ikoch.desktop"
-ICON_FILE="${ICON_DIR}/ikoch.png"
+INSTALL_BIN="${BIN_DIR}/lemix"
+DESKTOP_FILE="${APP_DIR}/lemix.desktop"
+ICON_FILE="${ICON_DIR}/lemix.png"
 
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
-TMP_APP="$(mktemp "${BIN_DIR}/.ikoch.XXXXXX")"
+TMP_APP="$(mktemp "${BIN_DIR}/.lemix.XXXXXX")"
 
 echo "==> Downloading AppImage: $APPIMAGE_URL"
 curl -fL --progress-bar "$APPIMAGE_URL" -o "$TMP_APP"
@@ -144,25 +144,25 @@ curl -fsSL "$ICON_URL" -o "$ICON_FILE" >/dev/null 2>&1 || true
 cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=iKoch
+Name=Lemix
 Comment=Lightweight open-source game replay recorder & clip editor
 Exec=${INSTALL_BIN}
 Icon=${ICON_FILE}
 Categories=AudioVideo;Video;Recorder;
 Terminal=false
-StartupWMClass=ikoch
+StartupWMClass=lemix
 EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 fi
 
-echo "==> Installed iKoch AppImage to: ${INSTALL_BIN}"
+echo "==> Installed Lemix AppImage to: ${INSTALL_BIN}"
 echo "==> Created desktop entry: ${DESKTOP_FILE}"
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
   *)
-    echo "Note: add ${BIN_DIR} to your PATH to run 'ikoch' directly from any shell."
+    echo "Note: add ${BIN_DIR} to your PATH to run 'lemix' directly from any shell."
     ;;
 esac
 echo "Tip: install 'gpu-screen-recorder' and 'ffmpeg' for best Wayland/X11 capture & editing."

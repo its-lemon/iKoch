@@ -49,7 +49,7 @@ pub struct AudioTrackMetadata {
     pub cached_audio_path: Option<PathBuf>,
 }
 
-/// Persistent `.json` sidecar schema stored inside system cache (`%LOCALAPPDATA%\RustClip\cache\metadata`).
+/// Persistent `.json` sidecar schema stored inside system cache (`%LOCALAPPDATA%\Lemix\cache\metadata`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClipMetadata {
     pub id: Uuid,
@@ -78,65 +78,65 @@ pub struct ClipMetadata {
     pub crash_recovered: bool,
 }
 
-/// Resolves the root hidden/system cache directory (`%LOCALAPPDATA%\iKoch\cache`).
+/// Resolves the root hidden/system cache directory (`%LOCALAPPDATA%\Lemix\cache`).
 #[must_use]
-pub fn ikoch_cache_root_dir() -> PathBuf {
+pub fn lemix_cache_root_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let trimmed = local_app_data.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("iKoch").join("cache");
+            return PathBuf::from(trimmed).join("Lemix").join("cache");
         }
     }
     if let Ok(app_data) = std::env::var("APPDATA") {
         let trimmed = app_data.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("iKoch").join("cache");
+            return PathBuf::from(trimmed).join("Lemix").join("cache");
         }
     }
     if let Ok(xdg_cache) = std::env::var("XDG_CACHE_HOME") {
         let trimmed = xdg_cache.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("iKoch").join("cache");
+            return PathBuf::from(trimmed).join("Lemix").join("cache");
         }
     }
     if let Ok(home) = std::env::var("HOME") {
         let trimmed = home.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join(".cache").join("iKoch").join("cache");
+            return PathBuf::from(trimmed).join(".cache").join("Lemix").join("cache");
         }
     }
-    std::env::temp_dir().join("iKoch").join("cache")
+    std::env::temp_dir().join("Lemix").join("cache")
 }
 
-/// Resolves the directory where `.json` clip sidecars are stored out-of-band (`%LOCALAPPDATA%\iKoch\cache\metadata`).
+/// Resolves the directory where `.json` clip sidecars are stored out-of-band (`%LOCALAPPDATA%\Lemix\cache\metadata`).
 #[must_use]
-pub fn ikoch_sidecars_dir() -> PathBuf {
-    ikoch_cache_root_dir().join("metadata")
+pub fn lemix_sidecars_dir() -> PathBuf {
+    lemix_cache_root_dir().join("metadata")
 }
 
-/// Resolves the directory where `.jpg` clip thumbnails are cached (`%LOCALAPPDATA%\iKoch\cache\thumbnails`).
+/// Resolves the directory where `.jpg` clip thumbnails are cached (`%LOCALAPPDATA%\Lemix\cache\thumbnails`).
 #[must_use]
-pub fn ikoch_thumbnails_dir() -> PathBuf {
-    ikoch_cache_root_dir().join("thumbnails")
+pub fn lemix_thumbnails_dir() -> PathBuf {
+    lemix_cache_root_dir().join("thumbnails")
 }
 
-/// Resolves the system temporary editor cache directory (`%LOCALAPPDATA%\iKoch\cache\tmp`).
+/// Resolves the system temporary editor cache directory (`%LOCALAPPDATA%\Lemix\cache\tmp`).
 #[must_use]
-pub fn ikoch_temp_dir() -> PathBuf {
-    ikoch_cache_root_dir().join("tmp")
+pub fn lemix_temp_dir() -> PathBuf {
+    lemix_cache_root_dir().join("tmp")
 }
 
-/// Resolves the clip trash directory (`%LOCALAPPDATA%\iKoch\cache\trash`).
+/// Resolves the clip trash directory (`%LOCALAPPDATA%\Lemix\cache\trash`).
 /// Kept outside `temp_dir` so closing the app / clearing editor cache never purges deleted clips.
 #[must_use]
-pub fn ikoch_clip_trash_dir() -> PathBuf {
-    ikoch_cache_root_dir().join("trash")
+pub fn lemix_clip_trash_dir() -> PathBuf {
+    lemix_cache_root_dir().join("trash")
 }
 
-/// Resolves the persistent log directory (`%LOCALAPPDATA%\iKoch\logs`).
+/// Resolves the persistent log directory (`%LOCALAPPDATA%\Lemix\logs`).
 #[must_use]
-pub fn ikoch_logs_dir() -> PathBuf {
-    ikoch_cache_root_dir()
+pub fn lemix_logs_dir() -> PathBuf {
+    lemix_cache_root_dir()
         .parent()
         .map_or_else(|| PathBuf::from("logs"), |p| p.join("logs"))
 }
@@ -164,7 +164,7 @@ impl ClipMetadata {
             .filter(|s| !s.is_empty())
             .unwrap_or("clip");
         let hash8 = path_parent_hash8(video_path);
-        ikoch_sidecars_dir().join(format!("{stem}_{hash8}.json"))
+        lemix_sidecars_dir().join(format!("{stem}_{hash8}.json"))
     }
 
     /// Returns the legacy sidecar `.json` path alongside the `.mp4` file (used for seamless migration).
@@ -182,7 +182,7 @@ impl ClipMetadata {
             .filter(|s| !s.is_empty())
             .unwrap_or("clip");
         let hash8 = path_parent_hash8(video_path);
-        ikoch_thumbnails_dir().join(format!("{stem}_{hash8}_thumb.jpg"))
+        lemix_thumbnails_dir().join(format!("{stem}_{hash8}_thumb.jpg"))
     }
 
     /// Returns the legacy `.thumb.jpg` path alongside the `.mp4` file (used for seamless migration).

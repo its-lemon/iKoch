@@ -1,7 +1,7 @@
 //! Vice-style priority Linux capture backend using `gpu-screen-recorder` when present in `PATH`.
 //!
 //! When `gpu-screen-recorder` is installed, it provides low-overhead Wayland/X11 replay buffering
-//! (`SIGUSR1` to save replay) and session recording (`SIGINT` to finalize), while `iKoch` manages
+//! (`SIGUSR1` to save replay) and session recording (`SIGINT` to finalize), while `Lemix` manages
 //! `Clips/` / `Sessions/` output paths, `.json` sidecar metadata, hotkeys, and storage quotas.
 
 use core_types::{
@@ -114,7 +114,7 @@ fn has_audio_endpoint(is_input: bool) -> bool {
 
 fn spawn_stderr_reader(stderr: ChildStderr, label: &'static str, tail: Arc<Mutex<Vec<String>>>) {
     let _ = thread::Builder::new()
-        .name(format!("ikoch-gsr-stderr-{label}"))
+        .name(format!("lemix-gsr-stderr-{label}"))
         .spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {

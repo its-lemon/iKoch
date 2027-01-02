@@ -474,7 +474,7 @@ pub fn start_capture_thread(
     let stop_c = Arc::clone(&stop_flag);
 
     let join_handle = thread::Builder::new()
-        .name("ikoch-linux-capture".to_string())
+        .name("lemix-linux-capture".to_string())
         .spawn(move || {
             run_linux_capture_loop(config, clock, cmd_rx, evt_tx, stop_c);
         })
@@ -498,7 +498,7 @@ struct PortalPipeWireStream {
 }
 
 fn restore_token_path() -> PathBuf {
-    core_types::ikoch_logs_dir()
+    core_types::lemix_logs_dir()
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
         .join("screencast_restore_token")

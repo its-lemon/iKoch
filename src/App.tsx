@@ -55,7 +55,7 @@ const SettingsView = lazy(() =>
 
 function ViewFallback({ label }: { label: string }) {
   return (
-    <div className="ikoch-view-enter flex h-full w-full items-center justify-center">
+    <div className="lemix-view-enter flex h-full w-full items-center justify-center">
       <div className="flex items-center gap-2.5 rounded-xl bg-white/[0.03] px-4 py-3 text-xs font-medium text-slate-400 ring-1 ring-white/[0.06]">
         <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/20 border-t-[var(--accent)]" />
         {label}
@@ -251,7 +251,7 @@ export function App() {
 
   // Initial load + background telemetry polling.
   useEffect(() => {
-    getCurrentWindow().setTitle("iKoch").catch(() => {});
+    getCurrentWindow().setTitle("Lemix").catch(() => {});
 
     void (async () => {
       try {
@@ -348,7 +348,7 @@ export function App() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
 
-    listen<RecorderEvent>("ikoch://event", (ev) => {
+    listen<RecorderEvent>("lemix://event", (ev) => {
       const payload = ev.payload;
       if (!payload) return;
 
@@ -556,7 +556,7 @@ export function App() {
 
           <main className="flex-1 overflow-hidden bg-[var(--bg-app)]">
             <Suspense fallback={<ViewFallback label={t.app.viewLoading} />}>
-              <div key={activeTab} className="ikoch-view-enter h-full min-h-0">
+              <div key={activeTab} className="lemix-view-enter h-full min-h-0">
               {activeTab === "library" && (
                 <LibraryView
                   clips={clips}

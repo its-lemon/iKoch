@@ -233,7 +233,7 @@ export interface NotificationSettings {
 export type AppLanguage = "ru" | "en";
 
 export type AppTheme =
-  | "ikoch_dark"
+  | "lemix_dark"
   | "oled_midnight"
   | "crimson_pro"
   | "nordic_slate"

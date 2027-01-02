@@ -138,7 +138,7 @@ export function Sidebar({
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="ikoch-nav-pill absolute left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[var(--accent-hover)]"
+                    className="lemix-nav-pill absolute left-1 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[var(--accent-hover)]"
                   />
                 )}
                 <span

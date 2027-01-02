@@ -64,7 +64,7 @@ export function AccentSlider({
         title={title}
         onChange={(e) => onChange(Number(e.target.value))}
         style={sliderFillStyle(value, min, max)}
-        className={`ikoch-slider w-full ${sliderClassName}`}
+        className={`lemix-slider w-full ${sliderClassName}`}
       />
     </div>
   );

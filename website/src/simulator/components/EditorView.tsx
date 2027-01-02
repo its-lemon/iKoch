@@ -1705,7 +1705,7 @@ export function EditorView({
                   0,
                   Math.max(durationSec, 0.1)
                 )}
-                className="ikoch-slider mb-2 w-full"
+                className="lemix-slider mb-2 w-full"
               />
 
               <div className="flex items-center justify-between gap-2">
@@ -2083,7 +2083,7 @@ export function EditorView({
                             0,
                             200
                           )}
-                          className="ikoch-slider mixer-slider min-w-0 flex-1"
+                          className="lemix-slider mixer-slider min-w-0 flex-1"
                         />
                         <span
                           className={`w-9 shrink-0 text-right font-mono text-[10px] font-semibold ${
@@ -2114,11 +2114,11 @@ export function EditorView({
       {saveChoiceModal && (
         <div
           onClick={() => setSaveChoiceModal(null)}
-          className="ikoch-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="lemix-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="ikoch-modal-card w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--bg-panel)] p-5 shadow-2xl"
+            className="lemix-modal-card w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--bg-panel)] p-5 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

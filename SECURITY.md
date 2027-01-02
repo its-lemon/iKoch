@@ -2,13 +2,13 @@
 
 ## Supported versions
 
-Security fixes are shipped in the latest published release of iKoch.
+Security fixes are shipped in the latest published release of Lemix.
 
 ## Reporting a vulnerability
 
 Please do **not** open a public issue for security problems. Report them privately via GitHub Security Advisories:
 
-<https://github.com/its-lemon/iKoch/security/advisories/new>
+<https://github.com/its-lemon/Lemix/security/advisories/new>
 
 Include the affected version, platform and steps to reproduce. Reports are reviewed on a best-effort basis.
 

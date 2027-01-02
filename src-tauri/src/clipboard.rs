@@ -235,7 +235,7 @@ mod tests {
         if std::env::var_os("CI").is_some() {
             return Ok(());
         }
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_clip_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_clip_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let test_mp4 = temp_dir.join("test_clipboard_clip.mp4");
         fs::write(&test_mp4, b"dummy mp4 bytes").map_err(|e| e.to_string())?;

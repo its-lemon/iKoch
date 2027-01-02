@@ -12,7 +12,7 @@ pub const MIN_REPLAY_DURATION_SECS: u32 = 15;
 /// Maximum replay buffer length in seconds (5 minutes).
 pub const MAX_REPLAY_DURATION_SECS: u32 = 300;
 
-/// UI language applied across Ferrix frontend, system tray, and overlay toasts.
+/// UI language applied across the Lemix frontend, system tray, and overlay toasts.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppLanguage {
@@ -32,13 +32,13 @@ impl AppLanguage {
     }
 }
 
-/// Visual color theme preset applied across the iKoch UI and Toast overlays.
+/// Visual color theme preset applied across the Lemix UI and Toast overlays.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppTheme {
     #[default]
-    #[serde(alias = "ferrix_dark")]
-    IkochDark,
+    #[serde(alias = "ikoch_dark", alias = "ferrix_dark")]
+    LemixDark,
     OledMidnight,
     CrimsonPro,
     NordicSlate,
@@ -54,7 +54,7 @@ impl AppTheme {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::IkochDark => "ikoch_dark",
+            Self::LemixDark => "lemix_dark",
             Self::OledMidnight => "oled_midnight",
             Self::CrimsonPro => "crimson_pro",
             Self::NordicSlate => "nordic_slate",
@@ -198,7 +198,7 @@ impl Default for AppSettings {
             launch_at_startup: false,
             check_updates_on_startup: true,
             language: AppLanguage::En,
-            theme: AppTheme::IkochDark,
+            theme: AppTheme::LemixDark,
             custom_theme: CustomThemeColors::default(),
             ui: UiSettings::default(),
             capture: CaptureSettings::default(),
@@ -420,12 +420,12 @@ impl Default for GameDetectionConfig {
                 "msedge.exe".to_string(),
                 "firefox.exe".to_string(),
                 "discord.exe".to_string(),
-                "ikoch.exe".to_string(),
+                "lemix.exe".to_string(),
             ],
             #[cfg(not(windows))]
             blacklist_exes: vec![
                 "explorer".to_string(),
-                "ikoch".to_string(),
+                "lemix".to_string(),
                 "chrome".to_string(),
                 "chromium".to_string(),
                 "firefox".to_string(),
@@ -945,8 +945,8 @@ pub struct StorageSettings {
 impl Default for StorageSettings {
     fn default() -> Self {
         Self {
-            output_dir: PathBuf::from("iKoch"),
-            temp_dir: crate::metadata::ikoch_temp_dir(),
+            output_dir: PathBuf::from("Lemix"),
+            temp_dir: crate::metadata::lemix_temp_dir(),
             auto_remux_fmp4: true,
             max_storage_gb: None,
             max_age_days: Some(30),

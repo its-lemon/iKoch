@@ -1,22 +1,22 @@
 <div align="center">
 
-# iKoch
+# Lemix
 
 **Lightweight open-source Medal.tv / ShadowPlay alternative for Windows and Linux**
 
-[![Latest release](https://img.shields.io/github/v/release/its-lemon/iKoch?style=flat-square&color=4f6ef7)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/its-lemon/Lemix?style=flat-square&color=4f6ef7)](https://github.com/its-lemon/Lemix/releases/latest)
 [![Platforms](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-0078D6?style=flat-square)](#platform-support)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-[Download](https://github.com/its-lemon/iKoch/releases/latest) • [Русский](README.ru.md) • [Issues](https://github.com/its-lemon/iKoch/issues)
+[Download](https://github.com/its-lemon/Lemix/releases/latest) • [Русский](README.ru.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
 
 </div>
 
 ---
 
-## Why iKoch
+## Why Lemix
 
-Replay clippers usually mean an Electron app, an account, telemetry and a few hundred megabytes of RAM running all the time. iKoch is a native Rust + Tauri v2 app instead:
+Replay clippers usually mean an Electron app, an account, telemetry and a few hundred megabytes of RAM running all the time. Lemix is a native Rust + Tauri v2 app instead:
 
 - **No ads, no account, no telemetry, no anti-cheat-risky DLL injection.**
 - **Low RAM:** the replay buffer lives in GPU/CPU memory; closing the window destroys the UI completely (0 MB) and the recorder keeps running in the background.
@@ -24,7 +24,7 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 - **One app for both platforms:** Windows and Linux builds share the same recorder core, settings and editor.
 
 <p align="center">
-  <img src="docs/screenshots/preview-en.png" alt="iKoch clips and sessions library" width="920" />
+  <img src="docs/screenshots/preview-en.png" alt="Lemix clips and sessions library" width="920" />
   <br />
   <sub>Clips &amp; Sessions library: filters, game tags, duration and size on every card, one-click editor.</sub>
 </p>
@@ -58,7 +58,7 @@ Per-app audio separation on Windows requires Windows 11 or Windows 10 build 2034
 
 ### Windows
 
-Download `iKoch_<version>_x64-setup.exe` or `iKoch_<version>_x64_en-US.msi` from [Releases](https://github.com/its-lemon/iKoch/releases/latest).
+Download `Lemix_<version>_x64-setup.exe` or `Lemix_<version>_x64_en-US.msi` from [Releases](https://github.com/its-lemon/Lemix/releases/latest).
 
 > SmartScreen may warn on first launch: the project is free and open source, so the installer is not commercially code-signed. Choose **More info → Run anyway**; the full source is in this repository.
 
@@ -66,17 +66,17 @@ Download `iKoch_<version>_x64-setup.exe` or `iKoch_<version>_x64_en-US.msi` from
 
 ```bash
 # Debian / Ubuntu: installs the .deb
-curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash
 
-# Arch / CachyOS / Fedora / anything else: puts the AppImage into ~/.local/bin/ikoch
-curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+# Arch / CachyOS / Fedora / anything else: puts the AppImage into ~/.local/bin/lemix
+curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash
 ```
 
 Manual install:
 
 ```bash
-sudo apt install ./iKoch_<version>_amd64.deb      # Debian / Ubuntu
-chmod +x iKoch_<version>_amd64.AppImage && ./iKoch_<version>_amd64.AppImage
+sudo apt install ./Lemix_<version>_amd64.deb      # Debian / Ubuntu
+chmod +x Lemix_<version>_amd64.AppImage && ./Lemix_<version>_amd64.AppImage
 ```
 
 Recommended packages:
@@ -99,28 +99,28 @@ Recommended packages:
 The same actions are available from the command line, which is handy for keybindings in your window manager:
 
 ```bash
-ikoch --save-clip | --toggle-session | --add-bookmark | --toggle-mic-mute | --toggle-privacy
+lemix --save-clip | --toggle-session | --add-bookmark | --toggle-mic-mute | --toggle-privacy
 ```
 
 ## Where clips are stored
 
-Default root is `Videos/iKoch` (changeable in Settings):
+Default root is `Videos/Lemix` (changeable in Settings):
 
 ```
-Videos/iKoch/
+Videos/Lemix/
 ├── Clips/<Game or Screen>/      instant replays (F9)
 ├── Edited/                      trimmed, sped-up, compressed exports
 └── Sessions/<Game or Screen>/   full recordings (F10)
 ```
 
-Metadata sidecars (`.json`), thumbnails and editor audio stems live in the app cache folder (`%LOCALAPPDATA%\iKoch\cache` on Windows, `~/.cache/iKoch` on Linux); settings live in `%APPDATA%\iKoch` / `~/.config/iKoch`.
+Metadata sidecars (`.json`), thumbnails and editor audio stems live in the app cache folder (`%LOCALAPPDATA%\Lemix\cache` on Windows, `~/.cache/Lemix` on Linux); settings live in `%APPDATA%\Lemix` / `~/.config/Lemix`.
 
 ## Troubleshooting
 
 - **Black video in a VM** — virtual GPUs (VMware SVGA3D, VirtualBox) often produce black frames and have no VAAPI. CPU fallback keeps recording working; black output in a VM is not an app bug.
-- **Editor says the codec is unsupported (Linux)** — install `gstreamer1.0-libav` (Debian/Ubuntu) or `gst-libav` (Arch) and restart iKoch.
+- **Editor says the codec is unsupported (Linux)** — install `gstreamer1.0-libav` (Debian/Ubuntu) or `gst-libav` (Arch) and restart Lemix.
 - **Window capture is greyed out on Wayland** — native Wayland windows cannot be enumerated; use the portal picker (`gpu-screen-recorder -w portal`).
-- **Hotkeys do nothing on Wayland** — make sure your user is in the `input` group and re-login; iKoch falls back to `evdev` when the portal accepts bindings but never delivers events.
+- **Hotkeys do nothing on Wayland** — make sure your user is in the `input` group and re-login; Lemix falls back to `evdev` when the portal accepts bindings but never delivers events.
 - **Updates fail from the AppImage** — use the matching `.AppImage.zsync` asset of the release; the updater replaces the file in place.
 
 ## Build from source

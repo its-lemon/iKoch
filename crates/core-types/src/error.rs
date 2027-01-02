@@ -5,7 +5,7 @@ use thiserror::Error;
 /// Result alias using [`CoreError`].
 pub type CoreResult<T> = Result<T, CoreError>;
 
-/// Top-level error contract shared across all RustClip crates.
+/// Top-level error contract shared across all Lemix crates.
 #[derive(Debug, Error)]
 pub enum CoreError {
     #[error("capture error: {0}")]

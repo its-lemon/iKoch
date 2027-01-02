@@ -75,7 +75,7 @@ jobs:
       - name: Repack AppImage (self-contained tray)
         run: |
           set -euo pipefail
-          APPIMAGE=$(ls target/release/bundle/appimage/iKoch_*.AppImage | head -n 1)
+          APPIMAGE=$(ls target/release/bundle/appimage/Lemix_*.AppImage | head -n 1)
           ./"$APPIMAGE" --appimage-extract
           apt-get download libayatana-appindicator3-1 libayatana-indicator3-7 libayatana-ido3-0.4-0
           for deb in libayatana-*.deb; do
@@ -109,11 +109,11 @@ jobs:
           chmod -R a+rX squashfs-root
           mv "$APPIMAGE" "$APPIMAGE.orig"
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool \
-            -u "gh-releases-zsync|its-lemon|iKoch|latest|iKoch_*_amd64.AppImage.zsync" \
+            -u "gh-releases-zsync|its-lemon|Lemix|latest|Lemix_*_amd64.AppImage.zsync" \
             squashfs-root "$APPIMAGE"
           rm -f "$APPIMAGE.orig"
           if [ ! -f "$APPIMAGE.zsync" ]; then
-            zsyncmake -u "https://github.com/its-lemon/iKoch/releases/latest/download/$(basename "$APPIMAGE")" \
+            zsyncmake -u "https://github.com/its-lemon/Lemix/releases/latest/download/$(basename "$APPIMAGE")" \
               -o "$APPIMAGE.zsync" "$APPIMAGE"
           fi
           test -f "$APPIMAGE.zsync"
@@ -122,7 +122,7 @@ jobs:
       - name: Upload Linux bundles
         uses: actions/upload-artifact@v4
         with:
-          name: ikoch-linux-x86_64
+          name: lemix-linux-x86_64
           path: |
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage

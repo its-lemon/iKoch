@@ -41,11 +41,11 @@ export function DemoGamePreview({
         {/* Killfeed */}
         <div className="absolute right-3 top-3 flex flex-col items-end gap-1 text-[9px] font-bold">
           <div className="rounded bg-black/70 px-2 py-0.5 text-amber-300 ring-1 ring-rose-500/40">
-            iKoch <span className="text-rose-400">[AK-47 HS]</span> Enemy_01
+            Lemix <span className="text-rose-400">[AK-47 HS]</span> Enemy_01
           </div>
           {!compact && (
             <div className="rounded bg-black/70 px-2 py-0.5 text-amber-300 ring-1 ring-rose-500/40">
-              iKoch <span className="text-rose-400">[AK-47 HS]</span> Enemy_02
+              Lemix <span className="text-rose-400">[AK-47 HS]</span> Enemy_02
             </div>
           )}
         </div>

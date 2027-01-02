@@ -56,7 +56,7 @@ export interface LibraryPersistedState {
   sortOrder: SortOrder;
 }
 
-const COLUMNS_STORAGE_KEY = "ikoch_library_columns";
+const COLUMNS_STORAGE_KEY = "lemix_library_columns";
 // Fixed-size overlay scrollbar: the thumb never grows or shrinks with the
 // number of clips, so dragging it always needs the same mouse travel.
 const SCROLLBAR_THUMB_HEIGHT = 56;
@@ -1254,7 +1254,7 @@ export function LibraryView({
             top: contextMenu.y,
             backgroundColor: "var(--bg-card, #131826)",
           }}
-          className="ikoch-menu-in fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
+          className="lemix-menu-in fixed z-50 w-56 overflow-hidden rounded-xl border border-white/[0.09] bg-[#131826] p-1.5 ring-1 ring-white/15 shadow-2xl"
         >
           <button
             type="button"

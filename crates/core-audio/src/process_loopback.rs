@@ -218,7 +218,7 @@ pub fn list_active_audio_apps() -> Result<Vec<ActiveAudioAppInfo>, AudioError> {
             continue;
         }
         let key = s.exe_name.to_ascii_lowercase();
-        if key == "ikoch.exe" || key == "recorder-daemon.exe" {
+        if key == "lemix.exe" || key == "recorder-daemon.exe" {
             continue;
         }
         by_exe

@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import {
   Activity,
@@ -1201,7 +1201,7 @@ export function SettingsView({
 
       {/* Settings Content */}
       <div className="flex-1 overflow-y-auto p-6">
-        <div key={tab} className="ikoch-tab-panel mx-auto max-w-4xl space-y-6">
+        <div key={tab} className="lemix-tab-panel mx-auto max-w-4xl space-y-6">
           {tab === "capture" && (() => {
             const resChoice =
               draft.video.resolution.preset === "p720"
@@ -3307,9 +3307,9 @@ export function SettingsView({
                       {t.settings.hotkeysLinuxTitle}
                     </div>
                     <p>{t.settings.hotkeysLinuxHint}</p>
-                    <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-2 font-mono text-[10px] text-slate-300">{`niri: Mod+Shift+S { spawn "ikoch" "--save-clip"; }
-Hyprland: bind = SUPER SHIFT, S, exec, ikoch --save-clip
-Sway: bindsym $mod+Shift+s exec ikoch --save-clip`}</pre>
+                    <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-2 font-mono text-[10px] text-slate-300">{`niri: Mod+Shift+S { spawn "lemix" "--save-clip"; }
+Hyprland: bind = SUPER SHIFT, S, exec, lemix --save-clip
+Sway: bindsym $mod+Shift+s exec lemix --save-clip`}</pre>
                   </div>
                 )}
               </section>

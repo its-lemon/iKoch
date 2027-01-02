@@ -131,7 +131,7 @@ pub fn start_capture_thread(
     let thread_stop = Arc::clone(&stop_flag);
 
     let join_handle = thread::Builder::new()
-        .name("rustclip-wgc-capture".to_string())
+        .name("lemix-wgc-capture".to_string())
         .spawn(move || {
             run_capture_loop(shared_d3d, config, clock, cmd_rx, frame_tx, thread_stop);
         })

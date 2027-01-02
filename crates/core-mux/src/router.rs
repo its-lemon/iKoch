@@ -76,7 +76,7 @@ impl PacketRouter {
         let dropped_disk_packets = Arc::new(AtomicU64::new(0));
 
         let disk_thread = thread::Builder::new()
-            .name("rustclip-disk-mux".to_string())
+            .name("lemix-disk-mux".to_string())
             .spawn(move || run_disk_writer_loop(disk_rx))?;
 
         Ok(Self {

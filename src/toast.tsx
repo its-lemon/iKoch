@@ -123,7 +123,7 @@ function ToastOverlay() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              iKoch
+              Lemix
             </span>
             <span className="h-1 w-1 shrink-0 rounded-full bg-slate-600" />
             <span className="text-xs font-bold leading-tight text-[var(--text-primary)]">

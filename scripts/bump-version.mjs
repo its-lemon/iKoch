@@ -42,7 +42,7 @@ const workspaceNames = new Set([
   "core-audio",
   "core-mux",
   "recorder-daemon",
-  "ikoch",
+  "lemix",
 ]);
 const lockPath = resolve(root, "Cargo.lock");
 const lock = readFileSync(lockPath, "utf8");

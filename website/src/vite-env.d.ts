@@ -1,3 +1,3 @@
 /// <reference types="vite/client" />
 
-declare const __IKOCH_VERSION__: string;
+declare const __LEMIX_VERSION__: string;

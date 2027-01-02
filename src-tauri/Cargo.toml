@@ -1,5 +1,5 @@
 [package]
-name = "ikoch"
+name = "lemix"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [lib]
-name = "ikoch_lib"
+name = "lemix_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]

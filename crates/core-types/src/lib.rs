@@ -1,5 +1,5 @@
 //! Core shared data contracts, settings, media packets, metadata, clock, and error types
-//! for the iKoch recording pipeline and UI.
+//! for the Lemix recording pipeline and UI.
 
 pub mod clock;
 pub mod error;
@@ -21,9 +21,9 @@ pub use events::{
     RecorderEvent, SoundNotificationKind, ToastKind, TrayIndicatorState,
 };
 pub use metadata::{
-    choose_scaled_resolution, estimate_limited_export, ikoch_cache_root_dir,
-    ikoch_clip_trash_dir, ikoch_logs_dir, ikoch_sidecars_dir, ikoch_temp_dir,
-    ikoch_thumbnails_dir, AdvancedExportRequest,
+    choose_scaled_resolution, estimate_limited_export, lemix_cache_root_dir,
+    lemix_clip_trash_dir, lemix_logs_dir, lemix_sidecars_dir, lemix_temp_dir,
+    lemix_thumbnails_dir, AdvancedExportRequest,
     AspectRatioPreset, AudioTrackMetadata, ClipMetadata, DiscordCompressRequest, DiscordPreset,
     EditorCacheStats, ExportSizeEstimate, FrameScreenshotRequest, GalleryFilter, MarkerSource,
     RecordingKind, SegmentRange, SessionMarker, TextOverlaySpec, TrackMixSpec,
@@ -330,20 +330,20 @@ mod tests {
     }
 
     #[test]
-    fn legacy_settings_json_deserializes_with_ferrix_defaults() -> Result<(), serde_json::Error> {
+    fn legacy_settings_json_deserializes_with_defaults() -> Result<(), serde_json::Error> {
         let legacy_json = r#"{
             "schema_version": 1,
             "launch_at_startup": true,
             "storage": {
-                "output_dir": "C:\\Videos\\RustClip",
+                "output_dir": "C:\\Videos\\Lemix",
                 "auto_remux_fmp4": true
             }
         }"#;
         let mut parsed: AppSettings = serde_json::from_str(legacy_json)?;
         assert!(parsed.launch_at_startup);
         assert_eq!(parsed.language, AppLanguage::En);
-        assert_eq!(parsed.theme, AppTheme::IkochDark);
-        assert_eq!(parsed.theme.as_str(), "ikoch_dark");
+        assert_eq!(parsed.theme, AppTheme::LemixDark);
+        assert_eq!(parsed.theme.as_str(), "lemix_dark");
         assert_eq!(parsed.custom_theme, CustomThemeColors::default());
         assert_eq!(parsed.custom_theme.bg_sidebar, "#0B0D14");
         assert_eq!(parsed.custom_theme.text_secondary, "#94A3B8");
@@ -369,6 +369,18 @@ mod tests {
         assert_eq!(roundtrip.language, AppLanguage::En);
         assert_eq!(roundtrip.theme, AppTheme::Custom);
         assert_eq!(AppTheme::SunsetAmber.as_str(), "sunset_amber");
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_theme_aliases_deserialize_to_lemix_dark() -> Result<(), serde_json::Error> {
+        for legacy in ["ikoch_dark", "ferrix_dark"] {
+            let parsed: AppSettings =
+                serde_json::from_str(&format!(r#"{{"theme":"{legacy}"}}"#))?;
+            assert_eq!(parsed.theme, AppTheme::LemixDark);
+            let roundtrip = serde_json::to_string(&parsed)?;
+            assert!(roundtrip.contains("lemix_dark"));
+        }
         Ok(())
     }
 }

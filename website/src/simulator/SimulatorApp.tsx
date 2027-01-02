@@ -307,7 +307,7 @@ export function SimulatorApp({ externalLang, onSyncAccent }: SimulatorAppProps) 
   const handleOpenFolder = () => {
     notify(
       t.library.openFolder,
-      settings?.storage.output_dir ?? "C:\\Users\\Gamer\\Videos\\iKoch",
+      settings?.storage.output_dir ?? "C:\\Users\\Gamer\\Videos\\Lemix",
       "info"
     );
   };

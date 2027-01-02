@@ -104,17 +104,17 @@ impl PipelineController {
         let mux_tx_enc = mux_tx.clone();
         let enc_stop = Arc::clone(&stop_flag);
         let encode_thread = thread::Builder::new()
-            .name("rustclip-mf-encode".to_string())
+            .name("lemix-mf-encode".to_string())
             .spawn(move || run_encode_loop(shared_d3d, frame_rx, mux_tx_enc, enc_stop))?;
 
         let mux_tx_aud = mux_tx.clone();
         let aud_stop = Arc::clone(&stop_flag);
         let audio_bridge_thread = thread::Builder::new()
-            .name("rustclip-audio-bridge".to_string())
+            .name("lemix-audio-bridge".to_string())
             .spawn(move || run_audio_bridge_loop(audio_rx, mux_tx_aud, aud_stop))?;
 
         let mux_thread = thread::Builder::new()
-            .name("rustclip-mux-router".to_string())
+            .name("lemix-mux-router".to_string())
             .spawn(move || run_mux_loop(mux_rx))?;
 
         Ok(Self {
@@ -519,7 +519,7 @@ fn inspect_mp4_file(path: &Path) -> Result<Mp4Inspection, String> {
 }
 
 fn run_self_test() -> Result<(), Box<dyn std::error::Error>> {
-    println!("=== RustClip Stage 3 Diagnostic & 5-Second Live A/V Self-Test ===");
+    println!("=== Lemix Stage 3 Diagnostic & 5-Second Live A/V Self-Test ===");
 
     let render_devs = enumerate_render_devices_with_activity()?;
     let capture_devs = enumerate_capture_devices()?;
@@ -787,7 +787,7 @@ fn run_self_test() -> Result<(), Box<dyn std::error::Error>> {
         name: primary.name.clone(),
     };
     d_settings.storage.output_dir = daemon_dir.clone();
-    d_settings.storage.temp_dir = core_types::ikoch_temp_dir();
+    d_settings.storage.temp_dir = core_types::lemix_temp_dir();
     d_settings.storage.max_storage_gb = Some(50);
 
     let (daemon, daemon_rx) = RecorderDaemon::start(d_settings)?;
@@ -903,7 +903,7 @@ fn run_interactive() -> Result<(), Box<dyn std::error::Error>> {
     let ctrl = PipelineController::start(initial_target, AudioSettings::default())?;
     fs::create_dir_all("clips")?;
 
-    println!("\n=== RustClip Stage 3 CLI Test Bench (Video + Dual AAC Audio) ===");
+    println!("\n=== Lemix Stage 3 CLI Test Bench (Video + Dual AAC Audio) ===");
     println!("Commands:");
     println!("  [Enter] or c : Save 15s replay clip (with Track 1 Game + Track 2 Mic)");
     println!("  s            : Start / Stop full session recording");
@@ -1117,7 +1117,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("Expected directory path after --migrate-cache")?;
         recorder_daemon::migrate_legacy_files_in_output_dir(Path::new(dir));
         let _ = recorder_daemon::list_clip_metadata(Path::new(dir));
-        recorder_daemon::cleanup_temp_dir(&core_types::ikoch_temp_dir());
+        recorder_daemon::cleanup_temp_dir(&core_types::lemix_temp_dir());
         println!("Migrated legacy sidecars/previews/tmp from '{}'", dir);
         return Ok(());
     }

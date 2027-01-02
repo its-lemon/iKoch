@@ -131,7 +131,7 @@ impl RecorderDaemon {
         let stop_c = Arc::clone(&stop_flag);
 
         let coord_thread = thread::Builder::new()
-            .name("rustclip-daemon-coord".to_string())
+            .name("lemix-daemon-coord".to_string())
             .spawn(move || {
                 run_coordinator_loop(
                     initial_settings,
@@ -248,7 +248,7 @@ impl ActiveVideoCapture {
         };
 
         let encode_thread = thread::Builder::new()
-            .name("rustclip-daemon-encode".to_string())
+            .name("lemix-daemon-encode".to_string())
             .spawn(move || {
                 run_video_encode_loop(
                     shared_d3d,
@@ -482,7 +482,7 @@ impl DaemonRuntime {
                 let stop_c = Arc::clone(&stop_flag);
                 let pipe_tx_c = self.pipe_tx.clone();
                 let bridge = thread::Builder::new()
-                    .name("rustclip-daemon-audio-bridge".to_string())
+                    .name("lemix-daemon-audio-bridge".to_string())
                     .spawn(move || {
                         while !stop_c.load(Ordering::Relaxed) {
                             let Ok(evt) = rx.recv_timeout(Duration::from_millis(50)) else {
@@ -2207,7 +2207,7 @@ fn run_coordinator_loop(
                             .max_size_mb
                             .saturating_mul(1024 * 1024);
                         let _ = thread::Builder::new()
-                            .name("ikoch-cache-prune".to_string())
+                            .name("lemix-cache-prune".to_string())
                             .spawn(move || {
                                 prune_temp_cache_to_limit(&temp_dir, max_bytes);
                             });
@@ -2219,10 +2219,10 @@ fn run_coordinator_loop(
                     let retention = rt.settings.storage.trash_retention_days;
                     if retention.is_some() {
                         let _ = thread::Builder::new()
-                            .name("ikoch-trash-cleanup".to_string())
+                            .name("lemix-trash-cleanup".to_string())
                             .spawn(move || {
                                 crate::storage::cleanup_expired_clip_trash(
-                                    &core_types::ikoch_clip_trash_dir(),
+                                    &core_types::lemix_clip_trash_dir(),
                                     retention,
                                 );
                             });
@@ -2507,7 +2507,7 @@ mod tests {
             .collect();
         assert_eq!(mon_num, "1");
 
-        let base_tmp = std::env::temp_dir().join(format!("ikoch_path_test_{}", Uuid::new_v4()));
+        let base_tmp = std::env::temp_dir().join(format!("lemix_path_test_{}", Uuid::new_v4()));
         let p = build_output_mp4_path(&base_tmp, "Экран", "clip");
         assert_eq!(
             p.parent(),
@@ -2843,7 +2843,7 @@ mod tests {
             app_audio: Vec::new(),
         };
 
-        let tmp_mp4 = std::env::temp_dir().join(format!("ikoch_2mbps_test_{}.mp4", Uuid::new_v4()));
+        let tmp_mp4 = std::env::temp_dir().join(format!("lemix_2mbps_test_{}.mp4", Uuid::new_v4()));
         let file_size_bytes = write_faststart_mp4(&tmp_mp4, &headers, &packets)?;
 
         let duration_sec = f64::from(frame_count as u32) / f64::from(fps);
@@ -3039,7 +3039,7 @@ mod tests {
             audio_secondary: None,
             app_audio: Vec::new(),
         };
-        let tmp_mp4 = std::env::temp_dir().join(format!("ikoch_av1_live_{}.mp4", Uuid::new_v4()));
+        let tmp_mp4 = std::env::temp_dir().join(format!("lemix_av1_live_{}.mp4", Uuid::new_v4()));
         let file_size = write_faststart_mp4(&tmp_mp4, &headers, &packets)?;
         println!(
             "Muxed AV1 MP4: {} ({} bytes, {} packets)",

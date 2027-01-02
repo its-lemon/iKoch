@@ -5,9 +5,9 @@ import type {
   UiSettings,
 } from "../types";
 
-export const THEME_STORAGE_KEY = "ikoch-theme";
-export const CUSTOM_THEME_STORAGE_KEY = "ikoch-custom-theme";
-export const LANGUAGE_STORAGE_KEY = "ikoch-lang";
+export const THEME_STORAGE_KEY = "lemix-theme";
+export const CUSTOM_THEME_STORAGE_KEY = "lemix-custom-theme";
+export const LANGUAGE_STORAGE_KEY = "lemix-lang";
 
 export const DEFAULT_CUSTOM_THEME: CustomThemeColors = {
   bg_app: "#090B12",
@@ -42,8 +42,8 @@ export interface ThemePresetMeta {
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
   {
-    id: "ikoch_dark",
-    name: "iKoch Classic",
+    id: "lemix_dark",
+    name: "Lemix Classic",
     descRu: "Тёмный графит и индиго",
     descEn: "Dark graphite & indigo",
     bgApp: "#080A0F",
@@ -179,7 +179,7 @@ function mixHex(baseHex: string, targetHex: string, ratio: number): string {
 
 export function normalizeThemeSlug(raw: string | null | undefined): AppTheme {
   const valid: AppTheme[] = [
-    "ikoch_dark",
+    "lemix_dark",
     "oled_midnight",
     "crimson_pro",
     "nordic_slate",
@@ -191,7 +191,7 @@ export function normalizeThemeSlug(raw: string | null | undefined): AppTheme {
   ];
   return valid.includes(raw as AppTheme)
     ? (raw as AppTheme)
-    : "ikoch_dark";
+    : "lemix_dark";
 }
 
 export function normalizeCustomColors(

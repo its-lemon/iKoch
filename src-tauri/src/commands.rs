@@ -57,7 +57,7 @@ pub fn get_platform_info(state: State<'_, AppState>) -> PlatformInfo {
     let autostart_description = if cfg!(windows) {
         "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run".to_string()
     } else {
-        "~/.config/autostart/ikoch.desktop".to_string()
+        "~/.config/autostart/lemix.desktop".to_string()
     };
     PlatformInfo {
         os,
@@ -573,7 +573,7 @@ pub(crate) fn cleanup_expired_clip_trash(
     storage: &core_types::StorageSettings,
 ) -> (usize, u64) {
     recorder_daemon::cleanup_expired_clip_trash(
-        &core_types::ikoch_clip_trash_dir(),
+        &core_types::lemix_clip_trash_dir(),
         storage.trash_retention_days,
     )
 }
@@ -697,14 +697,14 @@ fn restore_clip_files_from_trash(trash_root: &Path, trash_id: &str) -> Result<Ve
 #[tauri::command]
 pub fn delete_clip(state: State<'_, AppState>, video_path: String) -> Result<String, String> {
     let retention = state.current_settings().storage.trash_retention_days;
-    let trash_root = core_types::ikoch_clip_trash_dir();
+    let trash_root = core_types::lemix_clip_trash_dir();
     move_clip_files_to_trash(Path::new(&video_path), &trash_root, retention)
 }
 
 /// Restores a clip previously moved to trash by `delete_clip` back to its original paths.
 #[tauri::command]
 pub fn restore_trash_entry(trash_id: String) -> Result<(), String> {
-    let trash_root = core_types::ikoch_clip_trash_dir();
+    let trash_root = core_types::lemix_clip_trash_dir();
     restore_clip_files_from_trash(&trash_root, &trash_id)?;
     Ok(())
 }
@@ -720,7 +720,7 @@ fn stash_replaced_old_files(files: Vec<PathBuf>, retention_days: Option<u32>) ->
     if files.is_empty() {
         return String::new();
     }
-    let trash_root = core_types::ikoch_clip_trash_dir();
+    let trash_root = core_types::lemix_clip_trash_dir();
     match move_file_list_to_trash(&files, &trash_root, retention_days) {
         Ok(id) => id,
         Err(err) => {
@@ -746,7 +746,7 @@ pub async fn undo_clip_replace(
         .temp_dir
         .join("editor_cache");
     tauri::async_runtime::spawn_blocking(move || {
-        let trash_root = core_types::ikoch_clip_trash_dir();
+        let trash_root = core_types::lemix_clip_trash_dir();
         let restored = restore_clip_files_from_trash(&trash_root, &trash_id)?;
         let restored_mp4 = restored
             .iter()
@@ -790,7 +790,7 @@ pub async fn undo_clip_replace(
 /// Permanently empties the app trash folder.
 #[tauri::command]
 pub fn empty_clip_trash_now() -> (usize, u64) {
-    clear_trash_entries(&core_types::ikoch_clip_trash_dir())
+    clear_trash_entries(&core_types::lemix_clip_trash_dir())
 }
 
 #[tauri::command]
@@ -1242,7 +1242,7 @@ mod tests {
     #[test]
     fn trash_move_and_restore_roundtrip() -> Result<(), String> {
         let base = std::env::temp_dir().join(format!(
-            "ikoch_trash_test_{}",
+            "lemix_trash_test_{}",
             uuid::Uuid::new_v4()
         ));
         let clips = base.join("clips");

@@ -53,7 +53,7 @@ impl SoundCuePlayer {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_clone = Arc::clone(&stop_flag);
         let worker = thread::Builder::new()
-            .name("rustclip-sound-cues".to_string())
+            .name("lemix-sound-cues".to_string())
             .spawn(move || run_sound_loop(rx, stop_clone))
             .map_err(|e| format!("Spawn sound cue thread failed: {e}"))?;
 

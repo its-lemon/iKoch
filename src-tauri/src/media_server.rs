@@ -70,7 +70,7 @@ impl MediaServerState {
             let token_worker = token.clone();
             let dirs_worker = Arc::clone(&allowed_dirs);
             if let Err(err) = thread::Builder::new()
-                .name(format!("ikoch-media-worker-{idx}"))
+                .name(format!("lemix-media-worker-{idx}"))
                 .spawn(move || {
                     while let Ok(stream) = conn_rx.recv() {
                         handle_connection(stream, &token_worker, &dirs_worker);
@@ -84,7 +84,7 @@ impl MediaServerState {
         drop(conn_rx);
 
         if let Err(err) = thread::Builder::new()
-            .name("ikoch-linux-media-server".to_string())
+            .name("lemix-linux-media-server".to_string())
             .spawn(move || {
                 for stream_res in listener.incoming() {
                     let Ok(stream) = stream_res else {

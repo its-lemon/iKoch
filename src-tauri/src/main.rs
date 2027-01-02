@@ -30,5 +30,5 @@ fn main() {
             std::env::set_var("GST_PLUGIN_SYSTEM_PATH_1_0", gst_paths.join(":"));
         }
     }
-    ikoch_lib::run();
+    lemix_lib::run();
 }

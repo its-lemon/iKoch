@@ -23,11 +23,11 @@ import {
 import { COPY, type Lang } from "./i18n";
 import { SimulatorApp } from "./simulator/SimulatorApp";
 
-const RELEASES_URL = "https://github.com/its-lemon/iKoch/releases/latest";
-const GITHUB_LATEST_API = "https://api.github.com/repos/its-lemon/iKoch/releases/latest";
-const REPO_URL = "https://github.com/its-lemon/iKoch";
+const RELEASES_URL = "https://github.com/its-lemon/Lemix/releases/latest";
+const GITHUB_LATEST_API = "https://api.github.com/repos/its-lemon/Lemix/releases/latest";
+const REPO_URL = "https://github.com/its-lemon/Lemix";
 const LINUX_INSTALL_CMD =
-  "curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash";
+  "curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash";
 
 type SectionId = "overview" | "demo" | "features" | "install";
 
@@ -35,7 +35,7 @@ const SECTION_IDS: SectionId[] = ["overview", "demo", "features", "install"];
 
 export function App() {
   const [lang, setLang] = useState<Lang>("en");
-  const [version, setVersion] = useState<string>(__IKOCH_VERSION__);
+  const [version, setVersion] = useState<string>(__LEMIX_VERSION__);
   const [downloadUrl, setDownloadUrl] = useState<string>(RELEASES_URL);
   const [linuxAppImageUrl, setLinuxAppImageUrl] = useState<string>(RELEASES_URL);
   const [linuxDebUrl, setLinuxDebUrl] = useState<string>(RELEASES_URL);
@@ -179,11 +179,11 @@ export function App() {
           <div className="flex min-w-0 items-center gap-2.5">
             <img
               src={`${import.meta.env.BASE_URL}32x32.png`}
-              alt="iKoch"
+              alt="Lemix"
               className="h-5 w-5 shrink-0 rounded-md object-contain"
             />
             <span className="text-[13px] font-bold tracking-tight text-[var(--text-primary)]">
-              iKoch
+              Lemix
             </span>
             <span className="hidden items-center gap-2 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/35 sm:inline-flex">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />

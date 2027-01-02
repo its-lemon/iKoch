@@ -1,4 +1,4 @@
-# Contributing to iKoch
+# Contributing to Lemix
 
 ## Setup
 

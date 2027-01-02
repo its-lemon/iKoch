@@ -15,7 +15,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Wry};
 use tracing::warn;
 
-const TRAY_ID: &str = "ikoch-tray";
+const TRAY_ID: &str = "lemix-tray";
 
 /// Visual state represented in the system tray icon & tooltip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,9 +105,9 @@ impl TrayController {
 
         let targets_for_menu = Arc::clone(&initial_targets);
         let initial_tooltip = if lang == AppLanguage::En {
-            "iKoch — Idle"
+            "Lemix — Idle"
         } else {
-            "iKoch — Ожидание"
+            "Lemix — Ожидание"
         };
         let tray = TrayIconBuilder::with_id(TRAY_ID)
             .icon(icon)
@@ -172,47 +172,47 @@ fn format_tooltip(snap: &DaemonStateSnapshot, status: TrayStatusKind, lang: AppL
     let en = lang == AppLanguage::En;
     match status {
         TrayStatusKind::PrivacyMode => if en {
-            "iKoch — Privacy Mode (buffer cleared)"
+            "Lemix — Privacy Mode (buffer cleared)"
         } else {
-            "iKoch — Privacy Mode (буфер очищен)"
+            "Lemix — Privacy Mode (буфер очищен)"
         }
         .to_string(),
         TrayStatusKind::Recording => {
             if let Some(sess) = &snap.active_session {
                 if en {
-                    format!("iKoch — Recording ({:.0}s)", sess.elapsed_sec)
+                    format!("Lemix — Recording ({:.0}s)", sess.elapsed_sec)
                 } else {
-                    format!("iKoch — Идёт запись ({:.0} сек)", sess.elapsed_sec)
+                    format!("Lemix — Идёт запись ({:.0} сек)", sess.elapsed_sec)
                 }
             } else if en {
-                "iKoch — Recording".to_string()
+                "Lemix — Recording".to_string()
             } else {
-                "iKoch — Идёт запись".to_string()
+                "Lemix — Идёт запись".to_string()
             }
         }
         TrayStatusKind::Buffering => {
             if let Some(game) = &snap.active_game {
                 if en {
                     format!(
-                        "iKoch — Buffering ({}, {:.0}s)",
+                        "Lemix — Buffering ({}, {:.0}s)",
                         game.display_name, snap.buffer_fill_sec
                     )
                 } else {
                     format!(
-                        "iKoch — Буферизация ({}, {:.0} сек)",
+                        "Lemix — Буферизация ({}, {:.0} сек)",
                         game.display_name, snap.buffer_fill_sec
                     )
                 }
             } else if en {
-                format!("iKoch — Buffering ({:.0}s)", snap.buffer_fill_sec)
+                format!("Lemix — Buffering ({:.0}s)", snap.buffer_fill_sec)
             } else {
-                format!("iKoch — Буферизация ({:.0} сек)", snap.buffer_fill_sec)
+                format!("Lemix — Буферизация ({:.0} сек)", snap.buffer_fill_sec)
             }
         }
         TrayStatusKind::Idle => if en {
-            "iKoch — Idle"
+            "Lemix — Idle"
         } else {
-            "iKoch — Ожидание"
+            "Lemix — Ожидание"
         }
         .to_string(),
     }
@@ -461,7 +461,7 @@ fn dist_seg_2d(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (px - (ax + b * vx)).hypot(py - (ay + b * vy))
 }
 
-/// Renders a minimalist 32x32 RGBA rounded badge icon with a crisp `'K'` and status border.
+/// Renders a minimalist 32x32 RGBA rounded badge icon with a crisp `'L'` and status border.
 #[must_use]
 pub fn build_status_icon(status: TrayStatusKind) -> Image<'static> {
     const SIZE: usize = 32;
@@ -490,19 +490,18 @@ pub fn build_status_icon(status: TrayStatusKind) -> Image<'static> {
             let border = (1.0 - ((d_box + 0.025).abs() / 0.045).clamp(0.0, 1.0)).clamp(0.0, 1.0);
 
             let stroke = 0.078;
-            let d_stem = dist_seg_2d(u, v, 0.30, 0.24, 0.30, 0.76) - stroke;
-            let d_up = dist_seg_2d(u, v, 0.35, 0.52, 0.68, 0.24) - stroke * 0.92;
-            let d_dn = dist_seg_2d(u, v, 0.43, 0.46, 0.69, 0.76) - stroke * 0.92;
-            let d_k = d_stem.min(d_up).min(d_dn);
-            let k_mask = (1.0 - ((d_k + 0.015) / 0.03).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let d_stem = dist_seg_2d(u, v, 0.34, 0.25, 0.34, 0.74) - stroke;
+            let d_base = dist_seg_2d(u, v, 0.34, 0.74, 0.69, 0.74) - stroke;
+            let d_l = d_stem.min(d_base);
+            let l_mask = (1.0 - ((d_l + 0.015) / 0.03).clamp(0.0, 1.0)).clamp(0.0, 1.0);
 
             let mut r = f32::from(bg_rgb[0]) * (1.0 - border) + f32::from(accent_rgb[0]) * border;
             let mut g = f32::from(bg_rgb[1]) * (1.0 - border) + f32::from(accent_rgb[1]) * border;
             let mut b = f32::from(bg_rgb[2]) * (1.0 - border) + f32::from(accent_rgb[2]) * border;
 
-            r = r * (1.0 - k_mask) + 248.0 * k_mask;
-            g = g * (1.0 - k_mask) + 250.0 * k_mask;
-            b = b * (1.0 - k_mask) + 255.0 * k_mask;
+            r = r * (1.0 - l_mask) + 248.0 * l_mask;
+            g = g * (1.0 - l_mask) + 250.0 * l_mask;
+            b = b * (1.0 - l_mask) + 255.0 * l_mask;
 
             let idx = (y * SIZE + x) * 4;
             rgba[idx] = r.clamp(0.0, 255.0) as u8;

@@ -9,8 +9,8 @@ const rootPkg = JSON.parse(
 
 export default defineConfig({
   plugins: [react()],
-  base: "/iKoch/",
+  base: "/Lemix/",
   define: {
-    __IKOCH_VERSION__: JSON.stringify(rootPkg.version),
+    __LEMIX_VERSION__: JSON.stringify(rootPkg.version),
   },
 });

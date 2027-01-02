@@ -8,9 +8,11 @@
       <stop offset="0%" stop-color="#6366F1"/>
       <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
+    <linearGradient id="fg" x1="20" y1="15" x2="44" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFF"/>
+      <stop offset="100%" stop-color="#A5B4FC"/>
+    </linearGradient>
   </defs>
   <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#bg)" stroke="url(#ring)" stroke-width="2.5"/>
-  <path d="M20 15V49" stroke="#F8FAFF" stroke-width="6.5" stroke-linecap="round"/>
-  <path d="M23 33L43 15" stroke="#A5B4FC" stroke-width="6.2" stroke-linecap="round"/>
-  <path d="M28 29L44 49" stroke="#F8FAFF" stroke-width="6.2" stroke-linecap="round"/>
+  <path d="M20 15V49H44" stroke="url(#fg)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

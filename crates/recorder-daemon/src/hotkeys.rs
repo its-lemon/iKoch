@@ -90,7 +90,7 @@ impl GlobalHotkeyService {
         let stop_clone = Arc::clone(&stop_flag);
 
         let thread = thread::Builder::new()
-            .name("rustclip-hotkeys".to_string())
+            .name("lemix-hotkeys".to_string())
             .spawn(move || run_hotkey_loop(initial, cmd_rx, action_tx, stop_clone))
             .map_err(|e| format!("Spawn hotkey thread failed: {e}"))?;
 
@@ -242,7 +242,7 @@ fn spawn_linux_portal_shortcuts(
     use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     let cfg = initial.clone();
     thread::Builder::new()
-        .name("ikoch-wayland-hotkeys".to_string())
+        .name("lemix-wayland-hotkeys".to_string())
         .spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -404,7 +404,7 @@ fn spawn_linux_evdev_fallback(
     }
 
     thread::Builder::new()
-        .name("ikoch-linux-evdev-hotkeys".to_string())
+        .name("lemix-linux-evdev-hotkeys".to_string())
         .spawn(move || {
             // Give the portal a moment to register; evdev still listens afterwards because
             // a portal that never emits `Activated` must not disable the fallback.

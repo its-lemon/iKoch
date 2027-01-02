@@ -96,7 +96,7 @@ mod tests {
 
     #[test]
     fn faststart_mp4_and_fmp4_remux_produce_valid_box_layout() -> Result<(), Box<dyn std::error::Error>> {
-        let temp_dir = std::env::temp_dir().join(format!("rustclip_mux_test_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_mux_test_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
         let headers = dummy_headers();
 
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn av1_faststart_and_fmp4_mux_writes_av01_av1c_and_colr() -> Result<(), Box<dyn std::error::Error>> {
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_av1_mux_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_av1_mux_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
 
         let seq_hdr = vec![0x0A, 0x03, 0x0A, 0x00, 0x00];
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn multi_track_audio_and_video_muxing_sets_mixed_default_and_clean_stems() -> Result<(), Box<dyn std::error::Error>> {
-        let temp_dir = std::env::temp_dir().join(format!("rustclip_multi_audio_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_multi_audio_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
 
         let make_hdr = |track: TrackKind| core_types::AudioStreamHeader {
@@ -277,7 +277,7 @@ mod tests {
 
     #[test]
     fn mf_source_reader_decodes_aac_from_faststart_mp4() -> Result<(), Box<dyn std::error::Error>> {
-        let temp_dir = std::env::temp_dir().join(format!("rustclip_mf_verify_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_mf_verify_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
 
         let mut enc_mixed = core_audio::MfAacEncoder::new(TrackKind::AudioMixed, 192)?;
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn source_switch_and_pause_resume_preserve_audio_across_three_clips(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_switch_3clips_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_switch_3clips_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir)?;
 
         let mut enc_mixed = core_audio::MfAacEncoder::new(TrackKind::AudioMixed, 128)?;

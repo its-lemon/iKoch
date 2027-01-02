@@ -1,22 +1,22 @@
 <div align="center">
 
-# iKoch
+# Lemix
 
 **Лёгкий open-source аналог Medal.tv / ShadowPlay для Windows и Linux**
 
-[![Последний релиз](https://img.shields.io/github/v/release/its-lemon/iKoch?style=flat-square&color=4f6ef7)](https://github.com/its-lemon/iKoch/releases/latest)
+[![Последний релиз](https://img.shields.io/github/v/release/its-lemon/Lemix?style=flat-square&color=4f6ef7)](https://github.com/its-lemon/Lemix/releases/latest)
 [![Платформы](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-0078D6?style=flat-square)](#поддержка-платформ)
 [![Лицензия](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 
-[Скачать](https://github.com/its-lemon/iKoch/releases/latest) • [English](README.md) • [Issues](https://github.com/its-lemon/iKoch/issues)
+[Скачать](https://github.com/its-lemon/Lemix/releases/latest) • [English](README.md) • [Issues](https://github.com/its-lemon/Lemix/issues)
 
 </div>
 
 ---
 
-## Почему iKoch
+## Почему Lemix
 
-Обычный клиппер — это Electron-приложение, аккаунт, телеметрия и пара сотен мегабайт ОЗУ, которые висят постоянно. iKoch — нативное приложение на Rust + Tauri v2:
+Обычный клиппер — это Electron-приложение, аккаунт, телеметрия и пара сотен мегабайт ОЗУ, которые висят постоянно. Lemix — нативное приложение на Rust + Tauri v2:
 
 - **Без рекламы, аккаунтов, телеметрии и рискованных для античитов DLL-инъекций.**
 - **Мало ОЗУ:** буфер повтора живёт в памяти, а закрытие окна полностью выгружает интерфейс (0 МБ) — рекордер продолжает работать в фоне.
@@ -24,7 +24,7 @@
 - **Одно приложение на обе платформы:** общее ядро записи, настройки и редактор.
 
 <p align="center">
-  <img src="docs/screenshots/preview-ru.png" alt="Библиотека клипов и сессий iKoch" width="920" />
+  <img src="docs/screenshots/preview-ru.png" alt="Библиотека клипов и сессий Lemix" width="920" />
   <br />
   <sub>Библиотека клипов и сессий: фильтры, теги игр, длительность и размер на каждой карточке, редактор в один клик.</sub>
 </p>
@@ -58,7 +58,7 @@
 
 ### Windows
 
-Скачайте `iKoch_<версия>_x64-setup.exe` или `iKoch_<версия>_x64_en-US.msi` из [Releases](https://github.com/its-lemon/iKoch/releases/latest).
+Скачайте `Lemix_<версия>_x64-setup.exe` или `Lemix_<версия>_x64_en-US.msi` из [Releases](https://github.com/its-lemon/Lemix/releases/latest).
 
 > SmartScreen может предупредить при первом запуске: проект бесплатный и открытый, поэтому установщик не подписан коммерческим сертификатом. Нажмите **Подробнее → Выполнить в любом случае** — весь исходный код открыт в этом репозитории.
 
@@ -66,17 +66,17 @@
 
 ```bash
 # Debian / Ubuntu: ставит .deb
-curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash
 
-# Arch / CachyOS / Fedora и остальные: кладёт AppImage в ~/.local/bin/ikoch
-curl -fsSL https://raw.githubusercontent.com/its-lemon/iKoch/main/install.sh | bash
+# Arch / CachyOS / Fedora и остальные: кладёт AppImage в ~/.local/bin/lemix
+curl -fsSL https://raw.githubusercontent.com/its-lemon/Lemix/main/install.sh | bash
 ```
 
 Вручную:
 
 ```bash
-sudo apt install ./iKoch_<версия>_amd64.deb      # Debian / Ubuntu
-chmod +x iKoch_<версия>_amd64.AppImage && ./iKoch_<версия>_amd64.AppImage
+sudo apt install ./Lemix_<версия>_amd64.deb      # Debian / Ubuntu
+chmod +x Lemix_<версия>_amd64.AppImage && ./Lemix_<версия>_amd64.AppImage
 ```
 
 Рекомендуемые пакеты:
@@ -99,28 +99,28 @@ chmod +x iKoch_<версия>_amd64.AppImage && ./iKoch_<версия>_amd64.App
 Те же действия доступны из командной строки — удобно для биндов в оконном менеджере:
 
 ```bash
-ikoch --save-clip | --toggle-session | --add-bookmark | --toggle-mic-mute | --toggle-privacy
+lemix --save-clip | --toggle-session | --add-bookmark | --toggle-mic-mute | --toggle-privacy
 ```
 
 ## Где лежат клипы
 
-По умолчанию `Видео/iKoch` (меняется в настройках):
+По умолчанию `Видео/Lemix` (меняется в настройках):
 
 ```
-Видео/iKoch/
+Видео/Lemix/
 ├── Clips/<Игра или Screen>/      мгновенные повторы (F9)
 ├── Edited/                       обрезка, ускорение, сжатие
 └── Sessions/<Игра или Screen>/   полные записи (F10)
 ```
 
-Сайдкары метаданных (`.json`), превью и стемы звука для редактора лежат в кэше приложения (`%LOCALAPPDATA%\iKoch\cache` на Windows, `~/.cache/iKoch` на Linux), настройки — в `%APPDATA%\iKoch` / `~/.config/iKoch`.
+Сайдкары метаданных (`.json`), превью и стемы звука для редактора лежат в кэше приложения (`%LOCALAPPDATA%\Lemix\cache` на Windows, `~/.cache/Lemix` на Linux), настройки — в `%APPDATA%\Lemix` / `~/.config/Lemix`.
 
 ## Если что-то не работает
 
 - **Чёрное видео в виртуалке** — виртуальные GPU (VMware SVGA3D, VirtualBox) часто дают чёрные кадры и не имеют VAAPI. Запись продолжает работать через CPU-фолбэк; чёрная картинка в ВМ — не баг приложения.
-- **Редактор пишет, что кодек не поддерживается (Linux)** — установите `gstreamer1.0-libav` (Debian/Ubuntu) или `gst-libav` (Arch) и перезапустите iKoch.
+- **Редактор пишет, что кодек не поддерживается (Linux)** — установите `gstreamer1.0-libav` (Debian/Ubuntu) или `gst-libav` (Arch) и перезапустите Lemix.
 - **Захват окна недоступен на Wayland** — нативные окна Wayland не перечисляются; используйте выбор через портал (`gpu-screen-recorder -w portal`).
-- **Хоткеи не работают на Wayland** — добавьте пользователя в группу `input` и перелогиньтесь; iKoch сам переходит на `evdev`, если портал принимает привязки, но не присылает события.
+- **Хоткеи не работают на Wayland** — добавьте пользователя в группу `input` и перелогиньтесь; Lemix сам переходит на `evdev`, если портал принимает привязки, но не присылает события.
 - **Не обновляется AppImage** — используйте соответствующий `.AppImage.zsync` из релиза; апдейтер заменяет файл на месте.
 
 ## Сборка из исходников

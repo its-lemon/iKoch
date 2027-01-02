@@ -10,8 +10,8 @@ export const COPY = {
     downloadLinuxBtn: "Для Linux (.AppImage / .deb)",
     githubBtn: "GitHub",
     trustLine: "Windows 10/11 & Linux (Wayland / X11) • Установщик ~58 МБ • Без рекламы и аккаунтов",
-    tryDemoHint: "Живое окно iKoch прямо в браузере — переключайте вкладки и настраивайте темы",
-    advantagesTitle: "Почему iKoch, а не обычные клипперы?",
+    tryDemoHint: "Живое окно Lemix прямо в браузере — переключайте вкладки и настраивайте темы",
+    advantagesTitle: "Почему Lemix, а не обычные клипперы?",
     advantagesSub: "Максимум FPS в играх и чистый многодорожечный звук без фонового раздувания памяти.",
     advantages: [
       {
@@ -48,7 +48,7 @@ export const COPY = {
     installTitle: "Установка на Windows 10 / 11",
     installSub:
       "Требуется 64-битная Windows 10 или Windows 11. Изолированный захват звука приложений (Process Loopback) поддерживается на Win 10 build 20348+ и Windows 11.",
-    installBtn: (v: string) => `Скачать iKoch_${v}_x64-setup.exe`,
+    installBtn: (v: string) => `Скачать Lemix_${v}_x64-setup.exe`,
     installLinuxTitle: "Установка на Linux (Wayland / X11)",
     installLinuxSub:
       "Приоритетный захват через gpu-screen-recorder (с фолбэком на PipeWire + xdg-desktop-portal + GStreamer) и глобальные хоткеи через evdev.",
@@ -59,8 +59,8 @@ export const COPY = {
     copied: "Скопировано",
     smartScreenTitle: "Если Windows Defender SmartScreen показал предупреждение",
     smartScreenDesc:
-      "iKoch — бесплатный open-source проект без платного коммерческого сертификата подписи кода. При первом запуске установщика нажмите «Подробнее» → «Выполнить в любом случае». Весь код открыт на GitHub.",
-    footerNote: (v: string) => `iKoch v${v} • Rust + Tauri v2 • Лицензия MIT`,
+      "Lemix — бесплатный open-source проект без платного коммерческого сертификата подписи кода. При первом запуске установщика нажмите «Подробнее» → «Выполнить в любом случае». Весь код открыт на GitHub.",
+    footerNote: (v: string) => `Lemix v${v} • Rust + Tauri v2 • Лицензия MIT`,
     navOverview: "Обзор",
     navDemo: "Живое демо",
     navFeatures: "Возможности",
@@ -76,7 +76,7 @@ export const COPY = {
     sidebarPrivacy: "Реклама и аккаунты",
     sidebarPrivacyValue: "Нет",
     downloadShort: (v: string) => `Скачать v${v}`,
-    demoTitle: "Живое окно iKoch",
+    demoTitle: "Живое окно Lemix",
     mobileMenuLabel: "Разделы сайта",
   },
   en: {
@@ -88,15 +88,15 @@ export const COPY = {
     downloadLinuxBtn: "For Linux (.AppImage / .deb)",
     githubBtn: "GitHub",
     trustLine: "Windows 10/11 & Linux (Wayland / X11) • Installer ~58 MB • No ads or accounts",
-    tryDemoHint: "Live iKoch window in your browser — click tabs, mix tracks, and switch themes",
-    advantagesTitle: "Why iKoch over bloated clippers?",
+    tryDemoHint: "Live Lemix window in your browser — click tabs, mix tracks, and switch themes",
+    advantagesTitle: "Why Lemix over bloated clippers?",
     advantagesSub: "Engineered for maximum FPS and clean multi-track audio without background RAM waste.",
     advantages: [
       {
         icon: "gauge",
         metric: "~100 MB",
         title: "Background Tray Footprint",
-        desc: "With the background replay buffer running, iKoch uses about 100 MB of RAM; closing the window frees the UI from memory.",
+        desc: "With the background replay buffer running, Lemix uses about 100 MB of RAM; closing the window frees the UI from memory.",
       },
       {
         icon: "cpu",
@@ -126,7 +126,7 @@ export const COPY = {
     installTitle: "Installation for Windows 10 / 11",
     installSub:
       "Requires 64-bit Windows 10 or Windows 11. Isolated per-app audio capture (Process Loopback) requires Windows 10 build 20348+ or Windows 11.",
-    installBtn: (v: string) => `Download iKoch_${v}_x64-setup.exe`,
+    installBtn: (v: string) => `Download Lemix_${v}_x64-setup.exe`,
     installLinuxTitle: "Installation for Linux (Wayland / X11)",
     installLinuxSub:
       "Priority capture via gpu-screen-recorder (with PipeWire + xdg-desktop-portal + GStreamer fallback) and global hotkeys via evdev.",
@@ -137,8 +137,8 @@ export const COPY = {
     copied: "Copied",
     smartScreenTitle: "Windows Defender SmartScreen Notice",
     smartScreenDesc:
-      "iKoch is a free open-source project without a paid commercial code-signing certificate. On first installer launch, click \"More info\" → \"Run anyway\". All source code is open on GitHub.",
-    footerNote: (v: string) => `iKoch v${v} • Rust + Tauri v2 • MIT License`,
+      "Lemix is a free open-source project without a paid commercial code-signing certificate. On first installer launch, click \"More info\" → \"Run anyway\". All source code is open on GitHub.",
+    footerNote: (v: string) => `Lemix v${v} • Rust + Tauri v2 • MIT License`,
     navOverview: "Overview",
     navDemo: "Live demo",
     navFeatures: "Features",
@@ -154,7 +154,7 @@ export const COPY = {
     sidebarPrivacy: "Ads and accounts",
     sidebarPrivacyValue: "None",
     downloadShort: (v: string) => `Download v${v}`,
-    demoTitle: "Live iKoch window",
+    demoTitle: "Live Lemix window",
     mobileMenuLabel: "Site sections",
   },
 } as const;

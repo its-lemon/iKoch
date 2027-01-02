@@ -219,7 +219,7 @@ export function TopStatusBar({
       data-tauri-drag-region
       className="flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-white/[0.06] bg-[var(--bg-panel)] pl-3.5 pr-0"
     >
-      {/* Left minimalist iKoch brand emblem + Live Status (draggable) */}
+      {/* Left minimalist Lemix brand emblem + Live Status (draggable) */}
       <div
         data-tauri-drag-region
         onDoubleClick={handleToggleMax}
@@ -230,12 +230,12 @@ export function TopStatusBar({
           className="pointer-events-none flex items-center gap-2 pr-1"
         >
           <img
-            src="/32x32.png"
-            alt="iKoch"
+            src={`${import.meta.env.BASE_URL}32x32.png`}
+            alt="Lemix"
             className="h-5 w-5 shrink-0 rounded-md object-contain"
           />
           <span className="text-[13px] font-bold tracking-tight text-[var(--text-primary)]">
-            iKoch
+            Lemix
           </span>
         </div>
 

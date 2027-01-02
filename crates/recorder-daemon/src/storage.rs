@@ -1,14 +1,14 @@
 //! Sidecar `.json` persistence (`ClipMetadata`), system-cache migration,
 //! `.tmp` cleanup, and Storage Quota cleanup manager.
 //!
-//! Stores `.json` sidecars and `.jpg` thumbnails inside `%LOCALAPPDATA%\iKoch\cache`
+//! Stores `.json` sidecars and `.jpg` thumbnails inside `%LOCALAPPDATA%\Lemix\cache`
 //! so `output_dir` contains only clean `.mp4` recordings and game subfolders.
 //! Protects `favorite` and `is_edited` recordings when enforcing disk capacity (`max_storage_gb`)
 //! or retention age (`max_age_days`).
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use core_types::{
-    ikoch_sidecars_dir, ikoch_thumbnails_dir, CacheCleanupMode, ClipMetadata, EditorCacheStats,
+    lemix_sidecars_dir, lemix_thumbnails_dir, CacheCleanupMode, ClipMetadata, EditorCacheStats,
     StorageSettings,
 };
 use std::collections::HashSet;
@@ -27,7 +27,7 @@ pub struct StorageCleanupReport {
 }
 
 /// Deletes all temporary files and subdirectories inside `temp_dir` (re-creating `temp_dir`),
-/// plus any stale `*.json.tmp` staging files in `ikoch_sidecars_dir()`.
+/// plus any stale `*.json.tmp` staging files in `lemix_sidecars_dir()`.
 /// Returns `(deleted_file_count, freed_bytes)`.
 pub fn cleanup_temp_dir(temp_dir: &Path) -> (usize, u64) {
     let mut removed_files = 0usize;
@@ -40,7 +40,7 @@ pub fn cleanup_temp_dir(temp_dir: &Path) -> (usize, u64) {
     }
     let _ = fs::create_dir_all(temp_dir);
 
-    let sidecars = ikoch_sidecars_dir();
+    let sidecars = lemix_sidecars_dir();
     if let Ok(entries) = fs::read_dir(&sidecars) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -201,8 +201,8 @@ pub fn measure_editor_cache(temp_dir: &Path) -> EditorCacheStats {
         .fold(0u64, |acc, (_, sz, _)| acc.saturating_add(*sz));
 
     let mut meta_files = Vec::new();
-    collect_files_with_mtime(&ikoch_sidecars_dir(), &mut meta_files);
-    collect_files_with_mtime(&ikoch_thumbnails_dir(), &mut meta_files);
+    collect_files_with_mtime(&lemix_sidecars_dir(), &mut meta_files);
+    collect_files_with_mtime(&lemix_thumbnails_dir(), &mut meta_files);
     let metadata_file_count = meta_files.len();
     let metadata_bytes: u64 = meta_files
         .iter()
@@ -310,7 +310,7 @@ fn collect_dirs_recursive(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Moves any legacy `.json` sidecars and `.thumb.jpg` previews out of `output_dir` (and its
-/// game subfolders recursively) into the system cache (`%LOCALAPPDATA%\RustClip\cache`),
+/// game subfolders recursively) into the system cache (`%LOCALAPPDATA%\Lemix\cache`),
 /// and removes any legacy `.tmp` directory inside `output_dir`.
 pub fn migrate_legacy_files_in_output_dir(output_dir: &Path) {
     if !output_dir.exists() {
@@ -421,7 +421,7 @@ fn move_file_replace(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
-/// Saves `metadata` atomically inside `%LOCALAPPDATA%\RustClip\cache\metadata`.
+/// Saves `metadata` atomically inside `%LOCALAPPDATA%\Lemix\cache\metadata`.
 pub fn save_clip_metadata(metadata: &ClipMetadata) -> Result<PathBuf, String> {
     let sidecar_path = ClipMetadata::sidecar_path_for(&metadata.file_path);
     if let Some(parent) = sidecar_path.parent() {
@@ -788,7 +788,7 @@ fn collect_managed_recordings(output_dir: &Path) -> Vec<ManagedRecording> {
     }
 
     // 2. Also inspect system cache sidecars belonging to `output_dir` (and prune orphans whose `.mp4` was removed).
-    let sidecars_dir = ikoch_sidecars_dir();
+    let sidecars_dir = lemix_sidecars_dir();
     if let Ok(entries) = fs::read_dir(&sidecars_dir) {
         for entry in entries.flatten() {
             let sidecar_path = entry.path();
@@ -814,7 +814,7 @@ fn collect_managed_recordings(output_dir: &Path) -> Vec<ManagedRecording> {
                 let _ = fs::remove_file(&sidecar_path);
                 let _ = fs::remove_file(ClipMetadata::thumbnail_path_for(&metadata.file_path));
                 if let Some(t) = &metadata.thumbnail_path {
-                    if paths_share_root(t, &ikoch_thumbnails_dir()) {
+                    if paths_share_root(t, &lemix_thumbnails_dir()) {
                         let _ = fs::remove_file(t);
                     }
                 }
@@ -980,7 +980,7 @@ mod tests {
     #[test]
     fn quota_cleanup_preserves_favorite_and_edited_and_deletes_oldest_regular_clips()
     -> Result<(), String> {
-        let temp_dir = std::env::temp_dir().join(format!("rustclip_quota_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_quota_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
 
         // Create 4 recordings (~10 KB MP4 each):
@@ -1039,7 +1039,7 @@ mod tests {
 
     #[test]
     fn bare_mp4_without_sidecar_is_auto_indexed_with_game_folder_name() -> Result<(), String> {
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_import_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_import_{}", Uuid::new_v4()));
         let game_dir = temp_dir.join("Valorant");
         fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
         let mp4_path = game_dir.join("clip.mp4");
@@ -1061,7 +1061,7 @@ mod tests {
 
     #[test]
     fn migrate_legacy_files_and_cleanup_temp_dir_keep_output_clean() -> Result<(), String> {
-        let base = std::env::temp_dir().join(format!("rustclip_clean_{}", Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("lemix_clean_{}", Uuid::new_v4()));
         let out_dir = base.join("clips");
         let old_tmp = out_dir.join(".tmp");
         let sys_tmp = base.join("sys_tmp");
@@ -1110,7 +1110,7 @@ mod tests {
         assert!(ClipMetadata::sidecar_path_for(&mp4).exists());
         assert!(ClipMetadata::thumbnail_path_for(&mp4).exists());
 
-        let fresh_tmp = ikoch_sidecars_dir().join(format!("fresh_{}.json.tmp", Uuid::new_v4()));
+        let fresh_tmp = lemix_sidecars_dir().join(format!("fresh_{}.json.tmp", Uuid::new_v4()));
         fs::write(&fresh_tmp, b"{}").map_err(|e| e.to_string())?;
         let (removed, freed) = cleanup_temp_dir(&sys_tmp);
         assert!(removed >= 1 && freed >= 6);
@@ -1127,7 +1127,7 @@ mod tests {
 
     #[test]
     fn prune_temp_cache_to_limit_evicts_oldest_stems_and_keeps_metadata() -> Result<(), String> {
-        let base = std::env::temp_dir().join(format!("ferrix_prune_{}", Uuid::new_v4()));
+        let base = std::env::temp_dir().join(format!("lemix_prune_{}", Uuid::new_v4()));
         let sys_tmp = base.join("sys_tmp");
         let editor_dir = sys_tmp.join("editor_cache");
         fs::create_dir_all(&editor_dir).map_err(|e| e.to_string())?;
@@ -1158,7 +1158,7 @@ mod tests {
 
     #[test]
     fn recursive_listing_and_quota_cover_clips_edited_sessions_and_root() -> Result<(), String> {
-        let out_dir = std::env::temp_dir().join(format!("ikoch_folders_{}", Uuid::new_v4()));
+        let out_dir = std::env::temp_dir().join(format!("lemix_folders_{}", Uuid::new_v4()));
         let clips_screen = out_dir.join("Clips").join("Screen");
         let sessions_cs2 = out_dir.join("Sessions").join("Counter-Strike 2");
         let edited_dir = out_dir.join("Edited");
@@ -1233,7 +1233,7 @@ mod tests {
 
     #[test]
     fn cleanup_expired_clip_trash_respects_retention_and_manifest_age() -> Result<(), String> {
-        let trash_root = std::env::temp_dir().join(format!("ikoch_trash_{}", Uuid::new_v4()));
+        let trash_root = std::env::temp_dir().join(format!("lemix_trash_{}", Uuid::new_v4()));
         let expired = trash_root.join("expired");
         let fresh = trash_root.join("fresh");
         let damaged = trash_root.join("damaged");

@@ -9,7 +9,7 @@ export const en: Translations = {
   filesCount: (n: number) => `${n} file(s)`,
 
   app: {
-    initError: "Failed to initialize iKoch",
+    initError: "Failed to initialize Lemix",
     libraryLoadError: "Failed to load library",
     sourcesRefreshError: "Failed to refresh capture sources",
     clipSaved: "Clip Saved",
@@ -32,7 +32,7 @@ export const en: Translations = {
   },
 
   toast: {
-    defaultTitle: "iKoch",
+    defaultTitle: "Lemix",
     defaultMessage: "Notification",
   },
 
@@ -272,7 +272,7 @@ export const en: Translations = {
     copyErrorTitle: "Clipboard Copy Error",
     playErrorTitle: "Playback Error",
     playErrorCodecHint:
-      "WebKitGTK cannot decode this codec. Install GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav), then restart iKoch.",
+      "WebKitGTK cannot decode this codec. Install GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav), then restart Lemix.",
     cannotSplitTitle: "Cannot split here",
     cannotSplitMsg:
       "Move playhead inside an active segment (at least 0.15s from edges).",
@@ -305,15 +305,15 @@ export const en: Translations = {
   },
 
   settings: {
-    title: "iKoch Settings",
+    title: "Lemix Settings",
     subtitle:
-      "Saved in %APPDATA%\\iKoch\\settings.json and applied live without restart",
+      "Saved in %APPDATA%\\Lemix\\settings.json and applied live without restart",
     subtitleWithPath: (path: string) =>
       `Saved in ${path} and applied live without restart`,
     applied: "Settings applied",
     saving: "Saving...",
     savedTitle: "Settings Saved & Applied",
-    savedMsg: "Written to %APPDATA%\\iKoch\\settings.json",
+    savedMsg: "Written to %APPDATA%\\Lemix\\settings.json",
     savedMsgWithPath: (path: string) => `Written to ${path}`,
     saveErrorTitle: "Failed to save settings",
     savedPill: "Saved",
@@ -529,14 +529,14 @@ export const en: Translations = {
     systemTitle: "System",
     autostartLabel: "Launch with Windows (in tray)",
     autostartLabelLinux: "Launch with the system (in tray)",
-    autostartHint: "iKoch starts when you sign in to Windows, minimized to tray",
+    autostartHint: "Lemix starts when you sign in to Windows, minimized to tray",
     autostartHintWithTarget: (target: string) =>
-      `iKoch starts when you sign in (${target}), minimized to tray`,
+      `Lemix starts when you sign in (${target}), minimized to tray`,
 
     hotkeysTitle: "Hotkeys",
     hotkeysLinuxTitle: "Hotkeys on Wayland",
     hotkeysLinuxHint:
-      "If hotkeys do not work on niri, Hyprland or Sway, bind the iKoch command in your system settings. For background hotkeys without a window, add yourself to the input group: sudo usermod -aG input $USER (re-login required).",
+      "If hotkeys do not work on niri, Hyprland or Sway, bind the Lemix command in your system settings. For background hotkeys without a window, add yourself to the input group: sudo usermod -aG input $USER (re-login required).",
     hkSaveClip: "Save clip",
     hkToggleSession: "Start / stop recording",
     hkAddBookmark: "Add marker",
@@ -611,7 +611,7 @@ export const en: Translations = {
       replayDuration:
         "How many last seconds go into the clip when you press F9. Longer means more memory used.",
       replayRam:
-        "How much memory iKoch may use. 512 MB covers 60–120 seconds at 1080p60.",
+        "How much memory Lemix may use. 512 MB covers 60–120 seconds at 1080p60.",
       resetBufferOnClip:
         "After saving a clip, memory is cleared and starts over so the next clip does not repeat the same moment.",
       autoGame:
@@ -651,7 +651,7 @@ export const en: Translations = {
       toastOverlay:
         "Shows a notification in the corner of the screen when saving a clip or recording. It never blocks clicks in the game.",
       soundMaster:
-        "Overall volume of iKoch sounds for saving clips, recording and markers.",
+        "Overall volume of Lemix sounds for saving clips, recording and markers.",
       soundEvents:
         "Pick a ready-made sound for each event or use your own .wav/.mp3/.ogg file.",
       hotkeys:
@@ -663,11 +663,11 @@ export const en: Translations = {
       autoRemux:
         "Automatically turns recorded sessions into regular MP4 files that play right away in Discord and browsers.",
       autostart:
-        "iKoch starts when you sign in, minimized to tray without opening a window.",
+        "Lemix starts when you sign in, minimized to tray without opening a window.",
       appChannels:
         "Separates chosen apps (Discord, Spotify, browser) into their own tracks. Nothing is used while an app is not running.",
       updates:
-        "Checks GitHub for new iKoch versions and lets you download and install an update in one click.",
+        "Checks GitHub for new Lemix versions and lets you download and install an update in one click.",
     },
     updatesTitle: "Updates (GitHub Releases)",
     currentVersionLabel: "Current version",

@@ -12,8 +12,8 @@ export interface ThemePreset {
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
-    id: "ikoch_dark",
-    name: "iKoch Classic",
+    id: "lemix_dark",
+    name: "Lemix Classic",
     descRu: "Тёмный графит и индиго",
     descEn: "Dark graphite & indigo",
     bgApp: "#080A0F",

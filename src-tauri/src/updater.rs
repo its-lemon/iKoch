@@ -47,6 +47,9 @@ fn curl_command() -> Command {
     }
 }
 const GITHUB_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/its-lemon/Lemix/releases/latest";
+/// Previous repository name, kept as a fallback until the GitHub repository is renamed.
+const LEGACY_GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/its-lemon/iKoch/releases/latest";
 
 /// Metadata returned to the UI after querying GitHub Releases.
@@ -63,7 +66,7 @@ pub struct UpdateInfo {
 
 /// Private per-user working directory for temporary updater files.
 fn updater_work_dir() -> PathBuf {
-    let dir = core_types::ikoch_cache_root_dir().join("tmp");
+    let dir = core_types::lemix_cache_root_dir().join("tmp");
     let _ = fs::create_dir_all(&dir);
     dir
 }
@@ -75,62 +78,88 @@ fn unique_temp_path(prefix: &str, suffix: &str) -> PathBuf {
     updater_work_dir().join(format!("{prefix}-{id}{suffix}"))
 }
 
-/// Queries GitHub Releases for the latest `iKoch` version and compares against `current_version`.
+/// Queries GitHub Releases for the latest `Lemix` version and compares against `current_version`.
 pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     let resp_path = unique_temp_path("update-check", ".json");
+    let mut body: Option<String> = None;
+    let mut not_found = true;
+    let mut last_error: Option<String> = None;
 
-    let mut cmd = curl_command();
-    cmd.arg("-sS")
-        .arg("-L")
-        .arg("--connect-timeout")
-        .arg("10")
-        .arg("--max-time")
-        .arg("20")
-        .arg("-H")
-        .arg("User-Agent: iKoch-Updater")
-        .arg("-H")
-        .arg("Accept: application/vnd.github+json")
-        .arg("-o")
-        .arg(&resp_path)
-        .arg("-w")
-        .arg("%{http_code}")
-        .arg(GITHUB_LATEST_RELEASE_URL);
+    for api_url in [GITHUB_LATEST_RELEASE_URL, LEGACY_GITHUB_LATEST_RELEASE_URL] {
+        let mut cmd = curl_command();
+        cmd.arg("-sS")
+            .arg("-L")
+            .arg("--connect-timeout")
+            .arg("10")
+            .arg("--max-time")
+            .arg("20")
+            .arg("-H")
+            .arg("User-Agent: Lemix-Updater")
+            .arg("-H")
+            .arg("Accept: application/vnd.github+json")
+            .arg("-o")
+            .arg(&resp_path)
+            .arg("-w")
+            .arg("%{http_code}")
+            .arg(api_url);
 
-    let output = cmd
-        .output()
-        .map_err(|e| format!("Failed to launch curl for update check: {e}"))?;
+        let output = match cmd.output() {
+            Ok(output) => output,
+            Err(e) => {
+                not_found = false;
+                last_error = Some(format!("Failed to launch curl for update check: {e}"));
+                continue;
+            }
+        };
 
-    let body = fs::read_to_string(&resp_path).unwrap_or_default();
-    let _ = fs::remove_file(&resp_path);
+        let response_body = fs::read_to_string(&resp_path).unwrap_or_default();
+        let _ = fs::remove_file(&resp_path);
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Update check failed: {stderr}"));
+        if !output.status.success() {
+            not_found = false;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            last_error = Some(format!("Update check failed: {stderr}"));
+            continue;
+        }
+
+        let status_code = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(0);
+
+        if status_code == 404 {
+            last_error = Some(format!(
+                "GitHub API returned HTTP 404: {}",
+                response_body.chars().take(240).collect::<String>()
+            ));
+            continue;
+        }
+
+        not_found = false;
+        if !(200..300).contains(&status_code) {
+            return Err(format!(
+                "GitHub API returned HTTP {status_code}: {}",
+                response_body.chars().take(240).collect::<String>()
+            ));
+        }
+        body = Some(response_body);
+        break;
     }
 
-    let status_code = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u16>()
-        .unwrap_or(0);
-
-    if status_code == 404 {
-        return Ok(UpdateInfo {
-            has_update: false,
-            current_version: normalize_version_str(current_version),
-            latest_version: normalize_version_str(current_version),
-            release_notes: String::new(),
-            download_url: None,
-            installer_name: None,
-            html_url: "https://github.com/its-lemon/iKoch/releases".to_string(),
-        });
-    }
-
-    if !(200..300).contains(&status_code) {
-        return Err(format!(
-            "GitHub API returned HTTP {status_code}: {}",
-            body.chars().take(240).collect::<String>()
-        ));
-    }
+    let Some(body) = body else {
+        if not_found {
+            return Ok(UpdateInfo {
+                has_update: false,
+                current_version: normalize_version_str(current_version),
+                latest_version: normalize_version_str(current_version),
+                release_notes: String::new(),
+                download_url: None,
+                installer_name: None,
+                html_url: "https://github.com/its-lemon/Lemix/releases".to_string(),
+            });
+        }
+        return Err(last_error.unwrap_or_else(|| "Update check failed".to_string()));
+    };
 
     let json: serde_json::Value = serde_json::from_str(&body)
         .map_err(|e| format!("Invalid JSON from GitHub Releases API: {e}"))?;
@@ -149,7 +178,7 @@ pub fn check_for_updates(current_version: &str) -> Result<UpdateInfo, String> {
     let html_url = json
         .get("html_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/its-lemon/iKoch/releases")
+        .unwrap_or("https://github.com/its-lemon/Lemix/releases")
         .to_string();
 
     let (installer_name, download_url) = select_update_asset(&json);
@@ -183,7 +212,7 @@ pub fn download_and_install_update(
         .map(PathBuf::from)
         .filter(|path| path.is_file())
         .ok_or_else(|| {
-            "Automatic update is available for the AppImage build only. If iKoch was installed from a .deb, update it with your package manager or download the new package from GitHub Releases.".to_string()
+            "Automatic update is available for the AppImage build only. If Lemix was installed from a .deb, update it with your package manager or download the new package from GitHub Releases.".to_string()
         })?;
 
     let parent = appimage_path
@@ -192,7 +221,7 @@ pub fn download_and_install_update(
     let file_name = appimage_path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("iKoch.AppImage");
+        .unwrap_or("Lemix.AppImage");
     let part_path = parent.join(format!(
         ".{file_name}.update-{}",
         uuid::Uuid::new_v4().simple()
@@ -206,7 +235,7 @@ pub fn download_and_install_update(
         .arg("--max-time")
         .arg("600")
         .arg("-H")
-        .arg("User-Agent: iKoch-Updater")
+        .arg("User-Agent: Lemix-Updater")
         .arg("-o")
         .arg(&part_path)
         .arg(download_url);
@@ -256,7 +285,7 @@ pub fn download_and_install_update(
         .env_remove("ARGV0")
         .env_remove("OWD")
         .spawn()
-        .map_err(|e| format!("Update installed, but failed to relaunch iKoch: {e}"))?;
+        .map_err(|e| format!("Update installed, but failed to relaunch Lemix: {e}"))?;
 
     let state = app.state::<AppState>();
     state.mark_quitting();
@@ -266,7 +295,7 @@ pub fn download_and_install_update(
     Ok(())
 }
 
-/// Downloads the Windows installer to `%TEMP%`, launches it, and cleanly exits `iKoch`.
+/// Downloads the Windows installer to `%TEMP%`, launches it, and cleanly exits `Lemix`.
 #[cfg(windows)]
 pub fn download_and_install_update(
     app: &AppHandle,
@@ -279,8 +308,8 @@ pub fn download_and_install_update(
         );
     }
 
-    let filename = sanitize_installer_name(installer_name.unwrap_or("iKoch-setup.exe"));
-    let work_dir = std::env::temp_dir().join("iKoch-updater");
+    let filename = sanitize_installer_name(installer_name.unwrap_or("Lemix-setup.exe"));
+    let work_dir = std::env::temp_dir().join("Lemix-updater");
     fs::create_dir_all(&work_dir)
         .map_err(|e| format!("Failed to create updater temp folder: {e}"))?;
     let token = uuid::Uuid::new_v4().simple().to_string();
@@ -295,7 +324,7 @@ pub fn download_and_install_update(
         .arg("--max-time")
         .arg("300")
         .arg("-H")
-        .arg("User-Agent: iKoch-Updater")
+        .arg("User-Agent: Lemix-Updater")
         .arg("-o")
         .arg(&part_path)
         .arg(download_url);
@@ -381,7 +410,8 @@ fn release_checksum_url(download_url: &str) -> Result<String, String> {
     if tag.is_empty() || asset.is_empty() || asset.contains('/') {
         return Err("Update URL has an unexpected release asset path".to_string());
     }
-    let url = format!("https://github.com/its-lemon/iKoch/releases/download/{tag}/SHA256SUMS");
+    let repo_base = &download_url[..idx];
+    let url = format!("{repo_base}{MARKER}{tag}/SHA256SUMS");
     if !is_allowed_github_download_url(&url) {
         return Err("Checksum URL is not an allowed GitHub release URL".to_string());
     }
@@ -438,7 +468,7 @@ fn fetch_expected_sha256(download_url: &str, file_name: &str) -> Result<String, 
         .arg("--max-time")
         .arg("30")
         .arg("-H")
-        .arg("User-Agent: iKoch-Updater")
+        .arg("User-Agent: Lemix-Updater")
         .arg("-o")
         .arg(&sums_path)
         .arg(&checksum_url);
@@ -539,26 +569,30 @@ fn select_matching_asset(
 #[cfg(target_os = "linux")]
 fn select_linux_update_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
     select_matching_asset(json, |name| {
-        name.starts_with("ikoch_") && name.ends_with("_amd64.appimage")
+        (name.starts_with("lemix_") || name.starts_with("ikoch_"))
+            && name.ends_with("_amd64.appimage")
     })
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 fn select_windows_installer_asset(json: &serde_json::Value) -> (Option<String>, Option<String>) {
     let setup_exe = select_matching_asset(json, |name| {
-        name.starts_with("ikoch_") && name.ends_with("_x64-setup.exe")
+        (name.starts_with("lemix_") || name.starts_with("ikoch_"))
+            && name.ends_with("_x64-setup.exe")
     });
     if setup_exe.0.is_some() {
         return setup_exe;
     }
     select_matching_asset(json, |name| {
-        name.starts_with("ikoch_") && name.ends_with("_x64_en-us.msi")
+        (name.starts_with("lemix_") || name.starts_with("ikoch_"))
+            && name.ends_with("_x64_en-us.msi")
     })
 }
 
 fn is_allowed_github_download_url(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("https://github.com/its-lemon/ikoch/releases/download/")
+    lower.starts_with("https://github.com/its-lemon/lemix/releases/download/")
+        || lower.starts_with("https://github.com/its-lemon/ikoch/releases/download/")
         || lower.starts_with("https://objects.githubusercontent.com/")
         || lower.starts_with("https://release-assets.githubusercontent.com/")
 }
@@ -576,7 +610,7 @@ fn sanitize_installer_name(name: &str) -> String {
         })
         .collect();
     if clean.is_empty() || clean == "." || clean == ".." {
-        "iKoch-setup.exe".to_string()
+        "Lemix-setup.exe".to_string()
     } else {
         clean
     }
@@ -602,17 +636,17 @@ mod tests {
         let json = serde_json::json!({
             "assets": [
                 {
-                    "name": "iKoch_0.1.4_x64_en-US.msi",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.1.4/iKoch_0.1.4_x64_en-US.msi"
+                    "name": "Lemix_0.1.4_x64_en-US.msi",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.1.4/Lemix_0.1.4_x64_en-US.msi"
                 },
                 {
-                    "name": "iKoch_0.1.4_x64-setup.exe",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.1.4/iKoch_0.1.4_x64-setup.exe"
+                    "name": "Lemix_0.1.4_x64-setup.exe",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.1.4/Lemix_0.1.4_x64-setup.exe"
                 }
             ]
         });
         let (name, url) = select_windows_installer_asset(&json);
-        assert_eq!(name.as_deref(), Some("iKoch_0.1.4_x64-setup.exe"));
+        assert_eq!(name.as_deref(), Some("Lemix_0.1.4_x64-setup.exe"));
         assert!(url.unwrap_or_default().ends_with("setup.exe"));
     }
 
@@ -622,28 +656,28 @@ mod tests {
         let json = serde_json::json!({
             "assets": [
                 {
-                    "name": "iKoch_0.3.1_amd64.deb",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.deb"
+                    "name": "Lemix_0.3.1_amd64.deb",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.3.1/Lemix_0.3.1_amd64.deb"
                 },
                 {
-                    "name": "iKoch_0.3.1_amd64.AppImage.zsync",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.AppImage.zsync"
+                    "name": "Lemix_0.3.1_amd64.AppImage.zsync",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.3.1/Lemix_0.3.1_amd64.AppImage.zsync"
                 },
                 {
-                    "name": "iKoch_0.3.1_amd64.AppImage",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.3.1/iKoch_0.3.1_amd64.AppImage"
+                    "name": "Lemix_0.3.1_amd64.AppImage",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.3.1/Lemix_0.3.1_amd64.AppImage"
                 }
             ]
         });
         let (name, url) = select_linux_update_asset(&json);
-        assert_eq!(name.as_deref(), Some("iKoch_0.3.1_amd64.AppImage"));
-        assert!(url.unwrap_or_default().ends_with("iKoch_0.3.1_amd64.AppImage"));
+        assert_eq!(name.as_deref(), Some("Lemix_0.3.1_amd64.AppImage"));
+        assert!(url.unwrap_or_default().ends_with("Lemix_0.3.1_amd64.AppImage"));
     }
 
     #[test]
     fn validates_download_urls_strictly() {
         assert!(is_allowed_github_download_url(
-            "https://github.com/its-lemon/iKoch/releases/download/v0.1.4/iKoch_0.1.4_x64-setup.exe"
+            "https://github.com/its-lemon/Lemix/releases/download/v0.1.4/Lemix_0.1.4_x64-setup.exe"
         ));
         assert!(!is_allowed_github_download_url(
             "http://github.com/evil.exe"
@@ -658,21 +692,21 @@ mod tests {
         let json = serde_json::json!({
             "assets": [
                 {
-                    "name": "iKoch_0.6.0_x64-portable.exe",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-portable.exe"
+                    "name": "Lemix_0.6.0_x64-portable.exe",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.6.0/Lemix_0.6.0_x64-portable.exe"
                 },
                 {
                     "name": "symbols.zip",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/symbols.zip"
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.6.0/symbols.zip"
                 },
                 {
-                    "name": "iKoch_0.6.0_x64-setup.exe",
-                    "browser_download_url": "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-setup.exe"
+                    "name": "Lemix_0.6.0_x64-setup.exe",
+                    "browser_download_url": "https://github.com/its-lemon/Lemix/releases/download/v0.6.0/Lemix_0.6.0_x64-setup.exe"
                 }
             ]
         });
         let (name, _) = select_windows_installer_asset(&json);
-        assert_eq!(name.as_deref(), Some("iKoch_0.6.0_x64-setup.exe"));
+        assert_eq!(name.as_deref(), Some("Lemix_0.6.0_x64-setup.exe"));
     }
 
     #[test]
@@ -685,20 +719,20 @@ mod tests {
     #[test]
     fn derives_checksum_url_and_matches_sha256sums_entry() {
         let url = release_checksum_url(
-            "https://github.com/its-lemon/iKoch/releases/download/v0.6.0/iKoch_0.6.0_x64-setup.exe",
+            "https://github.com/its-lemon/Lemix/releases/download/v0.6.0/Lemix_0.6.0_x64-setup.exe",
         );
         assert_eq!(
             url.ok().as_deref(),
-            Some("https://github.com/its-lemon/iKoch/releases/download/v0.6.0/SHA256SUMS")
+            Some("https://github.com/its-lemon/Lemix/releases/download/v0.6.0/SHA256SUMS")
         );
         let hash = "a".repeat(64);
         let sums = format!(
-            "{}  iKoch_0.6.0_amd64.deb\n{} *iKoch_0.6.0_x64-setup.exe\n",
+            "{}  Lemix_0.6.0_amd64.deb\n{} *Lemix_0.6.0_x64-setup.exe\n",
             "b".repeat(64),
             hash
         );
         assert_eq!(
-            parse_sha256sums(&sums, "iKoch_0.6.0_x64-setup.exe").as_deref(),
+            parse_sha256sums(&sums, "Lemix_0.6.0_x64-setup.exe").as_deref(),
             Some(hash.as_str())
         );
         assert!(parse_sha256sums(&sums, "other.exe").is_none());

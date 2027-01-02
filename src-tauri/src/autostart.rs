@@ -1,5 +1,6 @@
 //! Windows startup registry integration (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
-//! and Linux XDG autostart (`~/.config/autostart/ikoch.desktop`).
+//! and Linux XDG autostart (`~/.config/autostart/lemix.desktop`).
+//! Legacy `iKoch` / `Ferrix` / `RustClip` entries are cleaned up on sync.
 
 #[cfg(windows)]
 mod platform_impl {
@@ -16,14 +17,14 @@ mod platform_impl {
     };
 
     const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-    const VALUE_NAME: &str = "iKoch";
-    const LEGACY_VALUE_NAMES: &[&str] = &["Ferrix", "RustClip"];
+    const VALUE_NAME: &str = "Lemix";
+    const LEGACY_VALUE_NAMES: &[&str] = &["iKoch", "Ferrix", "RustClip"];
 
     fn to_wide_null(s: &OsStr) -> Vec<u16> {
         s.encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    /// Enables or disables starting iKoch minimized in the tray on Windows sign-in.
+    /// Enables or disables starting Lemix minimized in the tray on Windows sign-in.
     pub fn sync_windows_autostart(enabled: bool) -> Result<(), String> {
         let subkey_w = to_wide_null(OsStr::new(RUN_SUBKEY));
         let val_name_w = to_wide_null(OsStr::new(VALUE_NAME));
@@ -106,7 +107,7 @@ mod platform_impl {
         result
     }
 
-    /// Checks whether the `iKoch` (or legacy `Ferrix` / `RustClip`) autostart entry is present in `HKCU\...\Run`.
+    /// Checks whether the `Lemix` (or legacy `iKoch` / `Ferrix` / `RustClip`) autostart entry is present in `HKCU\...\Run`.
     #[must_use]
     pub fn is_windows_autostart_enabled() -> bool {
         let subkey_w = to_wide_null(OsStr::new(RUN_SUBKEY));
@@ -145,7 +146,9 @@ mod platform_impl {
     use std::path::PathBuf;
     use tracing::info;
 
-    fn desktop_file_path() -> Result<PathBuf, String> {
+    const LEGACY_DESKTOP_FILES: &[&str] = &["ikoch.desktop", "ferrix.desktop", "rustclip.desktop"];
+
+    fn autostart_dir() -> Result<PathBuf, String> {
         let config_home = std::env::var("XDG_CONFIG_HOME")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -156,7 +159,20 @@ mod platform_impl {
                     .map(|h| PathBuf::from(h).join(".config"))
             })
             .ok_or_else(|| "Cannot resolve XDG_CONFIG_HOME or HOME".to_string())?;
-        Ok(config_home.join("autostart").join("ikoch.desktop"))
+        Ok(config_home.join("autostart"))
+    }
+
+    fn desktop_file_path() -> Result<PathBuf, String> {
+        Ok(autostart_dir()?.join("lemix.desktop"))
+    }
+
+    fn remove_legacy_desktop_files(dir: &std::path::Path) {
+        for name in LEGACY_DESKTOP_FILES {
+            let legacy = dir.join(name);
+            if legacy.exists() {
+                let _ = fs::remove_file(legacy);
+            }
+        }
     }
 
     pub fn sync_windows_autostart(enabled: bool) -> Result<(), String> {
@@ -167,21 +183,39 @@ mod platform_impl {
             }
             let exe = std::env::current_exe().map_err(|e| format!("resolve current_exe: {e}"))?;
             let contents = format!(
-                "[Desktop Entry]\nType=Application\nName=iKoch\nExec=\"{}\" --minimized\nX-GNOME-Autostart-enabled=true\nTerminal=false\n",
+                "[Desktop Entry]\nType=Application\nName=Lemix\nExec=\"{}\" --minimized\nX-GNOME-Autostart-enabled=true\nTerminal=false\n",
                 exe.display()
             );
             fs::write(&path, contents).map_err(|e| format!("write autostart .desktop: {e}"))?;
+            if let Some(parent) = path.parent() {
+                remove_legacy_desktop_files(parent);
+            }
             info!("Linux XDG autostart ENABLED -> {}", path.display());
-        } else if path.exists() {
-            fs::remove_file(&path).map_err(|e| format!("remove autostart .desktop: {e}"))?;
-            info!("Linux XDG autostart DISABLED");
+        } else {
+            let mut removed = false;
+            if path.exists() {
+                fs::remove_file(&path).map_err(|e| format!("remove autostart .desktop: {e}"))?;
+                removed = true;
+            }
+            if let Ok(dir) = autostart_dir() {
+                remove_legacy_desktop_files(&dir);
+            }
+            if removed {
+                info!("Linux XDG autostart DISABLED");
+            }
         }
         Ok(())
     }
 
     #[must_use]
     pub fn is_windows_autostart_enabled() -> bool {
-        desktop_file_path().is_ok_and(|p| p.exists())
+        let Ok(dir) = autostart_dir() else {
+            return false;
+        };
+        dir.join("lemix.desktop").exists()
+            || LEGACY_DESKTOP_FILES
+                .iter()
+                .any(|name| dir.join(name).exists())
     }
 }
 

@@ -50,7 +50,7 @@ let mockSettings: AppSettings = {
   launch_at_startup: true,
   check_updates_on_startup: true,
   language: "en",
-  theme: "ikoch_dark",
+  theme: "lemix_dark",
   custom_theme: { ...DEFAULT_CUSTOM_THEME },
   ui: { ...DEFAULT_UI_SETTINGS },
   capture: {
@@ -151,8 +151,8 @@ let mockSettings: AppSettings = {
     overlay_duration_ms: 2600,
   },
   storage: {
-    output_dir: "C:\\Users\\Gamer\\Videos\\iKoch",
-    temp_dir: "C:\\Users\\Gamer\\AppData\\Local\\iKoch\\cache",
+    output_dir: "C:\\Users\\Gamer\\Videos\\Lemix",
+    temp_dir: "C:\\Users\\Gamer\\AppData\\Local\\Lemix\\cache",
     auto_remux_fmp4: true,
     max_storage_gb: 50,
     max_age_days: 30,
@@ -372,7 +372,7 @@ function buildDemoThumbnailSvg(filePath: string): string {
   let bg2 = "#151d36";
   let accent = "#4f6ef7";
   let accent2 = "#22d3ee";
-  let tag = "IKOCH REPLAY";
+  let tag = "LEMIX REPLAY";
   let sub = "1080p • 60 FPS";
 
   if (lower.includes("cs2")) {
@@ -486,9 +486,9 @@ export const api = {
   getPlatformInfo: async (): Promise<PlatformInfo> => ({
     os: "windows",
     display_server: "windows",
-    settings_path: "C:\\Users\\Gamer\\AppData\\Roaming\\iKoch\\settings.json",
+    settings_path: "C:\\Users\\Gamer\\AppData\\Roaming\\Lemix\\settings.json",
     output_dir: mockSettings.storage.output_dir,
-    autostart_description: "Start iKoch when Windows starts",
+    autostart_description: "Start Lemix when Windows starts",
   }),
 
   getDaemonState: async (): Promise<DaemonStateSnapshot> => ({ ...mockDaemon }),
@@ -952,12 +952,12 @@ export const api = {
 
   checkForUpdates: async (): Promise<UpdateInfo> => ({
     has_update: false,
-    current_version: __IKOCH_VERSION__,
-    latest_version: __IKOCH_VERSION__,
+    current_version: __LEMIX_VERSION__,
+    latest_version: __LEMIX_VERSION__,
     release_notes: "Zero-Copy GPU & WebView2 memory optimizations.",
     download_url: null,
     installer_name: null,
-    html_url: "https://github.com/its-lemon/iKoch/releases/latest",
+    html_url: "https://github.com/its-lemon/Lemix/releases/latest",
   }),
 
   downloadAndInstallUpdate: async (

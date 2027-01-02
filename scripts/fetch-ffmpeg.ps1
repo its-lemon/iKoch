@@ -5,7 +5,7 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Dest = Join-Path $Root "src-tauri\binaries"
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 
-$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("ikoch-ffmpeg-" + [guid]::NewGuid().ToString("N"))
+$Tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("lemix-ffmpeg-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $Tmp | Out-Null
 try {
   $Url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"

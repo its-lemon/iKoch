@@ -100,12 +100,12 @@ fn dispatch_cli_action(app: &AppHandle, action: CliAction) -> bool {
 
 /// Starts the Tauri v2 desktop application with background recording daemon and system tray.
 pub fn run() {
-    let logs_dir = core_types::ikoch_logs_dir();
+    let logs_dir = core_types::lemix_logs_dir();
     let _ = std::fs::create_dir_all(&logs_dir);
     let log_file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(logs_dir.join("ikoch.log"))
+        .open(logs_dir.join("lemix.log"))
         .ok()
         .map(|f| std::sync::Arc::new(parking_lot::Mutex::new(f)));
 
@@ -121,21 +121,23 @@ pub fn run() {
         .try_init();
 
     tracing::info!(
-        "Starting iKoch v{} from '{}'",
+        "Starting Lemix v{} from '{}'",
         env!("CARGO_PKG_VERSION"),
         std::env::current_exe()
             .map(|p| p.display().to_string())
             .unwrap_or_else(|_| "<unknown>".to_string())
     );
 
+    state::migrate_legacy_cache_root();
+
     let start_minimized = std::env::args().any(|a| a == "--minimized" || a == "--background");
 
     let builder = tauri::Builder::default()
-        .register_uri_scheme_protocol("ikochmedia", |ctx, request| {
-            serve_ikoch_media(ctx.app_handle(), &request)
+        .register_uri_scheme_protocol("lemixmedia", |ctx, request| {
+            serve_lemix_media(ctx.app_handle(), &request)
         })
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // A compositor/Wayland keybind can launch `ikoch --save-clip`; forward the
+            // A compositor/Wayland keybind can launch `lemix --save-clip`; forward the
             // command to the already running daemon instead of opening a second window.
             if let Some(action) = cli_action_from_args(args.iter().cloned()) {
                 if dispatch_cli_action(app, action) {
@@ -227,14 +229,14 @@ pub fn run() {
             if let Some(ms) = media_server::MediaServerState::start(vec![
                 output_dir.clone(),
                 temp_dir.clone(),
-                core_types::ikoch_cache_root_dir(),
+                core_types::lemix_cache_root_dir(),
             ]) {
                 app.manage(ms);
             }
 
             allow_directory_in_asset_scope(app.handle(), &output_dir);
             allow_directory_in_asset_scope(app.handle(), &temp_dir);
-            allow_directory_in_asset_scope(app.handle(), &core_types::ikoch_cache_root_dir());
+            allow_directory_in_asset_scope(app.handle(), &core_types::lemix_cache_root_dir());
 
             if settings.launch_at_startup {
                 if let Err(err) = autostart::sync_windows_autostart(true) {
@@ -308,13 +310,13 @@ fn spawn_event_dispatcher(
     evt_rx: Receiver<RecorderEvent>,
 ) {
     thread::Builder::new()
-        .name("ikoch-tauri-events".to_string())
+        .name("lemix-tauri-events".to_string())
         .spawn(move || {
             let mut last_tray_sig: Option<(String, bool, bool, bool, bool, String)> = None;
 
             while let Ok(evt) = evt_rx.recv() {
                 if let Some(_win) = app.get_webview_window("main") {
-                    let _ = app.emit_to("main", "ikoch://event", &evt);
+                    let _ = app.emit_to("main", "lemix://event", &evt);
                 }
 
                 match &evt {
@@ -424,7 +426,7 @@ fn spawn_event_dispatcher(
 fn maybe_generate_background_thumbnail(video_path: &Path) {
     let mp4 = video_path.to_path_buf();
     let _ = thread::Builder::new()
-        .name("ikoch-thumb".to_string())
+        .name("lemix-thumb".to_string())
         .spawn(move || {
             let thumb_path = core_types::ClipMetadata::thumbnail_path_for(&mp4);
             if ffmpeg_editor::generate_thumbnail_jpg(&mp4, &thumb_path, 0.5).is_ok() {
@@ -527,7 +529,7 @@ fn media_error_response(
         .unwrap_or_default()
 }
 
-fn serve_ikoch_media(
+fn serve_lemix_media(
     app: &AppHandle,
     request: &tauri::http::Request<Vec<u8>>,
 ) -> tauri::http::Response<Vec<u8>> {
@@ -562,7 +564,7 @@ fn serve_ikoch_media(
     let allowed_roots = [
         settings.storage.output_dir,
         settings.storage.temp_dir,
-        core_types::ikoch_cache_root_dir(),
+        core_types::lemix_cache_root_dir(),
     ];
     let is_allowed = allowed_roots.iter().any(|root| {
         std::fs::canonicalize(root)
@@ -571,7 +573,7 @@ fn serve_ikoch_media(
     });
     if !is_allowed {
         warn!(
-            "ikochmedia blocked out-of-scope path: {}",
+            "lemixmedia blocked out-of-scope path: {}",
             canon_path.display()
         );
         return media_error_response(StatusCode::FORBIDDEN, "Path outside allowed media scope");

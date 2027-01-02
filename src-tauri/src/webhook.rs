@@ -32,11 +32,11 @@ pub fn send_file_to_discord_webhook(
     }
 
     let payload_json = serde_json::json!({
-        "content": content.unwrap_or("Clipped with iKoch")
+        "content": content.unwrap_or("Clipped with Lemix")
     })
     .to_string();
 
-    let resp_path = std::env::temp_dir().join(format!("ikoch_webhook_{}.txt", Uuid::new_v4()));
+    let resp_path = std::env::temp_dir().join(format!("lemix_webhook_{}.txt", Uuid::new_v4()));
     #[cfg(windows)]
     let mut cmd = {
         let mut c = Command::new("C:\\Windows\\System32\\curl.exe");

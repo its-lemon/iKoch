@@ -648,7 +648,7 @@ export function TimelinePanel({
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
             style={sliderFillStyle(zoom, 1, 8)}
-            className="ikoch-slider w-20"
+            className="lemix-slider w-20"
           />
           <button
             type="button"

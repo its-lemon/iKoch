@@ -8,7 +8,7 @@ export const ru = {
 
   // App / Global notifications
   app: {
-    initError: "Ошибка инициализации iKoch",
+    initError: "Ошибка инициализации Lemix",
     libraryLoadError: "Ошибка загрузки библиотеки",
     sourcesRefreshError: "Ошибка обновления источников",
     clipSaved: "Клип сохранён",
@@ -32,7 +32,7 @@ export const ru = {
 
   // Toast overlay
   toast: {
-    defaultTitle: "iKoch",
+    defaultTitle: "Lemix",
     defaultMessage: "Уведомление",
   },
 
@@ -278,7 +278,7 @@ export const ru = {
     copyErrorTitle: "Ошибка копирования",
     playErrorTitle: "Ошибка воспроизведения",
     playErrorCodecHint:
-      "WebKitGTK не может декодировать этот кодек. Установите GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav) и перезапустите iKoch.",
+      "WebKitGTK не может декодировать этот кодек. Установите GStreamer libav (Arch: gst-libav, Debian/Ubuntu: gstreamer1.0-libav) и перезапустите Lemix.",
     cannotSplitTitle: "Нельзя разрезать здесь",
     cannotSplitMsg:
       "Переместите курсор внутрь активного сегмента (минимум 0.15с от краёв).",
@@ -314,15 +314,15 @@ export const ru = {
 
   // Settings View
   settings: {
-    title: "Настройки iKoch",
+    title: "Настройки Lemix",
     subtitle:
-      "Параметры сохраняются в %APPDATA%\\iKoch\\settings.json и применяются без перезапуска",
+      "Параметры сохраняются в %APPDATA%\\Lemix\\settings.json и применяются без перезапуска",
     subtitleWithPath: (path: string) =>
       `Параметры сохраняются в ${path} и применяются без перезапуска`,
     applied: "Настройки применены",
     saving: "Сохранение...",
     savedTitle: "Настройки сохранены и применены",
-    savedMsg: "Изменения записаны в %APPDATA%\\iKoch\\settings.json",
+    savedMsg: "Изменения записаны в %APPDATA%\\Lemix\\settings.json",
     savedMsgWithPath: (path: string) => `Изменения записаны в ${path}`,
     saveErrorTitle: "Ошибка сохранения настроек",
     savedPill: "Сохранено",
@@ -548,15 +548,15 @@ export const ru = {
     autostartLabel: "Запускать вместе с Windows (в трее)",
     autostartLabelLinux: "Запускать вместе с системой (в трее)",
     autostartHint:
-      "iKoch будет запускаться при входе в Windows свёрнутым в трей",
+      "Lemix будет запускаться при входе в Windows свёрнутым в трей",
     autostartHintWithTarget: (target: string) =>
-      `iKoch будет запускаться при входе в систему (${target}) свёрнутым в трей`,
+      `Lemix будет запускаться при входе в систему (${target}) свёрнутым в трей`,
 
     // Hotkeys & Cache tab
     hotkeysTitle: "Горячие клавиши",
     hotkeysLinuxTitle: "Горячие клавиши на Wayland",
     hotkeysLinuxHint:
-      "Если клавиши не работают на niri, Hyprland или Sway, привяжите команду iKoch в настройках системы. Для работы без окна добавьте пользователя в группу input: sudo usermod -aG input $USER (нужен перелогин).",
+      "Если клавиши не работают на niri, Hyprland или Sway, привяжите команду Lemix в настройках системы. Для работы без окна добавьте пользователя в группу input: sudo usermod -aG input $USER (нужен перелогин).",
     hkSaveClip: "Сохранить клип",
     hkToggleSession: "Начать / остановить запись",
     hkAddBookmark: "Поставить метку",
@@ -676,7 +676,7 @@ export const ru = {
       toastOverlay:
         "Показывает уведомление в углу экрана при сохранении клипа или записи. Оно не мешает кликать в игре.",
       soundMaster:
-        "Общая громкость звуков iKoch при сохранении клипа, записи и метках.",
+        "Общая громкость звуков Lemix при сохранении клипа, записи и метках.",
       soundEvents:
         "Выберите готовый звук для каждого события или свой файл .wav/.mp3/.ogg.",
       hotkeys:
@@ -688,11 +688,11 @@ export const ru = {
       autoRemux:
         "Автоматически приводит записанные сессии в обычный MP4, который сразу открывается в Discord и браузере.",
       autostart:
-        "iKoch запускается при входе в систему свёрнутым в трей, без открытия окна.",
+        "Lemix запускается при входе в систему свёрнутым в трей, без открытия окна.",
       appChannels:
         "Разделяет звук выбранных программ (Discord, Spotify, браузер) на отдельные дорожки. Пока программа не запущена, ресурсы не тратятся.",
       updates:
-        "Проверяет новые версии iKoch на GitHub и позволяет скачать и установить обновление в один клик.",
+        "Проверяет новые версии Lemix на GitHub и позволяет скачать и установить обновление в один клик.",
     },
     updatesTitle: "Обновления (GitHub Releases)",
     currentVersionLabel: "Текущая версия",

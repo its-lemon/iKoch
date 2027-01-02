@@ -2237,7 +2237,7 @@ mod tests {
 
     #[test]
     fn copy_path_stays_next_to_source_and_does_not_stack_suffixes() -> Result<(), String> {
-        let dir = std::env::temp_dir().join(format!("ikoch_copy_{}", Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("lemix_copy_{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let source = dir.join("Screen_2026-12-22_16-45-12.mp4");
         assert_eq!(
@@ -2377,7 +2377,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_multiseg_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_multiseg_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("source.mp4");
         let gen = hidden_cmd(&ffmpeg)
@@ -2584,7 +2584,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_ffmpeg_live_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_ffmpeg_live_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
 
         let prepared = prepare_editor_media(&clip_path, &temp_dir, 48)?;
@@ -2654,7 +2654,7 @@ mod tests {
             playback_speed: 1.5,
             aspect_ratio: AspectRatioPreset::Vertical9x16Blurred,
             text_overlays: vec![TextOverlaySpec {
-                text: "Привет, iKoch! Топ момент".to_string(),
+                text: "Привет, Lemix! Топ момент".to_string(),
                 x_norm: 0.5,
                 y_norm: 0.1,
                 font_size: 40,
@@ -2728,7 +2728,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_trim_pts_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_trim_pts_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("src_gop5.mp4");
 
@@ -2871,7 +2871,7 @@ mod tests {
         }
 
         let temp_dir =
-            std::env::temp_dir().join(format!("ikoch_double_replace_{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lemix_double_replace_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("clip.mp4");
@@ -2987,7 +2987,7 @@ mod tests {
         }
 
         let temp_dir =
-            std::env::temp_dir().join(format!("ikoch_stems_preserve_{}", Uuid::new_v4()));
+            std::env::temp_dir().join(format!("lemix_stems_preserve_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("multi_track.mp4");
@@ -3100,7 +3100,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_exact_dur_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_exact_dur_{}", Uuid::new_v4()));
         let cache_dir = temp_dir.join("editor_cache");
         fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("gop5_multi.mp4");
@@ -3316,7 +3316,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_audio_edit_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_audio_edit_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("edited_single.mp4");
 
@@ -3441,7 +3441,7 @@ mod tests {
             return Ok(());
         }
 
-        let temp_dir = std::env::temp_dir().join(format!("ikoch_boost_db_{}", Uuid::new_v4()));
+        let temp_dir = std::env::temp_dir().join(format!("lemix_boost_db_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
         let src = temp_dir.join("quiet_edited.mp4");
 

@@ -506,7 +506,7 @@ impl AudioPipelineHandle {
                 let stop = Arc::clone(&self.stop_flag);
                 let initial_pid = session.pid;
                 if let Ok(handle) = thread::Builder::new()
-                    .name(format!("rustclip-audio-app-{slot_idx}"))
+                    .name(format!("lemix-audio-app-{slot_idx}"))
                     .spawn(move || {
                         run_app_slot_capture_loop(
                             slot_idx,
@@ -693,7 +693,7 @@ pub fn start_audio_pipeline(
         let mode = settings.audio_output_mode.clone();
         let mic_dsp = mic_dsp_cfg.clone();
         let handle = thread::Builder::new()
-            .name("rustclip-audio-game".to_string())
+            .name("lemix-audio-game".to_string())
             .spawn(move || {
                 run_source_capture_loop(
                     SourceRole::GameLoopback { mode, target_pid },
@@ -720,7 +720,7 @@ pub fn start_audio_pipeline(
         let device = settings.mic_device.clone();
         let mic_dsp = mic_dsp_cfg.clone();
         let handle = thread::Builder::new()
-            .name("rustclip-audio-mic".to_string())
+            .name("lemix-audio-mic".to_string())
             .spawn(move || {
                 run_source_capture_loop(
                     SourceRole::Microphone { device },
@@ -747,7 +747,7 @@ pub fn start_audio_pipeline(
         let device_id = settings.secondary_output_device.clone();
         let mic_dsp = mic_dsp_cfg.clone();
         let handle = thread::Builder::new()
-            .name("rustclip-audio-secondary".to_string())
+            .name("lemix-audio-secondary".to_string())
             .spawn(move || {
                 run_source_capture_loop(
                     SourceRole::SecondaryLoopback { device_id },
@@ -795,7 +795,7 @@ pub fn start_audio_pipeline(
                 let stop_c = Arc::clone(&stop_flag);
                 let initial_pid = session.pid;
                 if let Ok(handle) = thread::Builder::new()
-                    .name(format!("rustclip-audio-app-{slot_idx}"))
+                    .name(format!("lemix-audio-app-{slot_idx}"))
                     .spawn(move || {
                         run_app_slot_capture_loop(
                             slot_idx,
@@ -842,7 +842,7 @@ pub fn start_audio_pipeline(
         let out_tx_m = out_tx.clone();
         let base_pts_m = Arc::clone(&base_pts_atomic);
         let handle = thread::Builder::new()
-            .name("rustclip-audio-mixer".to_string())
+            .name("lemix-audio-mixer".to_string())
             .spawn(move || {
                 run_mixer_loop(
                     cfg,

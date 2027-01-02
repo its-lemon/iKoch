@@ -235,7 +235,7 @@ fn enumerate_pulse_devices(want_monitors: bool) -> Vec<AudioDeviceInfo> {
     let Some(mut mainloop) = pulse::mainloop::standard::Mainloop::new() else {
         return Vec::new();
     };
-    let Some(mut ctx) = pulse::context::Context::new(&mainloop, "ikoch-enum") else {
+    let Some(mut ctx) = pulse::context::Context::new(&mainloop, "lemix-enum") else {
         return Vec::new();
     };
     if ctx
@@ -655,7 +655,7 @@ fn spawn_pulse_pcm_reader(
     );
     let (tx, rx) = bounded::<[f32; STEREO_BLOCK_SAMPLES]>(32);
     let handle = thread::Builder::new()
-        .name(format!("ikoch-linux-pulse-{role}"))
+        .name(format!("lemix-linux-pulse-{role}"))
         .spawn(move || {
             let mut accum: Vec<f32> = Vec::with_capacity(STEREO_BLOCK_SAMPLES * 2);
             while !stop_flag.load(Ordering::Relaxed) {
@@ -721,7 +721,7 @@ pub fn start_audio_pipeline(
     let tel_c = Arc::clone(&telemetry);
 
     let main_thread = thread::Builder::new()
-        .name("ikoch-linux-audio-mixer".to_string())
+        .name("lemix-linux-audio-mixer".to_string())
         .spawn(move || {
             let mixed_kbps = target_aac_bitrate_kbps(TrackKind::AudioMixed, settings.aac_bitrate_kbps);
             let game_kbps = target_aac_bitrate_kbps(TrackKind::AudioGame, settings.aac_bitrate_kbps);
@@ -1104,8 +1104,8 @@ fn unquote_pactl_value(raw: &str) -> String {
 }
 
 fn is_self_audio_app(name_lower: &str) -> bool {
-    name_lower == "ikoch"
-        || name_lower == "ikoch-bin"
+    name_lower == "lemix"
+        || name_lower == "lemix-bin"
         || name_lower.contains("gpu-screen-recorder")
         || name_lower == "gsr"
 }
