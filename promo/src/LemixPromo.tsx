@@ -14,6 +14,7 @@ import {
   Backdrop,
   C,
   Chip,
+  DISPLAY,
   FONT,
   Keycap,
   MONO,
@@ -84,7 +85,15 @@ const TrayBar: React.FC<{ frame: number; appearFrame: number }> = ({
           src={staticFile("lemix-icon.png")}
           style={{ width: 34, height: 34, borderRadius: 9 }}
         />
-        <span style={{ fontSize: 26, fontWeight: 800, color: C.ink }}>
+        <span
+          style={{
+            fontFamily: DISPLAY,
+            fontSize: 27,
+            fontWeight: 700,
+            letterSpacing: "-0.02em",
+            color: C.ink,
+          }}
+        >
           Lemix
         </span>
         <span style={{ width: 1, height: 26, backgroundColor: "rgba(255,255,255,0.14)" }} />
@@ -136,8 +145,8 @@ const TrayBar: React.FC<{ frame: number; appearFrame: number }> = ({
               background: "linear-gradient(180deg, #2C3360, #191E3E)",
               border: "1px solid rgba(255,255,255,0.18)",
               boxShadow: "0 3px 0 #070913",
-              fontFamily: FONT,
-              fontWeight: 800,
+              fontFamily: DISPLAY,
+              fontWeight: 700,
               fontSize: 18,
               color: C.ink,
             }}
@@ -211,7 +220,7 @@ const SceneHook: React.FC = () => {
               fontWeight: 600,
             }}
           >
-            YOUR RECORDER · RUNNING
+            LEMIX · REPLAY RECORDER
           </span>
         </div>
       </div>
@@ -220,7 +229,7 @@ const SceneHook: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          top: 360,
+          top: 352,
           left: 0,
           right: 0,
           display: "flex",
@@ -229,42 +238,42 @@ const SceneHook: React.FC = () => {
         }}
       >
         <WordsReveal
-          text="Your recorder is running"
+          text="How much RAM for"
           frame={f}
           delay={2}
-          stagger={4}
+          stagger={3}
           exitFrame={50}
           style={{
-            fontSize: 116,
-            fontWeight: 800,
-            lineHeight: 1.05,
-            letterSpacing: "-0.035em",
+            fontSize: 124,
+            fontWeight: 700,
+            lineHeight: 1.02,
+            letterSpacing: "-0.045em",
             color: C.ink,
           }}
         />
         <WordsReveal
-          text="right now."
+          text="instant replay?"
           frame={f}
-          delay={18}
-          stagger={4}
-          accentWords={["right", "now."]}
+          delay={11}
+          stagger={3}
+          accentWords={["instant", "replay?"]}
           accentColor={C.indigoLight}
           exitFrame={50}
           style={{
-            fontSize: 116,
-            fontWeight: 800,
-            lineHeight: 1.05,
-            letterSpacing: "-0.035em",
+            fontSize: 124,
+            fontWeight: 700,
+            lineHeight: 1.02,
+            letterSpacing: "-0.045em",
             color: C.ink,
           }}
         />
       </div>
 
-      {/* Phase 2: 0 MB reveal */}
+      {/* Phase 2: 70 MB reveal */}
       <div
         style={{
           position: "absolute",
-          top: 300,
+          top: 292,
           left: 0,
           right: 0,
           display: "flex",
@@ -295,15 +304,16 @@ const SceneHook: React.FC = () => {
             transform: `translateY(${(1 - labelOpacity) * 14}px)`,
           }}
         >
-          UI MEMORY WHEN THE WINDOW IS CLOSED
+          LEMIX IN THE TRAY · WHILE RECORDING
         </div>
         <div
           style={{
+            fontFamily: DISPLAY,
             marginTop: 6,
             fontSize: 340,
-            fontWeight: 800,
+            fontWeight: 700,
             lineHeight: 0.95,
-            letterSpacing: "-0.055em",
+            letterSpacing: "-0.06em",
             background: "linear-gradient(180deg, #FFFFFF 35%, #B9C3FF 100%)",
             WebkitBackgroundClip: "text",
             backgroundClip: "text",
@@ -312,12 +322,12 @@ const SceneHook: React.FC = () => {
             opacity: Math.min(1, reveal * 1.4),
           }}
         >
-          0 MB
+          70 MB
         </div>
         <div
           style={{
             marginTop: 26,
-            fontSize: 42,
+            fontSize: 40,
             fontWeight: 500,
             color: C.soft,
             letterSpacing: "-0.015em",
@@ -325,7 +335,7 @@ const SceneHook: React.FC = () => {
             transform: `translateY(${(1 - subOpacity) * 20}px)`,
           }}
         >
-          The recorder keeps running in the tray.
+          Capture, replay buffer and tray — all in about 70 MB.
         </div>
       </div>
 
@@ -348,11 +358,11 @@ const SceneClose: React.FC = () => {
     config: { damping: 16, mass: 0.7, stiffness: 130 },
   });
   const collapse = easeOut(f, 74, 108);
-  const ramValue = interpolate(f, [76, 106], [328, 0], {
+  const ramValue = interpolate(f, [76, 106], [312, 70], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const ramPct = ramValue / 328;
+  const ramPct = ramValue / 312;
   const hudIn = smooth(f, 0, 12);
   const closed = f >= 106;
 
@@ -370,8 +380,8 @@ const SceneClose: React.FC = () => {
           exitFrame={54}
           style={{
             fontSize: 98,
-            fontWeight: 800,
-            letterSpacing: "-0.035em",
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
             lineHeight: 1.05,
             color: C.ink,
           }}
@@ -385,16 +395,16 @@ const SceneClose: React.FC = () => {
           }}
         >
           <WordsReveal
-            text="The recorder stays on."
+            text="It keeps recording."
             frame={f}
             delay={66}
             stagger={3}
-            accentWords={["stays", "on."]}
+            accentWords={["keeps", "recording."]}
             accentColor={C.indigoLight}
             style={{
               fontSize: 98,
-              fontWeight: 800,
-              letterSpacing: "-0.035em",
+              fontWeight: 700,
+              letterSpacing: "-0.04em",
               lineHeight: 1.05,
               color: C.ink,
             }}
@@ -444,7 +454,7 @@ const SceneClose: React.FC = () => {
             fontWeight: 600,
           }}
         >
-          UI MEMORY
+          APP MEMORY
         </div>
         <div
           style={{
@@ -456,8 +466,9 @@ const SceneClose: React.FC = () => {
         >
           <span
             style={{
+              fontFamily: DISPLAY,
               fontSize: 70,
-              fontWeight: 800,
+              fontWeight: 700,
               letterSpacing: "-0.04em",
               lineHeight: 1,
               fontVariantNumeric: "tabular-nums",
@@ -519,7 +530,7 @@ const SceneClose: React.FC = () => {
             opacity: smooth(f, 74, 84),
           }}
         >
-          {closed ? "✓ Window closed" : "Window open…"}
+          {closed ? "✓ WebView closed" : "Window open…"}
         </div>
       </div>
 
@@ -555,15 +566,15 @@ const SceneF9: React.FC = () => {
       <div style={{ position: "absolute", top: 62, left: 0, right: 0 }}>
         <div style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
           <WordsReveal
-            text="Something crazy happened?"
+            text="Didn't hit record?"
             frame={f}
             delay={0}
             stagger={3}
             exitFrame={52}
             style={{
-              fontSize: 104,
-              fontWeight: 800,
-              letterSpacing: "-0.035em",
+              fontSize: 108,
+              fontWeight: 700,
+              letterSpacing: "-0.04em",
               lineHeight: 1.05,
               color: C.ink,
             }}
@@ -571,16 +582,16 @@ const SceneF9: React.FC = () => {
         </div>
         <div style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
           <WordsReveal
-            text="Already in your clips."
+            text="You didn't need to."
             frame={f}
             delay={64}
             stagger={3}
-            accentWords={["clips."]}
+            accentWords={["need"]}
             accentColor={C.indigoLight}
             style={{
-              fontSize: 104,
-              fontWeight: 800,
-              letterSpacing: "-0.035em",
+              fontSize: 108,
+              fontWeight: 700,
+              letterSpacing: "-0.04em",
               lineHeight: 1.05,
               color: C.ink,
             }}
@@ -619,8 +630,8 @@ const SceneF9: React.FC = () => {
             transform: `translateY(${(1 - smooth(f, 28, 40)) * 20}px)`,
           }}
         >
-          <div style={{ fontSize: 42, fontWeight: 700, color: C.ink }}>
-            Instant replay — save the last 15 s to 5 min
+          <div style={{ fontSize: 42, fontWeight: 600, color: C.ink, letterSpacing: "-0.015em" }}>
+            F9 saves the last 15 s to 5 min.
           </div>
           <div
             style={{
@@ -632,7 +643,7 @@ const SceneF9: React.FC = () => {
               fontWeight: 600,
             }}
           >
-            NO RECORDING NEEDED · GOP-ALIGNED BUFFER
+            NO RECORDING NEEDED · REPLAY BUFFER IN RAM
           </div>
         </div>
       </div>
@@ -657,15 +668,15 @@ const SceneF9: React.FC = () => {
           style={{ position: "relative", left: 0, top: 0 }}
         />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 16, marginTop: 44 }}>
-          <Chip frame={f} delay={84} accent={C.indigo}>
+          <Chip frame={f} delay={84} accent={C.indigo} style={{ fontSize: 25 }}>
             <b style={{ color: C.ink, fontWeight: 700 }}>15 s – 5 min</b>
             &nbsp;replay buffer
           </Chip>
-          <Chip frame={f} delay={96} accent={C.cyan}>
+          <Chip frame={f} delay={96} accent={C.cyan} style={{ fontSize: 25 }}>
             Instant save — no waiting
           </Chip>
-          <Chip frame={f} delay={108} accent={C.violet}>
-            Optional buffer reset after save
+          <Chip frame={f} delay={108} accent={C.violet} style={{ fontSize: 25 }}>
+            Optional reset after each save
           </Chip>
         </div>
       </div>
@@ -772,17 +783,17 @@ const SceneKeys: React.FC = () => {
           Sessions &amp; bookmarks
         </MonoTab>
         <WordsReveal
-          text="More than instant replay."
+          text="Replays are just the start."
           frame={f}
           delay={2}
           stagger={3}
-          accentWords={["instant", "replay."]}
+          accentWords={["just", "the", "start."]}
           accentColor={C.indigoLight}
           style={{
             marginTop: 16,
-            fontSize: 92,
-            fontWeight: 800,
-            letterSpacing: "-0.035em",
+            fontSize: 94,
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
             lineHeight: 1.05,
             color: C.ink,
           }}
@@ -809,11 +820,18 @@ const SceneKeys: React.FC = () => {
             opacity: smooth(f, 16, 26),
           }}
         >
-          <div style={{ fontSize: 43, fontWeight: 800, letterSpacing: "-0.02em" }}>
+          <div
+            style={{
+              fontFamily: DISPLAY,
+              fontSize: 43,
+              fontWeight: 700,
+              letterSpacing: "-0.03em",
+            }}
+          >
             Record the whole session.
           </div>
           <div style={{ marginTop: 12, fontSize: 24, color: C.muted, lineHeight: 1.35 }}>
-            Crash-safe capture, remuxed to a{" "}
+            Survives a crash. Saves as a{" "}
             <span style={{ color: C.soft, fontWeight: 600 }}>faststart MP4</span>.
           </div>
         </div>
@@ -839,11 +857,18 @@ const SceneKeys: React.FC = () => {
           style={{ position: "relative", left: 0, top: 0 }}
         />
         <div style={{ position: "absolute", left: 170, top: 18, width: 545 }}>
-          <div style={{ fontSize: 43, fontWeight: 800, letterSpacing: "-0.02em" }}>
-            Bookmark the exact moment.
+          <div
+            style={{
+              fontFamily: DISPLAY,
+              fontSize: 43,
+              fontWeight: 700,
+              letterSpacing: "-0.03em",
+            }}
+          >
+            Tag the exact moment.
           </div>
           <div style={{ marginTop: 12, fontSize: 24, color: C.muted, lineHeight: 1.35 }}>
-            Markers on the timeline and clip cards.
+            Bookmarks land on the timeline and card.
           </div>
         </div>
       </div>
@@ -904,7 +929,7 @@ const SceneKeys: React.FC = () => {
             boxShadow: `0 0 14px ${C.amber}`,
           }}
         />
-        Bookmark added · 00:12.4
+        Bookmark · 00:12.4
       </div>
     </AbsoluteFill>
   );
@@ -915,7 +940,7 @@ const SceneKeys: React.FC = () => {
 // ---------------------------------------------------------------------------
 
 const WAVE_TRACKS = [
-  { label: "Game / System", color: C.amber, muteAt: 9999, seed: 1.3 },
+  { label: "Game", color: C.amber, muteAt: 9999, seed: 1.3 },
   { label: "Voice chat", color: C.cyan, muteAt: 68, seed: 3.7 },
   { label: "Music", color: C.violet, muteAt: 108, seed: 6.1 },
   { label: "Microphone", color: C.green, muteAt: 9999, seed: 9.4 },
@@ -934,21 +959,21 @@ const SceneAudio: React.FC = () => {
 
       <div style={{ position: "absolute", left: 110, top: 72 }}>
         <MonoTab frame={f} delay={0}>
-          Per-app audio
+          Separate audio tracks
         </MonoTab>
         <WordsReveal
-          text="Every sound on its own track."
+          text="Four tracks. Zero bleed."
           frame={f}
           delay={2}
           stagger={3}
-          accentWords={["own", "track."]}
+          accentWords={["Zero", "bleed."]}
           accentColor={C.indigoLight}
           style={{
             marginTop: 14,
             justifyContent: "flex-start",
-            fontSize: 88,
-            fontWeight: 800,
-            letterSpacing: "-0.035em",
+            fontSize: 94,
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
             lineHeight: 1.05,
             color: C.ink,
           }}
@@ -961,7 +986,7 @@ const SceneAudio: React.FC = () => {
             opacity: smooth(f, 20, 34),
           }}
         >
-          Game, voice chat, music and microphone are recorded separately — fix the mix later.
+          Game, voice chat, music and microphone record to their own tracks.
         </div>
       </div>
 
@@ -1130,7 +1155,7 @@ const SceneAudio: React.FC = () => {
                   }`,
                   color: muted ? C.rose : C.soft,
                   fontFamily: FONT,
-                  fontWeight: 800,
+                  fontWeight: 700,
                   fontSize: 20,
                   flexShrink: 0,
                   transform: `scale(${1 + 0.1 * Math.sin(Math.min(1, mute) * Math.PI)})`,
@@ -1159,9 +1184,9 @@ const SceneAudio: React.FC = () => {
           delay={124}
           accent={C.green}
           style={{ fontSize: 26, padding: "14px 24px" }}
-          icon={<span style={{ color: C.green, fontWeight: 800, fontSize: 24 }}>✓</span>}
+          icon={<span style={{ color: C.green, fontWeight: 700, fontSize: 24 }}>✓</span>}
         >
-          Mute, solo or boost any track after the clip is saved.
+          Friends too loud? Mute or boost any track after the clip is saved.
         </Chip>
       </div>
     </AbsoluteFill>
@@ -1215,17 +1240,17 @@ const SceneEditor: React.FC = () => {
           Editor &amp; export
         </MonoTab>
         <WordsReveal
-          text="Cut it. Mix it. Ship it."
+          text="Edit without leaving Lemix."
           frame={f}
           delay={2}
           stagger={3}
-          accentWords={["Ship", "it."]}
+          accentWords={["leaving", "Lemix."]}
           accentColor={C.indigoLight}
           style={{
             marginTop: 14,
-            fontSize: 94,
-            fontWeight: 800,
-            letterSpacing: "-0.035em",
+            fontSize: 92,
+            fontWeight: 700,
+            letterSpacing: "-0.04em",
             lineHeight: 1.05,
             color: C.ink,
           }}
@@ -1241,7 +1266,7 @@ const SceneEditor: React.FC = () => {
           transformOrigin: "center center",
           transform: `translateY(${(1 - shotIn) * 100}px) rotate(${
             (-1.3 + (1 - shotIn) * 1.5) * shotIn
-          }deg) scale(${0.93 + 0.07 * shotIn})`,
+          }deg) scale(${(0.93 + 0.07 * shotIn) * (1 + 0.035 * smooth(f, 10, 180))})`,
           opacity: Math.min(1, shotIn * 1.4),
         }}
       >
@@ -1330,7 +1355,7 @@ const SceneEditor: React.FC = () => {
           })}
         </div>
         <div style={{ marginTop: 16, fontSize: 22, color: C.soft, fontWeight: 500 }}>
-          Make Lemix look and feel like yours.
+          Pick a theme, dial in your accent.
         </div>
       </div>
     </AbsoluteFill>
@@ -1342,10 +1367,10 @@ const SceneEditor: React.FC = () => {
 // ---------------------------------------------------------------------------
 
 const YOURS_LIST = [
-  "Open source — read every line on GitHub",
+  "MIT licensed — read every line",
   "Rust + Tauri v2, not Electron",
   "Windows 10/11 & Linux (Wayland / X11)",
-  "Local-first: your clips stay on your disk",
+  "Clips and settings stay on your disk",
 ];
 
 const TERMINAL_LINES = [
@@ -1391,9 +1416,10 @@ const SceneYours: React.FC = () => {
         style={{
           position: "absolute",
           left: 100,
-          top: 128,
-          fontSize: 272,
-          fontWeight: 800,
+          top: 118,
+          fontFamily: DISPLAY,
+          fontSize: 286,
+          fontWeight: 700,
           letterSpacing: "-0.055em",
           lineHeight: 0.9,
           color: C.paperInk,
@@ -1416,13 +1442,29 @@ const SceneYours: React.FC = () => {
         }}
       />
 
-      <div style={{ position: "absolute", left: 114, top: 470, width: 1020 }}>
+      <div style={{ position: "absolute", left: 114, top: 474, width: 1020 }}>
         <WordsReveal
-          text="No account. No ads. No telemetry. No DLL injection."
+          text="No account. No ads. No telemetry."
           frame={f}
           delay={24}
           stagger={2}
           style={{
+            fontFamily: FONT,
+            justifyContent: "flex-start",
+            fontSize: 44,
+            fontWeight: 700,
+            letterSpacing: "-0.025em",
+            lineHeight: 1.2,
+            color: "#232850",
+          }}
+        />
+        <WordsReveal
+          text="No game injection."
+          frame={f}
+          delay={34}
+          stagger={2}
+          style={{
+            fontFamily: FONT,
             justifyContent: "flex-start",
             fontSize: 44,
             fontWeight: 700,
@@ -1433,7 +1475,7 @@ const SceneYours: React.FC = () => {
         />
       </div>
 
-      <div style={{ position: "absolute", left: 114, top: 588 }}>
+      <div style={{ position: "absolute", left: 114, top: 596 }}>
         {YOURS_LIST.map((item, i) => {
           const p = spring({
             frame: f - 48 - i * 10,
@@ -1597,7 +1639,14 @@ const SceneYours: React.FC = () => {
               boxShadow: "0 0 40px rgba(99,102,241,0.45)",
             }}
           />
-          <span style={{ fontSize: 46, fontWeight: 800, letterSpacing: "-0.03em" }}>
+          <span
+            style={{
+              fontFamily: DISPLAY,
+              fontSize: 46,
+              fontWeight: 700,
+              letterSpacing: "-0.035em",
+            }}
+          >
             Lemix
           </span>
           <span
@@ -1749,8 +1798,9 @@ const SceneOutro: React.FC = () => {
         <div
           style={{
             display: "flex",
-            fontSize: 204,
-            fontWeight: 800,
+            fontFamily: DISPLAY,
+            fontSize: 214,
+            fontWeight: 700,
             letterSpacing: "-0.055em",
             lineHeight: 1,
             marginTop: 4,
@@ -1862,7 +1912,7 @@ const SceneOutro: React.FC = () => {
             opacity: foot,
           }}
         >
-          PRESS F9 TO SAVE · F10 TO RECORD
+          PRESS F9 TO KEEP THE MOMENT
         </div>
       </AbsoluteFill>
     </AbsoluteFill>
@@ -1882,6 +1932,8 @@ export const LemixPromo: React.FC = () => {
       {[112, 292, 472, 652, 832, 1012, 1192].map((at) => (
         <Sfx key={at} at={at} src="whoosh.wav" volume={0.32} />
       ))}
+      <Sfx at={60} src="impact.wav" volume={0.5} />
+      <Sfx at={1204} src="impact.wav" volume={0.42} />
 
       {/* key presses & mixer clicks */}
       <Sfx at={326} src="click.wav" volume={0.55} />

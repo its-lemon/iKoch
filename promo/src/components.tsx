@@ -11,8 +11,9 @@ import {
   useVideoConfig,
 } from "remotion";
 
-export const FONT = "'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif";
-export const MONO = "'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace";
+export const FONT = "'Inter Variable', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
+export const DISPLAY = "'Space Grotesk Variable', 'Inter Variable', 'Segoe UI', Arial, sans-serif";
+export const MONO = "'JetBrains Mono Variable', 'Cascadia Code', 'Consolas', 'Segoe UI Symbol', monospace";
 
 export const C = {
   bg: "#090B14",
@@ -186,6 +187,7 @@ export const WordsReveal: React.FC<{
   return (
     <div
       style={{
+        fontFamily: DISPLAY,
         display: "flex",
         flexWrap: "wrap",
         justifyContent: "center",
@@ -310,10 +312,10 @@ export const Keycap: React.FC<{
       >
         <span
           style={{
-            fontFamily: FONT,
-            fontWeight: 800,
-            fontSize: size * 0.4,
-            letterSpacing: "-0.02em",
+            fontFamily: DISPLAY,
+            fontWeight: 700,
+            fontSize: size * 0.42,
+            letterSpacing: "-0.03em",
             color: glow > 0.35 ? "#FFFFFF" : "#F5F7FF",
             textShadow: `0 0 ${glow * 40}px ${accent}`,
           }}

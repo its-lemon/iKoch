@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "lemix-promo",
   "version": "1.0.0",
   "private": true,
@@ -14,6 +14,9 @@
     "still": "remotion still src/index.ts LemixPromo out/still.png"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.3",
+    "@fontsource-variable/jetbrains-mono": "^6.0.3",
+    "@fontsource-variable/space-grotesk": "^6.0.2",
     "@remotion/cli": "^4.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

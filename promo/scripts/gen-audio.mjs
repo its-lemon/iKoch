@@ -471,6 +471,27 @@ function makeWhoosh() {
   return t;
 }
 
+function makeImpact() {
+  const t = createTrack(1.8);
+  const rnd = mulberry32(6060);
+  let phase = 0;
+  let hpX = 0;
+  let hpY = 0;
+  for (let i = 0; i < 1.8 * SR; i++) {
+    const s = i / SR;
+    const f = 36 + 78 * Math.exp(-s / 0.05);
+    phase += (2 * Math.PI * f) / SR;
+    const sub = Math.sin(phase) * Math.exp(-s / 0.34) * 0.95;
+    const x = rnd() * 2 - 1;
+    hpY = 0.9 * (hpY + x - hpX);
+    hpX = x;
+    const air = hpY * Math.exp(-s / 0.26) * 0.26;
+    const v = (sub + air) * Math.min(1, s / 0.004);
+    put(t, i, v, v);
+  }
+  return t;
+}
+
 function normalizeAndWrite(t, name, peakTarget) {
   let peak = 0;
   for (let i = 0; i < t.len; i++) {
@@ -486,5 +507,6 @@ function normalizeAndWrite(t, name, peakTarget) {
 
 normalizeAndWrite(makeClick(), "click.wav", 0.85);
 normalizeAndWrite(makeWhoosh(), "whoosh.wav", 0.6);
+normalizeAndWrite(makeImpact(), "impact.wav", 0.85);
 
 console.log(`Generated ${DURATION}s soundtrack + SFX in ${outDir}`);
