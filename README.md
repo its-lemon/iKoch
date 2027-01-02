@@ -56,8 +56,12 @@ Replay clippers usually mean an Electron app, an account, telemetry and a few hu
 | **Recording** — replay buffer, session recording, quality, codec and FPS. | **Audio &amp; Mic** — per-app audio tracks, microphone chain and volume controls. |
 | <img src="docs/screenshots/settings-appearance-en.png" alt="Appearance settings" width="440" /> | <img src="docs/screenshots/settings-keys-disk-en.png" alt="Hotkeys and disk settings" width="440" /> |
 | **Appearance** — themes, accent color and interface language. | **Keys &amp; Disk** — hotkeys, clip folder, storage limits and trash. |
-| <img src="docs/screenshots/settings-system-en.png" alt="System and updates settings" width="440" /> | |
-| **System &amp; Updates** — autostart, tray behavior, diagnostics and updates. | |
+
+<p align="center">
+  <img src="docs/screenshots/settings-system-en.png" alt="System and updates settings" width="440" />
+  <br />
+  <sub><b>System &amp; Updates</b> — autostart, tray behavior, diagnostics and updates.</sub>
+</p>
 
 ## Platform support
 
