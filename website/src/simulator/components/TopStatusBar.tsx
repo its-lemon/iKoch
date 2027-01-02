@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useState } from "react";
 import {
   Bookmark,
   Copy,
@@ -57,38 +56,6 @@ export function TopStatusBar({
 }: TopStatusBarProps) {
   const { t } = useI18n();
   const [isMaximized, setIsMaximized] = useState(false);
-
-  useEffect(() => {
-    const win = getCurrentWindow();
-    let active = true;
-    win
-      .isMaximized()
-      .then((val) => {
-        if (active) setIsMaximized(val);
-      })
-      .catch(() => {});
-
-    let unlisten: (() => void) | undefined;
-    win
-      .onResized(() => {
-        win
-          .isMaximized()
-          .then((val) => {
-            if (active) setIsMaximized(val);
-          })
-          .catch(() => {});
-      })
-      .then((fn) => {
-        if (!active) fn();
-        else unlisten = fn;
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-      if (unlisten) unlisten();
-    };
-  }, []);
 
   const hotkeys = settings?.hotkeys ?? {
     save_clip: "F9",
@@ -211,7 +178,7 @@ export function TopStatusBar({
   }
 
   const handleToggleMax = () => {
-    void getCurrentWindow().toggleMaximize();
+    setIsMaximized((v) => !v);
   };
 
   return (
@@ -406,7 +373,7 @@ export function TopStatusBar({
         <div className="ml-1 flex h-full items-stretch border-l border-white/[0.08]">
           <button
             type="button"
-            onClick={() => void getCurrentWindow().minimize()}
+            onClick={() => {}}
             title={t.topBar.minimize}
             aria-label={t.topBar.minimize}
             className="flex h-full w-11 items-center justify-center text-slate-400 transition hover:bg-white/[0.08] hover:text-white"
@@ -428,7 +395,7 @@ export function TopStatusBar({
           </button>
           <button
             type="button"
-            onClick={() => void getCurrentWindow().close()}
+            onClick={() => {}}
             title={t.topBar.closeToTray}
             aria-label={t.topBar.closeToTray}
             className="flex h-full w-11 items-center justify-center text-slate-400 transition hover:bg-rose-600 hover:text-white"
