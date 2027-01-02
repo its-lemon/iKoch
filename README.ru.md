@@ -17,7 +17,7 @@
 <p align="center">
   <img src="docs/video/lemix-promo.gif" alt="Промо-видео Lemix (46 с)" width="760" />
   <br />
-  <sub>▶ <a href="docs/video/lemix-promo.mp4">Смотреть 46-секундное промо со звуком</a> (MP4, 3 МБ)</sub>
+  <sub>▶ <a href="docs/video/lemix-promo.mp4">Смотреть 46-секундное промо со звуком</a> (MP4, 6 МБ)</sub>
 </p>
 
 ## Почему Lemix
